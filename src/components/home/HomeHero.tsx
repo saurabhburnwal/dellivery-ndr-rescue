@@ -1,8 +1,9 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { House, LayoutDashboard, MapPinOff, PackageX } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Logo, secondary } from "@/components/ops/ui";
 import { ThemeToggle } from "../ThemeToggle";
 import { DemoLink, type Access } from "./DemoLink";
@@ -12,12 +13,16 @@ import { usePlayback, usePointer } from "./motion";
 
 const icons = { CUSTOMER_NOT_REACHABLE: House, ADDRESS_ISSUE: MapPinOff, CUSTOMER_REFUSED: PackageX };
 
-type Props = Access & { samples: Samples; initialScenario: number; initialLanguage: number };
+// The URL holds the choice, so it survives Back and also works before hydration,
+// when the two pickers submit ordinary GET forms.
+function choose(reason: string, language: string) {
+  window.history.replaceState(null, "", "/?" + new URLSearchParams({ reason, language }));
+}
 
-export function HomeHero({ samples, signedIn, login, initialScenario, initialLanguage }: Props) {
-  const [scenario, setScenario] = useState(samples[initialScenario]);
-  const [languageIndex, setLanguageIndex] = useState(initialLanguage);
-  const chat = scenario.conversations[languageIndex];
+export function HomeHero({ samples, signedIn, login }: Access & { samples: Samples }) {
+  const params = useSearchParams();
+  const scenario = samples.find(item => item.reason === params.get("reason")) ?? samples[0];
+  const chat = scenario.conversations.find(item => item.language === params.get("language")) ?? scenario.conversations[0];
   const destination = `/console/demo?reason=${scenario.reason}&language=${chat.language}`;
   const hero = useRef<HTMLElement>(null);
   const page = useRef<HTMLElement>(null);
@@ -50,7 +55,7 @@ export function HomeHero({ samples, signedIn, login, initialScenario, initialLan
                 const Icon = icons[item.reason];
                 return (
                   <button key={item.reason} name="reason" value={item.reason} aria-pressed={scenario.reason === item.reason}
-                    className="home-chip" onClick={() => setScenario(item)}>
+                    className="home-chip" onClick={() => choose(item.reason, chat.language)}>
                     <Icon size={16} aria-hidden className="hidden sm:block" /> {item.label}
                   </button>
                 );
@@ -62,10 +67,10 @@ export function HomeHero({ samples, signedIn, login, initialScenario, initialLan
             <form action="/" method="get" onSubmit={event => event.preventDefault()}
               className="home-languages flex flex-wrap rounded-xl border border-line bg-card p-1">
               <input type="hidden" name="reason" value={scenario.reason} />
-              {scenario.conversations.map(({ language, name }, index) => (
-                <button key={language} name="language" value={language} aria-pressed={index === languageIndex}
+              {scenario.conversations.map(({ language, name }) => (
+                <button key={language} name="language" value={language} aria-pressed={language === chat.language}
                   lang={language === "hinglish" ? "hi-Latn" : language}
-                  onClick={() => setLanguageIndex(index)}>
+                  onClick={() => choose(scenario.reason, language)}>
                   {name}
                 </button>
               ))}
