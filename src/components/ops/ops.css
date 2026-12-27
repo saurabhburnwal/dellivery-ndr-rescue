@@ -29,3 +29,54 @@
     min-width: 44px;
   }
 }
+
+.nav-current {
+  position: relative;
+}
+
+.nav-current::before {
+  content: "";
+  position: absolute;
+  inset: 22% auto 22% 0;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--text-color-primary);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .page-in {
+    animation: page-in 240ms ease-out;
+  }
+
+  .nav-current::before {
+    animation: nav-in 240ms ease-out;
+  }
+
+  .status-new {
+    animation: status-new 900ms cubic-bezier(.2, .8, .2, 1);
+  }
+
+  .qr-in {
+    animation: qr-in 700ms cubic-bezier(.4, 0, .2, 1);
+  }
+}
+
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+@keyframes nav-in {
+  from { transform: scaleY(0); }
+}
+
+/* A ring spreads from the pill, so a rescue is noticed across the room. */
+@keyframes status-new {
+  0% { transform: scale(.7); box-shadow: 0 0 0 0 currentColor; }
+  35% { transform: scale(1.12); }
+  100% { transform: none; box-shadow: 0 0 0 14px transparent; }
+}
+
+@keyframes qr-in {
+  from { clip-path: inset(0 0 100% 0 round 8px); }
+  to { clip-path: inset(0 round 8px); }
+}
