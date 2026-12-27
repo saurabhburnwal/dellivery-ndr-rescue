@@ -331,6 +331,51 @@ describe("customer wording rules across all 5 languages", () => {
   });
 });
 
+describe("indirect contact preferences", () => {
+  it.each([
+    "Would you please remove me from the chat list?", "Take me off your notification list please",
+    "No more automated WhatsApp messages from now on", "I check updates by email instead, please don't message me",
+    "I follow deliveries in the app so do not send me automated alerts", "Please remove me from the message list",
+    "मुझे नोटिफिकेशन लिस्ट से हटा दीजिए", "मैं ऐप में देखता हूँ इसलिए मैसेज न भेजें",
+    "bhai mujhe whatsapp list se nikaal do", "app pe dekh lunga ab msg mat bhejna",
+    "என்னை மெசேஜ் பட்டியலில் இருந்து நீக்குங்கள்", "இனி வாட்ஸ்அப் செய்திகள் வேண்டாம்",
+    "naan app la paathukaren message anuppadheenga", "message list la irundhu enna neekunga",
+    "ದಯವಿಟ್ಟು ನನ್ನನ್ನು ಸಂದೇಶ ಪಟ್ಟಿಯಿಂದ ತೆಗೆದುಹಾಕಿ", "ಆ್ಯಪ್ನಲ್ಲಿ ನೋಡುತ್ತೇನೆ ಇನ್ನು ಮೆಸೇಜ್ ಕಳಿಸಬೇಡಿ",
+    "message list inda nanna tegedu haaki", "app alli nodtini innu message kalsbedi",
+  ])("opts out before extraction in all phases — %s", async text => {
+    const ndr = makeNdr();
+    const initial = openingMessage(ndr).state;
+    const extract = vi.fn(async () => ({ intent: "unclear" as const, language: "en" as const }));
+    for (const phase of ["opening", "collect_slot", "collect_address", "offer_prepaid", "clarify_refusal",
+      "confirm_slot", "confirm_address", "confirm_prepaid", "confirm_rto", "closed", "handed_off"] as const) {
+      const result = await agentStep({ ...initial, phase }, ndr, text, {
+        now: () => MONDAY_IST, extract, checkPincode: async () => ({ serviceable: true }),
+      });
+      expect(result.actions).toEqual([{ type: "opt_out" }]);
+    }
+    expect(extract).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "Don't message, call me", "msg mat karo, call karo", "मैसेज मत करो कॉल कर देना",
+    "மெசேஜ் வேண்டாம் கால் பண்ணுங்க", "message venam call pannunga", "ಮೆಸೇಜ್ ಬೇಡ ಕರೆ ಮಾಡಿ", "message beda call maadi",
+  ])("routes an explicit callback without opting out — %s", async text => {
+    const ndr = makeNdr();
+    const result = await agentStep(openingMessage(ndr).state, ndr, text, {
+      now: () => MONDAY_IST, extract: async () => ({ intent: "stop", language: "en" }),
+      checkPincode: async () => ({ serviceable: true }),
+    });
+    expect(result.actions).toEqual([]);
+    expect(result.state.phase).toBe("handed_off");
+  });
+
+  it.each(["Don't send the parcel", "Don't remove me from the message list", "Remove my old address from the list",
+    "पार्सल मत भेजना", "parcel mat bhejna", "பார்சல் அனுப்ப வேண்டாம்", "ಪಾರ್ಸೆಲ್ ಕಳುಹಿಸಬೇಡಿ",
+    "parcel anuppa vendam", "parcel kalsbedi", "I check updates in the app", "I want automated messages"])(
+    "does not opt out from an unrelated negative or preference — %s", text => expect(isExplicitStop(text)).toBe(false),
+  );
+});
+
 it.each(["forget the return", "ok skip the return", "stop the cancellation", "yes undo the return", "return rehne do", "return chhod do"])(
   "never returns the parcel for %j", raw => {
     expect(isCancelWithdrawal(raw, "confirm_rto")).toBe(true);
@@ -342,4 +387,23 @@ it.each([
   ["I don't want it returned", true], ["don't want to return it", true], ["I don't want the return", true], ["do not cancel", true],
 ])("reads %j as keeping the parcel: %s", (raw, keep) => {
   expect(isCancelWithdrawal(raw, "confirm_rto")).toBe(keep);
+});
+
+it.each([
+  "Remove me from your chat notification list. I prefer updates by email only", "Please turn off all notifications",
+  "மெசேஜ் அனுப்பாதீங்க! என்னை மெசேஜ் லிஸ்ட்ல இருந்து நீக்குங்க", "மெசேஜ் நோட்டிபிகேஷன் ஆஃப் பண்ணிடுங்க",
+])("opts out when another clause also has a negative or a preference — %s", raw => expect(isExplicitStop(raw)).toBe(true));
+
+it.each(["My phone was switched off, I saw your message now", "Don't remove me from the message list, please",
+  "போன் சுவிட்ச் ஆஃப் ஆயிடுச்சு, மெசேஜ் பார்க்கல"])(
+  "keeps contact open — %s", raw => expect(isExplicitStop(raw)).toBe(false));
+
+it("refuses an address confirmation that names another place", () => {
+  const pending = { type: "address", line1: "Flat 9, Lake Road", landmark: "City Park", city: "Bengaluru", pincode: "560001" } as const;
+  for (const raw of ["yes save it to my office", "save this address for my brother", "haan purana address save karo", "yes but use flat 8"]) {
+    expect(checkExplicitConsent(raw, pending).allowed, raw).toBe(false);
+  }
+  for (const raw of ["thats spot on, pls save that adress for delivery", "ಹೌದು ಇದೇ ಕರೆಕ್ಟ್ ಅಡ್ರೆಸ್, ಸೇವ್ ಮಾಡಿ", "கரெக்ட் அட்ரஸ், இதையே சேவ் பண்ணிடுங்க"]) {
+    expect(checkExplicitConsent(raw, pending).allowed, raw).toBe(true);
+  }
 });

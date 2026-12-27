@@ -146,6 +146,7 @@ export const openingYes = new RegExp("^(?:" + assent.join("|") + ")(?![\\p{L}\\p
 // Match complete phrases. A polite filler can accompany agreement, but
 // cannot authorize a write on its own.
 const approvals = [
+  "spot on", "दुरुस्त", "करेक्ट", "கரெக்ட்", "கரெக்டா", "சரியான", "ಕರೆಕ್ಟ್", "ಸರಿ ಇದೆ",
   ...agreement, "ya", "absolutely", "correct", "confirmed", "confirm", "i confirm", "right", "fine",
   "agreed", "definitely", "go ahead", "sounds good", "sounds fine", "looks good", "that matches", "done",
   "sahi", "pakka", "zaroor", "chalega", "हाँजी", "हांजी", "सही", "पक्का", "ज़रूर", "जरूर",
@@ -154,6 +155,9 @@ const approvals = [
   "sari", "sariyagide", "howdhu", "haudu", "aamanga", "okey", "seri nga", "சரிதாங்க", "ಸರಿ ಬಿಡಿ",
 ];
 const fillers = [
+  "kr dijiye", "kr do", "krdo", "kr dena", "agreed", "அப்படியே", "தாராளமா", "மே",
+  "कर लेना", "कर लें", "कर लीजिए", "सर", "भाई", "சார்", "அண்ணா", "பண்ணிடுங்க", "பண்ணிக்கோங்க", "விடுங்க", "வைங்க",
+  "ಸರ್", "ಮಾಡಿ", "ಮಾಡ್ಬಿಡಿ", "ಆಗಲಿ",
   "great", "boss", "pa", "nga", "da", "akka", "guru", "saar", "அக்கா", "பா", "ங்க", "ಅಕ್ಕ", "ಬಾಸ್", "बॉस",
   "just", "go on", "ahead", "as discussed", "as agreed", "as shown", "as mentioned", "as you said",
   "ab", "abhi", "aur", "isko", "isi", "usko", "ko", "ke liye", "karke", "kar ke",
@@ -189,6 +193,9 @@ const returnOrders = [
 ];
 const actionWords = {
   rto: [
+    "with the", "cancellation", "hi", "bhijwa do", "seller ko", "सेलर को", "விற்பனையாளருக்கு", "செல்லருக்கு", "भेजने", "की प्रक्रिया", "पूरी",
+    "यह", "यह सामान", "सामान", "अब",
+    "अब", "अभी", "இப்போ", "இப்போது", "இனி", "ippo", "ಈಗ", "ಇನ್ನು", "iga", "anymore",
     "mark", "as", "marked", "back", "send", "ship", "seller", "sender", "to", "origin", "for return",
     "duplicate", "by mistake", "galti se", "ho gaya", "ho gya", "गलती से",
     "வேணாம்", "enakku", "enaku", "nanage", "nange",
@@ -198,6 +205,13 @@ const actionWords = {
     "ನನಗೆ", "ನಾನು", "ಈ", "ಇದನ್ನ", "ಕಳಿಸಿಬಿಡಿ",
   ],
   reattempt: [
+    "we will be waiting", "well be waiting", "for it", "for the parcel", "the parcel",
+    "to collect", "collect", "டெலிவரி", "அனுப்பி", "அனுப்பி வைங்க",
+    "ill take it", "ill collect it", "i will collect it", "i can collect it", "i will receive it", "ill receive it",
+    "ill be at home", "be home", "i can take it", "take it", "le lunga", "le lungi", "le loonga", "le loongi",
+    "ले लूंगा", "ले लूँगा", "ले लूंगी", "ले लूँगी", "घर पे रहूँगा", "घर पे रहूंगा",
+    "வாங்கிக்கிறேன்", "வாங்குகிறேன்", "வீட்டில்தான்", "இருப்பேன்", "vaangikaren", "vangikaren",
+    "ತೆಗೆದುಕೊಳ್ಳುತ್ತೇನೆ", "ತಗೋತೀನಿ", "ಮನೆಯಲ್ಲಿರುತ್ತೇನೆ", "ಮನೆಯಲ್ಲಿ ಇರ್ತೀನಿ", "togoltini",
     "again", "reattempt", "re attempt", "booking", "the slot", "delivery slot", "ready", "will be home", "at home",
     "i will be waiting", "ill be waiting", "i am waiting", "im waiting", "i will wait", "ill wait", "i will be at home",
     "main", "mai", "ghar par rahunga", "ghar par rahungi", "ghar pe hoon", "intezar karunga", "intezaar karunga",
@@ -217,6 +231,12 @@ const actionWords = {
     "ಹಾಗೇ", "ಇರಲಿ", "ಅದೇ", "ಸಮಯಕ್ಕೆ", "ಫೈನಲ್", "ಹಾಕಿ", "ಗಂಟೆ", "ಕ್ಕೆ",
   ],
   address: [
+    "adress", "adres", "that", "this one", "for delivery", "my order", "my parcel", "isi", "yahi",
+    "यही", "यह", "अड्रेस", "இதையே", "இதுக்கே", "அட்ரஸை", "இருக்கு", "எல்லாம்", "என்", "ಇದೇ", "ಗೆ", "ಎಲ್ಲಾ",
+    "all", "those", "everything", "looks", "exact", "exactly", "as is", "thats all", "this is", "as above", "this place",
+    "अब", "सब", "बिलकुल", "एकदम", "इसी", "दीजिए", "दें", "इसे", "इसी को",
+    "இப்போ", "இப்போது", "சரியா", "இது", "தான்", "இதுதான்", "ippo", "thaan", "dhaan",
+    "ಈಗ", "ಇದು", "ಇದನ್ನೇ", "ಸರಿಯಾಗಿದೆ", "iga", "ide", "sariyagide",
     "details", "changes", "updated", "one", "it here", "use it", "at", "on", "naye", "pate", "isi par",
     "एड्रेस", "पते", "पर", "ही", "इस", "नए", "mugavari", "முகவரியை", "முகவரிக்கு", "முகவரில", "அட்ரஸுக்கு",
     "vilasa", "vilaasa", "ವಿಳಾಸಕ್ಕೆ", "ವಿಳಾಸವನ್ನು", "ವಿಳಾಸವನ್ನೇ", "ಅಡ್ರೆಸ್",
@@ -230,6 +250,17 @@ const actionWords = {
     "ಹೊಸ", "ವಿಳಾಸ", "ಹತ್ತಿರ", "ಇಲ್ಲಿಗೇ",
   ],
   payment_mode: [
+    "across", "option", "payment option", "mark it", "करने", "की", "करता हूँ", "करती हूँ", "சிஓடியை", "ப்ரீபெய்டா", "ப்ரீபெய்ட்",
+    "மாத்துறதை", "ஆப்ஷனுக்கு", "மாத்திடுங்க",
+    "ஆன்லைன்லயே", "கட்டிறேன்", "கட்டிடறேன்", "பண்ணிடுறேன்", "பண்ணிடறேன்", "மாத்தி", "ಆನ್ ಲೈನ್", "ಫೋನ್ ಪೇ", "ಕಳ್ಸಿ", "ಶೇರ್",
+    "நான்", "ನಾನು", "இப்ப", "பணம் கட்டுறேன்", "ಕಟ್ಟುತ್ತೀನಿ", "ಮಾಡುತ್ತೀನಿ",
+    "right now", "im paying", "i am paying", "i will", "ill", "using", "through", "gpay", "google pay", "phonepe", "phone pe",
+    "abhi", "abhi hi", "turant", "kar deta hu", "kar deta hoon", "kar dungi", "kar leti hu", "karo", "kardunga",
+    "जीपे", "गूगल पे", "फोनपे", "फोन पे", "यूपीआई से", "तुरंत", "कर देता हूँ", "कर देती हूँ", "करूंगा", "करूँगा", "करूँगी",
+    "भेज दें", "बना दो",
+    "இப்போ", "இப்போது", "இப்பவே", "உடனே", "இப்பொழுது", "யூபிஐ", "ஜிபே", "போன்பே", "மூலம்", "பணம்", "கட்டுகிறேன்",
+    "பண்றேன்", "பண்ணுறேன்", "செலுத்துவேன்", "லிங்கை", "ippo", "ippove", "udane", "katturen",
+    "ಈಗ", "ಈಗಲೇ", "ತಕ್ಷಣ", "ಯುಪಿಐ", "ಜಿಪೇ", "ಫೋನ್ಪೇ", "ಮೂಲಕ", "ಮಾಡ್ತೀನಿ", "ಕಟ್ಟುತ್ತೇನೆ", "ಲಿಂಕನ್ನು", "ಈಗಲೆ", "iga", "eega",
     "mode", "method", "a", "please send", "via", "by", "with upi", "i can pay", "make it", "ill do it", "right away",
     "main", "mai", "se", "mein", "me", "pe", "kar dunga", "kar dungi", "kar lunga", "kar lungi", "de dunga",
     "कर दूंगा", "कर दूँगा", "कर लूंगा", "कर लूँगा", "भुगतान", "भेज देना", "दूंगा", "मोड",
@@ -281,6 +312,7 @@ const bookVerb = phrases(...booking);
 const switchVerb = phrases(...switching);
 const saveVerb = phrases(...saving);
 export const returnVerb = phrases(...returning);
+export const completedCommand = /^(?:karo|kardo|do|dijiye|bhejo|करो|दो|दीजिए|दीजिये|भेजिए|कीजिए|பண்ணுங்க|அனுப்புங்க|அனுப்புங்கள்|செய்யுங்கள்|ಮಾಡಿ|ಕಳಿಸಿ|ಕಳುಹಿಸಿ)$/u;
 const confirmVerb = phrases(...confirming);
 const doVerb = phrases("karo", "kardo", "kar do", "krdo", "kar", "कर", "करो", "कीजिए", "பண்ண", "pannu", "pannunga", "ಮಾಡಿ", "maadi", "madi");
 const destination = phrases("address", "pata", "pate", "पता", "पते", "एड्रेस", "முகவரி", "அட்ரஸ்", "mugavari", "ವಿಳಾಸ", "vilasa");
@@ -315,7 +347,8 @@ function consentPattern(action: Change, verbs: string[], commands: string[]) {
     const rest = remainder.trim();
     if (!rest && agreed) return true;
     if (!instructs(action, text)) return false;
-    return !rest || (rest.split(/\s+/).length <= 3 && !unsafeExtra.test(rest));
+    // At an address read-back an unknown word may be a different place.
+    return !rest || (action !== "address" && rest.split(/\s+/).length <= 3 && !unsafeExtra.test(rest));
   };
 }
 
@@ -423,6 +456,7 @@ export const callbackRequest = phrases(
   "कॉल कर", "फोन कर", "फ़ोन कर", "कॉल कीजिए", "फोन कीजिए", "बात करा",
   "அழைக்கவும்", "அழையுங்கள்", "கால் பண்ண", "போன் பண்ண", "கால் செய்ய", "call pannunga",
   "ಕರೆ ಮಾಡಿ", "ಕರೆ ಮಾಡು", "ಕಾಲ್ ಮಾಡಿ", "ಫೋನ್ ಮಾಡಿ", "call maadi",
+  "call kro", "call krdo", "phone karna", "call kijiye", "call panunga", "call madi", "kare madi", "kare maadi",
 );
 export const differentAddress = phrases(
   "different address", "another address", "other address", "dusra address", "doosra address", "aur address",
@@ -445,12 +479,30 @@ export const contact = phrases(
   "टेक्स्ट", "टेक्सट", "अपडेट", "व्हाट्सएप", "व्हाट्सऐप", "नोटिफिकेशन", "पिंग",
   "செய்தி", "செய்திகளை", "மெசேஜ்", "குறுஞ்செய்தி", "தொடர்பு", "அழைப்பு", "கால்", "போன்",
   "ಸಂದೇಶ", "ಸಂದೇಶಗಳನ್ನು", "ಮೆಸೇಜ್", "ಮೆಸೇಜುಗಳನ್ನು", "ಸಂಪರ್ಕ", "ಕಾಲ್", "ಕರೆ", "ಫೋನ್",
+  "sandesh", "sandesham", "sandesha", "sandeshagalu", "seithi", "seidhigal", "mesaj", "messege",
+  "வாட்ஸ்அப்", "வாட்ஸ்ஆப்", "வாட்ஸப்", "அறிவிப்பு", "மெசேஜ்கள்", "மெசேஜ்களை", "செய்திகள்", "அப்டேட்",
+  "ವಾಟ್ಸಾಪ್", "ವಾಟ್ಸ್ಯಾಪ್", "ನೋಟಿಫಿಕೇಶನ್", "ಮೆಸೇಜ್ಗಳನ್ನು", "ಸಂದೇಶಗಳು", "ಅಪ್ಡೇಟ್", "सूचना",
+);
+export const contactList = phrases(
+  "list", "lists", "listla", "listlerndhu", "listlendhu", "listla irundhu", "listinda", "listininda",
+  "pattiyal", "pattiyalil", "pattiyalilirundhu", "pattiyinda", "सूची", "लिस्ट", "பட்டிய", "லிஸ்ட்", "ಪಟ್ಟಿ", "ಲಿಸ್ಟ್",
+);
+export const removeFromList = phrases(
+  "remove me", "remove my", "take me off", "take my number off", "delete me", "delete my", "drop me", "exclude me",
+  "hata", "hatao", "hatado", "nikaal", "nikal", "nikalo", "हटा", "हटाइ", "निकाल", "निकालिए",
+  "remove", "neekunga", "neekkunga", "eduthudunga", "neekavum", "நீக்க", "எடுத்து", "அகற்ற", "ரிமூவ்",
+  "tegeyiri", "tegedu", "tegiri", "tegeduhaaki", "tegeduhaki", "ತೆಗೆ", "ತೆಗೆದುಹಾಕಿ", "ರಿಮೂವ್",
 );
 // Canonicalize Roman Hindi spelling and spacing before checking whether
 // the contact verb belongs to a stop command or an alternative channel.
 export const romanMessage = /\b(?:m(?:e|ai)?s{1,3}[aei]?[gj]e?s?|mas{1,2}[ei]?[gj]e?s?)\b/g;
 export const romanBandCommand = /\b(?:(?:ka?r(?:na|ne)|bheja?(?:na|ne)) )?ba?ndh? ?(?:ka?r ?(?:do|de|dena|dijiye|dijie)|ka?ro|k(?:i|ee)?ji(?:ye|e)|kariye|karein)\b/g;
 export const endContact = phrases(
+  "mat bhejiyega", "nahi bhejiyega", "na bheje", "na bhejna", "na kare", "na karein",
+  "नहीं भेजें", "नहीं करें", "मत भेजिए", "बंद कीजिए", "मत कीजिए",
+  "anuppadheenga", "anupatheenga", "anuppathinga", "anupadhinga", "anuppadhinga", "anuppadheergal", "anupathinga", "anupadheenga",
+  "pannadheenga", "pannathinga", "vendam", "vendaam", "venam", "niruthunga", "niruthidu",
+  "kalsabedi", "kalusabedi", "kaluhisabedi", "kalisbedi", "kalsbedi", "madabedi", "maadabedi", "beda", "bedi", "nillisi",
   "mat bhejo", "mat bhejna", "mat karo", "mat karna", "band karo", "band kar do", "bhejna band",
   "mat krna", "mat kro", "mt kro", "mt krna", "mat bhej", "mt bhejna", "mat bhejiye", "band kro", "band krdo",
   "nahi chahiye", "nhi chahiye", "nahi bhejna", "nhi bhejna", "nahin bhejna", "nahi karna", "nhi karna",
@@ -608,6 +660,7 @@ const unsafeExtra = phrases(
 
 // Check for competing actions before granting any allowance for extra words.
 export function competingRequest(action: Change, text: string) {
+  if (action === "reattempt") text = text.replace(/\b(?:i will|ill|i can) collect it\b/, "");
   if (cash.test(text) || callbackRequest.test(text) || otherRequest.test(text) || bargain.test(text)) return true;
   if (action !== "rto" && (returnVerb.test(text) || refuse.test(text))) return true;
   if (action !== "payment_mode" && (payment.test(text) || prepaid.test(text) || link.test(text))) return true;
