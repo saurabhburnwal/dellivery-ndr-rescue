@@ -1,4 +1,4 @@
-import { keepsOriginalAddress, mergeStreet, missingFields, reconcileAddress, cityForPincode, withoutCitySuffix } from "./address";
+import { keepsOriginalAddress, mergeStreet, missingFields, reconcileAddress, cityForPincode, withoutCitySuffix, doorReply } from "./address";
 import {
   canAcceptModelStop,
   checkExplicitConsent,
@@ -6,9 +6,10 @@ import {
   isClosedBookingChangeRequest,
   isDeclinePrepaid,
   isExplicitStop,
+  requestsCallback,
 } from "./consent";
 import { detectLanguage, extractKeywords, reconcileIntent } from "./keywords";
-import { callbackRequest, differentAddress, greetingOnly, hasNegation, normalize, openingYes, plainNo, slotConflict, streetEnd } from "./lexicon";
+import { differentAddress, greetingOnly, hasNegation, normalize, openingYes, plainNo, slotConflict, streetEnd } from "./lexicon";
 import { maskAddress, prepareMessage } from "./pii";
 import {
   formatIstDate,
@@ -404,6 +405,14 @@ export async function agentStep(
   // Extract the request independently of any yes. Use the same cleaned fields
   // for both the consent comparison and the next read-back.
   const incoming = reconcileAddress(proposal, fallback, masked, houseOriginals);
+  if (pending?.type === "address" && !hasSchedule(proposal) && !hasSchedule(fallback)
+      && !/\[(?:PHONE|EMAIL)\]/.test(masked)) {
+    const line = doorReply(customerText, pending.line1, incoming);
+    if (line) {
+      incoming.line1 = line;
+      if (line !== pending.line1) extracted = { ...extracted, intent: "provide_address" };
+    }
+  }
   const hasAddress = Object.keys(incoming).length > 0;
   const withdrawing = isCancelWithdrawal(customerText, state.phase) || isDeclinePrepaid(customerText);
   if (state.phase === "clarify_refusal" && (plainNo.test(text) || fallback.intent === "refuse")) {
@@ -412,7 +421,7 @@ export async function agentStep(
 
   // Sharing a phone number during address collection is not a timed callback.
   const sharingNumber = state.phase === "collect_address" && /^(?:call|phone) me (?:on|at) \[PHONE\]$/i.test(masked);
-  if (!sharingNumber && callbackRequest.test(text) && !hasNegation(text)) return handoff();
+  if (!sharingNumber && requestsCallback(text)) return handoff();
 
   const rejectsSlot = pending?.type === "reattempt" && slotConflict.test(text)
     && !["provide_address", "want_prepaid", "refuse", "not_ordered"].includes(fallback.intent);

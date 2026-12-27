@@ -128,3 +128,72 @@ describe("address city", () => {
       .toMatchObject({ city: "Bengaluru", pincode: "560038" });
   });
 });
+
+describe("keyword address read-back", () => {
+  async function read(text: string) {
+    const result = await agentStep(openingMessage(ndr).state, ndr, text, deps);
+    expect(result.state.phase).toBe("confirm_address");
+    expect(result.actions).toEqual([]);
+    return result.state;
+  }
+
+  it.each([
+    ["14B", "typo, it is 14C not 14B", "14C", "14C is right now, please confirm"],
+    ["310", "galti se 310 likh diya, flat 315 hai", "315", "ab sahi hai, 315 hi update kar do"],
+    ["54", "54 नहीं 55 है", "55", "हाँ अब 55 सही है, सेव कर दो"],
+    ["30A", "30A இல்ல 31A", "31A", "சரி 31A தான் சேவ் பண்ணுங்க"],
+    ["86", "86 ಅಲ್ಲ 87", "87", "ಹೌದು 87 ಸರಿಯಾಗಿದೆ, ಸೇವ್ ಮಾಡಿ"],
+    ["21", "yes, actually flat 24", "24", "all correct, save this one"],
+  ])("corrects only the unit in %s and needs a fresh confirmation", async (old, correction, next, yes) => {
+    const state = await read("Flat " + old + ", Elm Heights, Lake Road near Town Hall, 560038");
+    const revised = await agentStep(state, ndr, correction, deps);
+    const action = { ...state.pending, line1: "Flat " + next + ", Elm Heights, Lake Road" };
+    expect(revised.actions).toEqual([]);
+    expect(revised.state.pending).toEqual(action);
+    expect(revised.replies[0]).toContain(action.line1);
+    expect((await agentStep(revised.state, ndr, yes, deps)).actions).toEqual([action]);
+  });
+
+  it.each([
+    "correct, go ahead and update it", "yes Elm Heights", "Lake Road is correct", "yes near Town Hall",
+    "yes, 17 Elm Heights", "yes save this exact address",
+    "haan Bengaluru sahi hai", "हाँ 560038 सही है", "சரி இந்த முகவரியை சேமிங்க", "ಹೌದು ಈ ವಿಳಾಸವನ್ನು ಬಳಸಿ",
+  ])("agrees to the same details — %s", async yes => {
+    const state = await read("Flat 17, Elm Heights, Lake Road near Town Hall, 560038");
+    expect((await agentStep(state, ndr, yes, deps)).actions).toEqual([state.pending]);
+  });
+
+  it.each([
+    "yes, change to Oak Heights", "correct, save Pune", "yes near New Library", "save it if possible",
+    "हाँ 560034 सही है", "சரி 22 தான்", "ಹೌದು ಆದರೆ 26", "please don't save 17", "is 17 correct?",
+  ])("does not authorize the old address — %s", async text => {
+    const state = await read("Flat 17, Elm Heights, Lake Road near Town Hall, 560038");
+    expect((await agentStep(state, ndr, text, deps)).actions).toEqual([]);
+  });
+
+  it.each(["17 or 19?", "17 not 19", "is it 19?"])("does not adopt a doubtful number — %s", async text => {
+    const state = await read("Flat 17, Elm Heights, Lake Road near Town Hall, 560038");
+    const step = await agentStep(state, ndr, text, deps);
+    expect(step.actions).toEqual([]);
+    expect(step.state.pending).toEqual(state.pending);
+  });
+
+  it.each([
+    ["Oh the label got cut off, building is Elm Heights, Lake Road near Pine Station", "Flat 23", "Elm Heights", "Pine Station"],
+    ["Courier went to the old street, kindly update address to Oak Manor, Bay Road, next to Market", "Flat 4", "Oak Manor", "Market"],
+    ["Forgot to add, it's Blue Nest, Park Road, Willow Bus Stop", "House 81", "Blue Nest", "Willow Bus Stop"],
+    ["सॉरी, नया पता गंगा भवन, मेन रोड, रेलवे स्टेशन", "मकान 35", "गंगा भवन", "रेलवे स्टेशन"],
+    ["மன்னிக்கவும், புதிய முகவரி ரோஜா இல்லம், பாரதி தெரு, பள்ளி அருகில்", "வீடு 92", "ரோஜா இல்லம்", "பள்ளி"],
+    ["ಕ್ಷಮಿಸಿ, ಹೊಸ ವಿಳಾಸ ಸಿರಿ ನಿವಾಸ, ನೆಹರು ರಸ್ತೆ, ಶಾಲೆ ಹತ್ತಿರ", "ಮನೆ 12", "ಸಿರಿ ನಿವಾಸ", "ಶಾಲೆ"],
+  ])("keeps the building and landmark across turns — %s", async (first, unit, name, landmark) => {
+    const pending = await pendingAfter(first, unit + ", 560034");
+    expect(pending).toMatchObject({ line1: expect.stringContaining(name), landmark, pincode: "560034" });
+    expect(pending).toMatchObject({ line1: expect.stringContaining(unit) });
+    expect(JSON.stringify(pending)).not.toMatch(/label|courier|forgot|sorry|सॉरी|மன்னிக்கவும்|ಕ್ಷಮಿಸಿ/i);
+  });
+
+  it("keeps both directions before the building and street", async () => {
+    const proposal = await pendingAfter("Behind Atlas Mall, next to Maya Chemist on Lake Road, Blue Heights, flat 405, Adyar Chennai 600020");
+    expect(proposal).toMatchObject({ landmark: "Atlas Mall, next to Maya Chemist", line1: "Lake Road, Blue Heights, flat 405, Adyar Chennai" });
+  });
+});
