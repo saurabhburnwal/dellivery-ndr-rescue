@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { pollWhileActive } from "../poll";
 import { withTimeout } from "../withTimeout";
 import { currentPendingId, type Chat, type IncomingCall } from "./model";
 import { reconcile, uniqueMessages, type Outgoing } from "./merge";
@@ -61,11 +62,12 @@ export function useChat(token: string) {
   useEffect(() => {
     if (missing) return;
     void refresh();
-    const timer = setInterval(() => {
+    const stop = pollWhileActive(() => {
       if (!reading.current) void refresh();
-    }, 3000);
+      // Each poll is also the heartbeat that keeps an open call alive.
+    }, 3000, () => !!latest.current?.incomingCall);
     return () => {
-      clearInterval(timer);
+      stop();
       reading.current?.abort();
       reading.current = null;
       writing.current?.controller.abort();
