@@ -16,7 +16,7 @@ export function normalize(text: string): string {
 export const romanTamil = phrases(
   "naalai", "naalaiku", "naalaikku", "nalaiku", "nalai", "naaliku", "marunaal", "innaiku",
   "kaalai", "kalaila", "madhiyam", "maalai", "saayangaalam", "aama", "aamam", "seri",
-  "saringa", "venam", "vendam", "pannunga", "anupunga", "anuppunga", "veetla", "pakkathula",
+  "saringa", "venam", "vendam", "venum", "vendum", "pannunga", "anupunga", "anuppunga", "veetla", "pakkathula",
 );
 export const romanKannada = phrases(
   "naale", "naaley", "ivattu", "naadiddu", "beligge", "madhyahna", "sanje",
@@ -75,11 +75,19 @@ export const abuse = phrases(
   "nalayak", "nikamme", "chutiya", "dimaag mat khao", "dimag mat khao", "पागल", "मूर्ख",
   "बेवकूफ", "गधे", "नालायक", "निकम्म", "बदमाश", "பயனற்ற", "முட்டாள்", "மூடர்", "மடைய",
   "loosu", "muttal", "ಅನುಪಯುಕ್ತ", "ಮೂರ್ಖ", "ದಡ್ಡ", "ಬೇವರ್ಸಿ", "ಸುಳ್ಳುಗಾರ",
+  "imbeciles", "incompetent fools", "crooks", "assholes", "useless people", "saale", "haramkhor", "kamine",
+  "bewakuf", "bewkoof", "badtameez", "बेवकूफ़", "बेवकुफ", "बदतमीज", "हरामखोर", "कमीने", "साले",
+  "दिमाग मत खा", "दिमाग़ मत खा", "அறிவில்லாத", "ನಾಲಾಯಕ್",
 );
 export const complaint = phrases(
   "useless", "terrible service", "worst company", "worst service", "nonsense", "garbage", "trash",
   "pathetic", "scam", "fraud", "bekaar", "bekar", "bakwas", "बेकार", "बकवास", "परेशान मत करो",
   "தொல்லை செய்யாதீர்கள்", "மோசமான", "ತೊಂದರೆ ಕೊಡಬೇಡಿ", "ಕೆಟ್ಟ ಕಂಪನಿ", "ಕಳಪೆ",
+  "fed up", "sick of", "tired of", "had enough", "enough is enough", "leave me alone", "stop bothering",
+  "worst delivery", "horrible service", "waste of time", "bakwaas", "wahiyat", "ghatiya", "tang aa",
+  "pareshan mat", "pareshaan mat", "pareshan ho", "bas karo", "dimag kharab", "dimaag kharab", "faltu",
+  "घटिया", "वाहियात", "फालतू", "तंग आ", "परेशान हो", "बस करो", "दिमाग खराब", "दिमाग ख़राब",
+  "மோசம்", "வெறுத்து", "போதும்", "சலிச்சு", "ಸಾಕಾಯಿತು", "ಸಾಕಪ್ಪ", "ಬೇಸತ್ತು",
 );
 
 export const bargain = phrases(
@@ -96,43 +104,55 @@ export const unrelated = phrases(
   "சினிமா", "மழை", "ಜೋಕ್", "ಮ್ಯಾಚ್", "ಕ್ರಿಕೆಟ್", "ಹವಾಮಾನ", "ಸಿನಿಮಾ",
 );
 export const otherSubjects = phrases(
-  "bus", "train", "flight", "ticket", "hotel", "restaurant", "tourist", "capital", "cook", "bitcoin",
+  "bus", "train", "metro", "subway", "flight", "ticket", "hotel", "restaurant", "tourist", "capital", "cook", "bitcoin",
   "bus route", "khana", "bante", "banate", "banaun", "बनाते", "बनाना", "डालते", "रेसिपी", "ट्रेन", "बस",
-  "சமையல்", "சமைக்க", "ரயில்", "பஸ்", "ಅಡುಗೆ", "ಬಸ್", "ರೈಲು",
+  "मेट्रो", "மெட்ரோ", "ಮೆಟ್ರೋ", "சமையல்", "சமைக்க", "ரயில்", "பஸ்", "ಅಡುಗೆ", "ಬಸ್", "ರೈಲು",
 );
 
 export const notOrdered = phrases(
   "never ordered", "didnt order", "did not order", "not ordered", "havent ordered", "not my order",
-  "isnt mine", "not mine", "not ours", "wrong person", "wrong number", "never placed", "didnt place",
+  "isnt mine", "isnt ours", "not mine", "not ours", "not our order", "not my parcel", "not our parcel",
+  "wrong person", "wrong number", "never placed", "didnt place", "mera nahi", "hamara nahi", "hamara order nahi",
+  "मेरा नहीं", "हमारा नहीं", "मेरा ऑर्डर नहीं", "हमारा ऑर्डर नहीं", "என்னுடையது இல்லை", "எனது இல்லை", "என் ஆர்டர் இல்லை",
+  "ನನ್ನದಲ್ಲ", "ನನ್ನದು ಅಲ್ಲ", "ನಮ್ಮದಲ್ಲ", "ನನ್ನ ಆರ್ಡರ್ ಅಲ್ಲ",
   "maine order nahi", "order hi nahi", "order nahi kiya", "mera order nahi", "ऑर्डर नहीं किया", "ऑर्डर ही नहीं",
   "मैंने ऑर्डर नहीं", "मैंने यह ऑर्डर नहीं", "ஆர்டர் செய்யவில்லை", "ஆர்டர் பண்ணல", "order pannala",
   "ಆರ್ಡರ್ ಮಾಡಿಲ್ಲ", "ಆರ್ಡರ್ ಮಾಡಲಿಲ್ಲ",
 );
 export const refuse = phrases(
   "cancel", "cancellation", "return it", "return this", "return my order", "return the order", "return the parcel",
-  "send back", "send it back", "send this back", "take it back", "return to sender", "refuse",
+  "send back", "send it back", "send this back", "take it back", "return to sender", "return to seller", "refuse",
+  "return karwa", "return karva", "return kardo", "wapas bhejo", "wapas kar", "wapas bhejna", "लौटा दीजिए", "वापस कर",
   "no longer need", "no longer want", "dont need it", "dont need this", "wont accept", "decline delivery",
   "nahi chahiye", "nahin chahiye", "nhi chahiye", "nahi lena", "wapas le", "wapas bhej", "wapas karo",
   "lauta", "lautao", "return karo", "return kar", "वापस ले", "वापस भेज", "नहीं चाहिए", "नहीं लेना",
   "लौटाइए", "लौटा दो", "रद्द कर", "रद्द कीजिए", "कैंसिल कर", "कैंसल कर", "வேண்டாம்", "வேணாம்", "திருப்பி அனுப்ப",
-  "ரத்து செய்", "ரத்து பண்ண", "கேன்சல்", "ரிட்டர்ன்", "vendam", "ಬೇಡ", "ವಾಪಸ್ ಕಳ", "ಹಿಂತಿರುಗಿಸ", "ರದ್ದು ಮಾಡ", "beda",
+  "ரத்து செய்", "ரத்து பண்ண", "கேன்சல்", "ரிட்டர்ன்", "vendam", "ಬೇಡ", "ವಾಪಸ್ ಕಳ", "ವಾಪಸ್ ಕಳು", "ಹಿಂತಿರುಗಿಸ", "ರದ್ದು ಮಾಡ", "beda",
 );
 export const prepaid = phrases(
   "prepaid", "pre paid", "upi", "online", "payment link", "pay link", "gpay", "google pay", "phonepe",
   "paytm", "net banking", "debit card", "credit card", "pay now", "ऑनलाइन", "यूपीआई", "भुगतान", "प्रीपेड",
-  "पेमेंट लिंक", "फोनपे", "ஆன்லை", "யுபிஐ", "செலுத்தலாமா", "பணம் செலுத்த", "ப்ரீபெய்டு", "ஆன் லைன்",
+  "पेमेंट लिंक", "फोनपे", "गूगल पे", "जीपे", "पेटीएम", "ஆன்லை", "யுபிஐ", "செலுத்தலாமா", "பணம் செலுத்த", "ப்ரீபெய்டு", "ஆன் லைன்",
   "ಆನ್‌ಲೈನ್", "ಆನ್ಲೈನ್", "ಯುಪಿಐ", "ಪಾವತಿ", "ಪ್ರೀಪೇಯ್ಡ್",
 );
 
+// A leading assent can override a mistaken "no". Keep verbs such as
+// "confirm", "send" and "do" out of this narrower set.
+const assent = [
+  "yes", "yeah", "yep", "yup", "ok", "okay", "sure", "haanji", "hanji", "haan", "haa", "han", "ha", "ji",
+  "bilkul", "theek", "thik", "जी", "हाँ", "हां", "ठीक", "बिल्कुल", "बिलकुल", "ஆம்", "ஆமாம்", "ஆமா", "சரி",
+  "ஓகே", "aama", "aamam", "seri", "saringa", "ಹೌದು", "ಸರಿ", "ಓಕೆ", "haudu", "howdu",
+];
+export const openingYes = new RegExp("^(?:" + assent.join("|") + ")(?![\\p{L}\\p{M}\\d])", "iu");
+export const explicitYes = new RegExp("(?:^| )(?:" + assent.join("|") + ")(?= |$)", "iu");
 export const affirmative = phrases(
-  "yes", "yeah", "yep", "yup", "ya", "ok", "okay", "sure", "fine", "right", "correct", "confirm", "confirmed",
+  ...assent, "ya", "fine", "right", "correct", "confirm", "confirmed",
   "go ahead", "proceed", "book it", "book that", "do it", "sounds good", "sounds fine", "looks good", "thats it",
   "thats good", "thats my place", "thats my home", "thats the place", "done", "definitely", "agreed",
-  "haan", "haa", "ha", "han", "haanji", "hanji", "ji", "sahi", "theek", "thik", "bilkul", "pakka", "zaroor",
-  "karo", "kar do", "kar dijiye", "bhej do", "bhejo", "chalega", "हाँ", "हां", "जी", "सही", "ठीक", "बिल्कुल",
-  "बिलकुल", "पक्का", "ज़रूर", "जरूर", "कर दीजिए", "कर दें", "कर दो", "भेजिए", "लौटाइए", "ஆம்", "ஆமா",
-  "சரி", "ஓகே", "உறுதி", "அனுப்புங்க", "அனுப்புங்கள்", "செய்யுங்கள்", "பண்ணுங்க", "aama", "aamam",
-  "seri", "saringa", "ಹೌದು", "ಸರಿ", "ಖಂಡಿತ", "ಮಾಡಿ", "ಕಳುಹಿಸಿ", "ಹಾಗೇ", "ಒಪ್ಪಿಗೆ", "ಓಕೆ", "haudu", "howdu",
+  "sahi", "pakka", "zaroor", "karo", "kar do", "kar dijiye", "bhej do", "bhejo", "chalega", "सही",
+  "पक्का", "ज़रूर", "जरूर", "कर दीजिए", "कर दें", "कर दो", "भेजिए", "लौटाइए",
+  "உறுதி", "அனுப்புங்க", "அனுப்புங்கள்", "செய்யுங்கள்", "பண்ணுங்க",
+  "ಖಂಡಿತ", "ಮಾಡಿ", "ಕಳುಹಿಸಿ", "ಹಾಗೇ", "ಒಪ್ಪಿಗೆ",
 );
 export const negative = phrases(
   "no", "nope", "nah", "wrong", "incorrect", "nahi", "nahin", "nhi", "galat", "नहीं", "गलत", "இல்லை",
@@ -148,23 +168,28 @@ export const question = phrases(
   "कब", "कहाँ", "कैसे", "क्यों", "क्या", "कौन", "எப்போது", "எங்கே", "எப்படி", "ஏன்", "என்ன", "முடியுமா",
   "எப்போ", "ಯಾವಾಗ", "ಎಲ್ಲಿ", "ಹೇಗೆ", "ಏಕೆ", "ಯಾಕೆ", "ಏನು", "ಯಾರು",
 );
-export const redelivery = phrases("reattempt", "re attempt", "redeliver", "re deliver", "redelivery", "re delivery", "schedule", "reschedule", "फिर से भेज", "दोबारा भेज", "மீண்டும் அனுப்ப", "ಮತ್ತೆ ಕಳುಹಿ");
+export const redelivery = phrases("reattempt", "re attempt", "redeliver", "re deliver", "redelivery", "re delivery", "schedule", "reschedule", "try again", "फिर से भेज", "दोबारा भेज", "மீண்டும் அனுப்ப", "ಮತ್ತೆ ಕಳುಹಿ");
 
 export const streetEnd = phrases(
   "street", "road", "rd", "lane", "nagar", "colony", "sector", "layout", "cross", "phase", "block", "tower",
   "floor", "apartment", "apartments", "apt", "flats", "villa", "building", "enclave", "residency", "heights",
   "society", "complex", "plaza", "chawl", "grove", "view", "park", "garden", "marg", "gali", "terrace",
-  "मार्ग", "गली", "नगर", "अपार्टमेंट", "धाम", "कॉलोनी", "தெரு", "சாலை", "இல்லம்", "நகர்", "ರಸ್ತೆ", "ನಗರ", "ಮನೆ",
+  "मार्ग", "गली", "नगर", "अपार्टमेंट", "धाम", "कॉलोनी", "कालोनी", "रोड", "लेन", "विहार", "सेक्टर", "ब्लॉक",
+  "सोसाइटी", "मंजिल", "मंज़िल", "एन्क्लेव", "टावर", "बाग", "बाजार", "बाज़ार", "पार्क", "फेज", "रेजिडेंसी",
+  "தெரு", "சாலை", "இல்லம்", "நகர்", "ರಸ್ತೆ", "ನಗರ", "ಮನೆ",
 );
 export const landmarkBefore = phrases(
   "landmark", "near", "opposite", "opp", "behind", "beside", "next to", "above", "below", "across from",
-  "in front of", "paas mein", "paas me", "पास में", "लैंडमार्क", "नज़दीक", "அடையாளம்", "ಗುರುತು",
+  "in front of", "paas mein", "paas me", "पास में", "सामने", "लैंडमार्क", "लैंड मार्क", "लैण्डमार्क",
+  "निशानी", "पहचान", "नज़दीक", "नजदीक", "அடையாளம்", "ಗುರುತು",
 );
 export const landmarkAfter = phrases(
   "ke paas", "k paas", "ke pas", "ke samne", "ke saamne", "ke piche", "ke peeche", "ke bagal", "ke side",
   "ke upar", "k upar", "के पास", "के सामने", "के पीछे", "के बगल", "के ऊपर", "के नज़दीक",
-  "அருகில்", "எதிரில்", "எதிர்ல", "பக்கத்தில்", "பக்கத்துல", "பின்னாடி", "pakkathula", "arugil", "ethirla",
-  "ಹತ್ತಿರ", "ಎದುರು", "ಪಕ್ಕ", "ಮುಂದೆ", "ಹಿಂದೆ", "hattira", "pakkadalli",
+  "के ठीक सामने", "के बिल्कुल सामने", "के बिलकुल सामने", "के सामने ही", "के पास में", "के बगल में",
+  "के बगल मे", "के पास ही", "के पीछे ही", "के नजदीक", "के समीप", "के बराबर में", "के बाजू में",
+  "அருகில்", "அருகே", "எதிரில்", "எதிர்ல", "எதிரே", "பக்கத்தில்", "பக்கத்துல", "பின்னாடி", "pakkathula", "arugil", "ethirla",
+  "ಹತ್ತಿರ", "ಹತ್ತಿರದಲ್ಲಿ", "ಎದುರು", "ಎದುರಿಗೆ", "ಪಕ್ಕ", "ಪಕ್ಕದಲ್ಲಿ", "ಮುಂದೆ", "ಹಿಂದೆ", "hattira", "pakkadalli",
 );
 export const addressChange = phrases(
   "different address", "another address", "wrong address", "address is wrong", "change address", "change my address", "update address", "update my address",
@@ -178,12 +203,16 @@ export const standaloneStop = new Set([
 ]);
 export const contact = phrases(
   "message", "messages", "msg", "msgs", "text", "texts", "sms", "whatsapp", "contact", "call", "calls",
-  "notifications", "alerts", "updates", "संदेश", "मैसेज", "मेसेज", "एसएमएस", "संपर्क", "कॉल",
-  "செய்தி", "மெசேஜ்", "குறுஞ்செய்தி", "தொடர்பு", "அழைப்பு", "ಸಂದೇಶ", "ಮೆಸೇಜ್", "ಸಂಪರ್ಕ", "ಕಾಲ್",
+  "notifications", "alerts", "updates", "संदेश", "मैसेज", "मेसेज", "मैसज", "मैसेजेस", "एसएमएस", "संपर्क", "कॉल",
+  "टेक्स्ट", "टेक्सट", "अपडेट", "व्हाट्सएप", "व्हाट्सऐप", "नोटिफिकेशन", "पिंग",
+  "செய்தி", "செய்திகளை", "மெசேஜ்", "குறுஞ்செய்தி", "தொடர்பு", "அழைப்பு", "கால்",
+  "ಸಂದೇಶ", "ಸಂದೇಶಗಳನ್ನು", "ಮೆಸೇಜ್", "ಮೆಸೇಜುಗಳನ್ನು", "ಸಂಪರ್ಕ", "ಕಾಲ್", "ಕರೆ",
 );
 export const endContact = phrases(
   "mat bhejo", "mat bhejna", "mat karo", "mat karna", "band karo", "band kar do", "bhejna band",
-  "nahi chahiye", "nhi chahiye", "बंद कर", "बंद कीजिए", "मत भेज", "मत कर", "मत कीजिए", "नहीं चाहिए",
+  "mat krna", "mat kro", "mt kro", "mt krna", "mat bhej", "mt bhejna", "mat bhejiye", "band kro", "band krdo",
+  "nahi chahiye", "nhi chahiye", "नहीं चाहिए", "नहीं चाहिये", "नहीं भेजना", "बंद कर", "बन्द कर", "बंद कीजि",
+  "मत भेज", "मत कर", "मत कीजि", "ना भेज", "न भेज", "ना कर",
   "நிறுத்து", "அனுப்பாத", "வேண்டாம்", "வேணாம்", "கொள்ளாத", "anuppatheenga", "pannatheenga",
   "ನಿಲ್ಲಿಸಿ", "ನಿಲ್ಲಿಸು", "ಕಳುಹಿಸಬೇಡಿ", "ಕಳಿಸಬೇಡಿ", "ಮಾಡಬೇಡಿ", "ಬೇಡ", "madbedi", "kalisabedi",
 );
@@ -203,24 +232,26 @@ export const hedge = phrases(
   "let me", "need to check", "need to ask", "i think", "may be", "ill check", "ill ask", "once i", "shayad", "shaayad", "agar", "lekin", "magar",
   "puchh ke", "poochh ke", "dekh ke", "check karke", "soch ke", "शायद", "अगर", "यदि", "लेकिन",
   "मगर", "परंतु", "किंतु", "पूछना", "चेक कर", "ஒருவேளை", "தெரியல", "தெரியவில்லை", "ஆனால்",
-  "இருந்தாலும்", "முதலில்", "கேட்டு", "பார்க்கிறேன்", "ಬಹುಶಃ", "ಗೊತ್ತಿಲ್ಲ", "ಆದರೆ", "ಆದ್ರೆ", "ಮೊದಲು", "ಕೇಳಿ", "ನೋಡುತ್ತೇನೆ",
+  "இருந்தாலும்", "இருந்தால்", "என்றால்", "முதலில்", "கேட்டு", "பார்க்கிறேன்", "ಬಹುಶಃ", "ಗೊತ್ತಿಲ್ಲ", "ಆದರೆ", "ಆದ್ರೆ", "ಇದ್ದರೆ", "ಮೊದಲು", "ಕೇಳಿ", "ನೋಡುತ್ತೇನೆ",
 );
 export const negation = phrases(
   "not", "dont", "didnt", "isnt", "arent", "wasnt", "shouldnt", "couldnt", "doesnt", "wont", "wouldnt", "cant", "cannot", "never", "mistake", "mat",
-  "नही", "செய்யாத", "பண்ணாத", "வேண்டாம்", "வேணாம்", "vendam", "venam", "beda", "ಬೇಡ", "ಮಾಡಬೇಡ",
+  "नही", "செய்யாத", "பண்ணாத", "அனுப்பாத", "வேண்டாம்", "வேணாம்", "vendam", "venam", "beda", "ಬೇಡ", "ಮಾಡಬೇಡ",
+  "ಕಳುಹಿಸಬೇಡ", "ಕಳಿಸಬೇಡ", "ಹಿಂತಿರುಗಿಸಬೇಡ", "ದೃಢೀಕರಿಸಬೇಡ",
 );
 export const change = phrases(
   "change", "modify", "different", "shift", "move", "badal", "badalna", "बदल", "மாற்ற", "மாத்த", "ಬದಲಾಯಿಸ",
 );
 
 export const keepOrder = phrases(
-  "want to keep", "ill keep it", "ill take it", "keep it", "changed my mind", "mat cancel", "mat return",
+  "want to keep", "ill keep it", "ill take it", "changed my mind", "mat cancel", "mat return",
   "mat wapas", "रद्द मत", "कैंसल मत", "वापस मत", "मत रद्द", "मत कैंसल", "मत वापस",
-  "ரத்து செய்ய வேண்டாம்", "ரத்து செய்யாத", "திருப்பி அனுப்ப வேண்டாம்", "திருப்பி அனுப்பாத",
+  "ரத்து செய்ய வேண்டாம்", "ரத்து பண்ண வேண்டாம்", "ரத்து செய்யாத", "திருப்பி அனுப்ப வேண்டாம்", "திருப்பி அனுப்பாத",
   "ರದ್ದು ಮಾಡಬೇಡ", "ವಾಪಸ್ ಕಳುಹಿಸಬೇಡ", "ವಾಪಸ್ ಬೇಡ",
 );
 export const cashOnly = phrases(
   "stick to cash", "only have cash", "pay cash", "cash only", "cash on delivery", "cod only", "keep cod",
+  "keep it on cod", "keep it cod",
   "cash hi", "sirf cash", "cod hi", "सिर्फ नकद", "सिर्फ कैश", "नकद ही", "कैश ही", "பணமாகவே", "ನಗದು ಮಾತ್ರ",
 );
 export const addressWords = phrases("address", "pincode", "pin code", "landmark", "पता", "पिनकोड", "முகவரி", "ವಿಳಾಸ");
@@ -228,7 +259,62 @@ export const deliveryWords = phrases(
   "deliver", "delivery", "bring it", "keep it", "want it", "want the order", "slot", "चाहिए मुझे",
   "डिलीवरी", "டெலிவரி", "ಡೆಲಿವರಿ",
 );
-export const cash = phrases("cash", "cod", "नकद", "कैश", "பணமாக", "ನಗದು");
+// A verb like "send" can answer the agent's return question. A recipient,
+// destination, or request to take possession makes the direction explicit.
+export const receive = phrases(
+  "deliver", "delivered", "delivery", "redeliver", "redelivery", "bring it", "bring my", "bring the",
+  "bring this", "bring me", "send it home", "send it to me", "send to me", "send it here", "to my house",
+  "to my home", "to my address", "give it to me", "give me the parcel", "receive it", "receive the",
+  "accept it", "accept the", "take it", "keep the order", "keep the parcel", "ship it to me",
+  "de do", "dedo", "de dijiye", "de dena", "de do na", "le aao", "le ao", "lekar aao", "lao", "la do",
+  "laa do", "la dena", "lena hai", "lena chahta", "lena chahti", "le lunga", "le lungi", "de jao", "pahuncha do", "pahucha do",
+  "दे दो", "देदो", "दे दीजिए", "दे दें", "दे देना", "दे जाओ", "ले आओ", "लेकर आओ", "लाना", "लाओ", "ला दो",
+  "लेना है", "लेना चाह", "ले लूंगा", "ले लूँगा", "ले लूंगी", "ले लूँगी", "पहुँचा", "पहुंचा", "डिलीवर", "डिलिवर",
+  "வீட்டுக்கு", "வீட்டிற்கு", "வீடுக்கு", "கொண்டு வா", "கொண்டு வர", "கொடுங்க", "கொடுங்கள்", "குடுங்க",
+  "டெலிவரி", "டெலிவர்", "வாங்கிக்க", "பெறுகிறேன்", "veetukku", "veetuku", "veettukku", "veetla",
+  "kondu vaanga", "kondu vanga", "kudunga", "kodunga", "vaangikaren",
+  "ಮನೆಗೆ", "ಕೊಡಿ", "ತನ್ನಿ", "ತಂದುಕೊಡಿ", "ತೆಗೆದುಕೊಳ್ಳು", "ಡೆಲಿವರಿ", "ಡೆಲಿವರ್",
+  "manege", "maneghe", "kodi", "tanni", "tandu kodi", "thandu kodi", "togoltini",
+);
+export const parcel = phrases(
+  "order", "parcel", "package", "shipment", "item", "saman", "samaan", "ऑर्डर", "आर्डर", "पार्सल", "सामान",
+  "ஆர்டர்", "பார்சல்", "பொருள்", "ಆರ್ಡರ್", "ಪಾರ್ಸೆಲ್", "ಸಾಮಾನು",
+);
+export const recipient = phrases(
+  "me", "here", "home", "my place", "mujhe", "muje", "mere paas", "yahan", "idhar", "ghar", "मुझे", "घर", "यहाँ", "यहां",
+  "எனக்கு", "எனக்குக்", "இங்கே", "enakku", "enaku", "ನನಗೆ", "ಇಲ್ಲಿಗೆ", "nanage", "nange",
+);
+export const dispatch = phrases(
+  "send", "ship", "dispatch", "give", "bhej", "bhejo", "bhejna", "bhejiye", "bhejdo", "bhijwa", "bhijwao",
+  "भेज", "भिजवा", "सामान दो", "पार्सल दो", "ऑर्डर दो", "அனுப்ப", "anuppunga", "anupunga", "ಕಳುಹಿ", "ಕಳಿಸಿ", "kalisi", "kalsi", "kaluhisi",
+);
+export const returnDirection = phrases(
+  "back", "return", "seller", "sender", "wapas", "vapas", "wapis", "वापस", "वापिस", "लौटा", "திருப்பி", "திரும்ப",
+  "thiruppi", "வாபஸ்", "ವಾಪಸ್", "ಹಿಂದಕ್ಕೆ", "ಹಿಂತಿರುಗಿ",
+);
+export const link = phrases("link", "लिंक", "லிங்க்", "லிங்க", "ಲಿಂಕ್");
+export const wish = phrases(
+  "want", "need", "would like", "id like", "chahiye", "chahie", "chaiye", "chahiyeh", "chahiy", "chahye",
+  "चाहिए", "चाहिये", "வேண்டும்", "வேணும்", "வேனும்", "venum", "vendum", "vaenum", "வேணு", "ಬೇಕು", "ಬೇಕಾಗಿದೆ", "beku", "beeku",
+);
+export const otherRequest = phrases(
+  "pickup", "pick up", "collect it", "to collect", "agent", "supervisor", "manager", "speak to", "talk to", "support",
+  "receipt", "invoice", "tracking number", "phone number", "mobile number", "customer care",
+  "पिकअप", "एजेंट", "मैनेजर", "பிக்கப்", "பேச வேண்டும்", "ಪಿಕಪ್", "ಮಾತನಾಡಬೇಕು",
+);
+export const deniedRefusal = phrases(
+  "didnt refuse", "did not refuse", "never refused", "didnt say no", "did not say no", "never said no",
+  "didnt say cancel", "never said cancel", "mana nahi", "mana nhi", "mana nahin", "na nahi bola",
+  "nahi bola hi nahi", "nahi kaha hi nahi", "मना नहीं", "मना नही", "ना नहीं कहा", "नहीं बोला ही नहीं",
+  "சொல்லவில்லை", "சொல்லல", "மறுக்கவில்லை", "sollala", "sollavillai",
+  "ಹೇಳಿಲ್ಲ", "ಹೇಳಲಿಲ್ಲ", "ಅಂದಿಲ್ಲ", "ಅನ್ನಲಿಲ್ಲ", "ನಿರಾಕರಿಸಿಲ್ಲ", "helilla", "helalilla", "andilla",
+);
+export const scheduleWords = phrases(
+  "time", "date", "day", "slot", "timing", "samay", "din", "waqt", "समय", "दिन", "तारीख", "टाइम",
+  "நேரம்", "தேதி", "நாள்", "ಸಮಯ", "ದಿನ", "ದಿನಾಂಕ",
+);
+export const exchange = phrases("exchange", "replace", "replacement", "reorder", "दूसरा भेज", "बदले में", "மாற்றி அனுப்ப", "ಬದಲಿಗೆ");
+export const cash = phrases("cash", "cod", "नकद", "कैश", "सीओडी", "பணமாக", "சிஓடி", "ನಗದು", "ಸಿಒಡಿ");
 export const unavailable = phrases(
   "im out", "am out", "out of", "not available", "not home", "not free", "not possible", "not working",
   "wont work", "cant", "cannot", "busy", "meeting", "meetings", "travelling", "traveling", "unavailable",
