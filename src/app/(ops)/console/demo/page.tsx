@@ -108,7 +108,7 @@ function Ready({ session, reset }: { session: Session; reset: () => void }) {
   );
 }
 
-const choice = "relative flex cursor-pointer items-center rounded-xl border border-line bg-card hover:bg-surface has-checked:border-primary has-checked:bg-surface-low has-checked:text-on-primary-soft has-focus-visible:outline-2 has-focus-visible:outline-primary";
+const choice = "choice-tile relative flex cursor-pointer items-center rounded-xl border border-line bg-card has-focus-visible:outline-2 has-focus-visible:outline-primary";
 function Demo() {
   const params = useSearchParams();
   const [reason, setReason] = useState<ReasonCode>(() => issueCodes.find(r => r === params.get("reason")) ?? "ADDRESS_ISSUE");
@@ -135,12 +135,12 @@ function Demo() {
         <form className="desk-panel flex flex-col gap-4 p-4 sm:gap-6 sm:p-7" onSubmit={e => { e.preventDefault(); create(); }}>
           <fieldset disabled={!!action.pending}>
             <legend className="mb-3 text-base font-semibold">What went wrong?</legend>
-            <div className="grid grid-cols-2 gap-2 sm:gap-3">
+            <div className="grid auto-rows-fr grid-cols-2 gap-2 sm:gap-3">
               {issueCodes.map(code => (
-                <label key={code} className={choice + " min-h-12 gap-1.5 p-1.5 text-[13px] font-medium last:col-span-2 sm:gap-2.5 sm:p-2.5 sm:text-sm"}>
+                <label key={code} className={choice + " min-h-12 gap-1.5 p-1.5 text-[13px] font-medium sm:gap-2.5 sm:p-2.5 sm:text-sm"}>
                   <input type="radio" className="sr-only" name="reason_code" value={code} checked={reason === code} onChange={() => setReason(code)} />
                   <IssueIcon code={code} small />{reasons[code]}
-                  {reason === code && <Check className="ml-auto hidden text-primary sm:block" size={17} aria-hidden />}
+                  {reason === code && <Check className="ml-auto hidden sm:block" size={17} aria-hidden />}
                 </label>
               ))}
             </div>
@@ -149,7 +149,7 @@ function Demo() {
             <legend className="mb-3 text-base font-semibold">Customer language</legend>
             <div className="grid grid-cols-6 gap-2 sm:grid-cols-5">
               {languageCodes.map(code => (
-                <label key={code} className={choice + " col-span-2 min-h-11 flex-col justify-center gap-0.5 px-1 py-1.5 text-[13px] font-medium has-checked:ring-1 has-checked:ring-primary sm:col-span-1 sm:min-h-16 sm:text-sm max-sm:nth-[-n+2]:col-span-3"}>
+                <label key={code} className={choice + " col-span-2 min-h-11 flex-col justify-center gap-0.5 px-1 py-1.5 text-[13px] font-medium has-checked:ring-1 has-checked:ring-(--tile-accent) sm:col-span-1 sm:min-h-16 sm:text-sm max-sm:nth-[-n+2]:col-span-3"}>
                   <input type="radio" className="sr-only" name="language" value={code} checked={language === code} onChange={() => setLanguage(code)} />
                   {languages[code]}
                   {nativeNames[code] !== languages[code] && <span lang={code} className="text-[13px] font-normal">{nativeNames[code]}</span>}

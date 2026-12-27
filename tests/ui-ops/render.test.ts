@@ -6,6 +6,7 @@ import { MetricsProvider } from "@/components/ops/MetricsProvider";
 import { Workspace } from "@/components/ops/Workspace";
 import { useReplyDraft } from "@/components/ops/drafts";
 import { Thread } from "@/components/ops/Thread";
+import { BrandIcon } from "@/components/ops/BrandIcon";
 
 let total = 1;
 let query = "";
@@ -94,7 +95,8 @@ function metricsText() {
 
 it("distinguishes the two rescue rates and shows the source breakdown", () => {
   const text = metricsText();
-  expect(text).toContain("Rescue rate 80% 8 of 10 who replied Median time to resolve 1 min Cost per rescue ₹0.50 Repeated writes prevented 3");
+  expect(text).toContain("Rescue rate 80% 8 of 10 who replied Contacted 20 Median time to resolve 1 min Cost per rescue ₹0.50");
+  expect(text).toContain("Repeated writes prevented 3");
   expect(text).toContain("20 contacted · 10 not answered yet · 8 rescued, 40% of contacted");
   expect(text).toContain("Live feed 12 3 2 66.7% Demo 5 4 3 75% Judge API 3 3 3 100%");
   expect(text).toContain("does not send the link by SMS or WhatsApp");
@@ -158,4 +160,12 @@ it("renders language and follow-up totals directly from the metrics response", (
   for (const pair of ["Tamil / தமிழ் 13 65%", "Hindi / हिन्दी 7 35%", "Kannada / ಕನ್ನಡ 0 0%", "Opted out 2", "Handed off 4", "No reply 5", "Awaiting reply 6", "Repeated writes prevented 3"]) {
     expect(text.replace(/\s+/g, " ")).toContain(pair);
   }
+});
+
+it("uses local brand artwork and falls back to initials for custom names", () => {
+  const icon = (name: string) => renderToStaticMarkup(createElement(BrandIcon, { name }));
+  expect(icon("  boAt  ")).toContain('src="/brands/boat.png"');
+  expect(icon("Lenskart Lite")).toContain('src="/brands/lenskart.png"');
+  expect(icon("Example Shop")).toContain(">ES<");
+  expect(icon("Example Shop")).not.toContain("<img");
 });

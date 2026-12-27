@@ -27,37 +27,49 @@ function Summary({ data }: { data: Metrics }) {
   const minutes = data.medianMinutesToResolve;
   const duration = minutes < 1 ? Math.round(minutes * 60) + " sec" : Math.round(minutes) + " min";
   const cost = data.costPerRescueInr?.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const metrics = [
+    {
+      Icon: PackageCheck, name: "Rescue rate", value: percentage(data.rescuedReplies, data.replied),
+      detail: data.replied ? `${number(data.rescuedReplies)} of ${number(data.replied)} who replied` : "No replies yet",
+      tone: "bg-linear-to-br from-[#5949df] to-[#903178] text-on-primary",
+    },
+    {
+      Icon: MessagesSquare, name: "Contacted", value: number(data.contacted),
+      tone: "bg-orange-100 text-orange-800 dark:bg-[#3b211a] dark:text-orange-300",
+    },
+    {
+      Icon: Clock3, name: "Median time to resolve", value: data.resolved ? duration : "—",
+      tone: "bg-amber-100 text-amber-800 dark:bg-[#35280f] dark:text-amber-300",
+    },
+    {
+      Icon: IndianRupee, name: "Cost per rescue", value: cost ? "₹" + cost : "—",
+      tone: "bg-rose-100 text-rose-800 dark:bg-[#381e2b] dark:text-rose-300",
+    },
+  ];
   return (
-    <section aria-label="Key metrics" className="grid gap-4 lg:grid-cols-[1.05fr_2fr]">
-      <div className="relative isolate overflow-hidden rounded-2xl bg-linear-to-br from-primary to-(--background-color-on-primary-soft) px-6 py-5 text-on-primary">
-        <div aria-hidden className="absolute inset-y-0 right-0 -z-10 grid w-[37%] place-items-center">
-          <div className="grid size-16 place-items-center rounded-full border border-on-primary/35 bg-on-primary/15 shadow-(--rescue-rings)">
-            <PackageCheck size={32} strokeWidth={1.6} />
-          </div>
-        </div>
-        <h2 className="text-[15px] font-medium">Rescue rate</h2>
-        <p className="my-1 text-[40px] leading-tight font-bold tracking-tight tabular-nums">{percentage(data.rescuedReplies, data.replied)}</p>
-        <p className="text-sm">{data.replied ? `${number(data.rescuedReplies)} of ${number(data.replied)} who replied` : "No replies yet"}</p>
-      </div>
-      <dl className="desk-panel grid grid-cols-3 items-stretch divide-x divide-line py-4 sm:py-5">
-        {[
-          { Icon: Clock3, name: "Median time to resolve", value: data.resolved ? duration : "—", tint: "bg-warning-soft text-on-warning-soft" },
-          { Icon: IndianRupee, name: "Cost per rescue", value: cost ? "₹" + cost : "—", tint: "bg-success-soft text-success" },
-          { Icon: ShieldCheck, name: "Repeated writes prevented", value: number(data.repeatedWritesPrevented), tint: "bg-surface-low text-primary" },
-        ].map(({ Icon, name, value, tint }) => (
-          <div key={name} className="flex flex-col justify-between gap-1 px-2.5 sm:px-6">
-            <dt className="text-[13px] font-medium text-ink-muted sm:text-sm">
-              <span className={`mb-2 grid size-9 place-items-center rounded-xl ${tint}`}><Icon size={19} aria-hidden /></span>
+    <section className="grid gap-3">
+      <dl aria-label="Key metrics" className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-[1.15fr_1fr_1.15fr_1fr]">
+        {metrics.map(({ Icon, name, value, detail, tone }) => (
+          <div key={name} className={`metric-card rounded-2xl ${tone}`}>
+            <dt className="font-medium">
               {name}
+              <span className="metric-icon" aria-hidden><Icon size="0.54em" strokeWidth={1.75} /></span>
             </dt>
-            <dd className="text-xl font-bold tracking-tight tabular-nums sm:text-[28px] sm:leading-9">{value}</dd>
+            <dd className={`font-bold tracking-tight tabular-nums ${detail ? "" : "text-ink"}`}>{value}</dd>
+            {detail && <dd className="text-xs sm:text-sm">{detail}</dd>}
           </div>
         ))}
       </dl>
-      <p className="text-[13px] text-ink-muted tabular-nums lg:col-span-full">
-        {number(data.contacted)} contacted · {number(data.contacted - data.replied)} not answered yet
-        {" "}· {number(data.resolved)} rescued, {percentage(data.resolved, data.contacted)} of contacted
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 text-[13px] text-ink-muted tabular-nums">
+        <p>
+          {number(data.contacted)} contacted · {number(data.contacted - data.replied)} not answered yet
+          {" "}· {number(data.resolved)} rescued, {percentage(data.resolved, data.contacted)} of contacted
+        </p>
+        <p className="flex items-center gap-1.5">
+          <ShieldCheck size={16} className="text-success" aria-hidden />
+          Repeated writes prevented <strong className="text-ink">{number(data.repeatedWritesPrevented)}</strong>
+        </p>
+      </div>
     </section>
   );
 }

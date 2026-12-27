@@ -40,10 +40,9 @@
   --chart-slate: var(--color-slate-400);
   --panel-shadow: 0 2px 5px color-mix(in srgb, var(--color-ink) 3%, transparent);
   --preview-shadow: 0 8px 30px color-mix(in srgb, var(--color-indigo-800) 13%, transparent);
-  --rescue-rings:
-    0 0 0 20px color-mix(in srgb, var(--color-on-primary) 5.5%, transparent),
-    0 0 0 43px color-mix(in srgb, var(--color-on-primary) 4.7%, transparent),
-    0 0 0 68px color-mix(in srgb, var(--color-on-primary) 4%, transparent);
+  --tile-accent: #ee9457;
+  --tile-fill: #39251c;
+  --tile-ink: #ffc28e;
 }
 
 [data-theme="light"] .desk {
@@ -61,6 +60,9 @@
   --color-success: var(--color-emerald-700);
   --color-warning-soft: var(--color-amber-100);
   --color-on-warning-soft: var(--color-amber-800);
+  --tile-accent: #c25a1d;
+  --tile-fill: #ffeddd;
+  --tile-ink: #913708;
 }
 
 .desk-nav [aria-current]::after {
@@ -101,6 +103,94 @@
   line-height: 1.2;
   font-weight: 700;
   letter-spacing: -.04em;
+}
+
+.choice-tile:hover {
+  background-color: color-mix(in srgb, var(--tile-accent) 8%, var(--color-card));
+}
+
+.choice-tile:is([aria-current="true"], [aria-pressed="true"], :has(:checked)) {
+  background: var(--tile-fill);
+  border-color: var(--tile-accent);
+  color: var(--tile-ink);
+}
+
+.metric-card {
+  container-type: inline-size;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  overflow: hidden;
+  gap: .25rem;
+  padding-block: 1.25rem;
+}
+
+.metric-card > :is(dt, dd) {
+  padding-left: clamp(.875rem, 7cqi, 1.5rem);
+  padding-right: 33%;
+}
+
+.metric-card dt {
+  font-size: clamp(.8125rem, 5.1cqi, .9375rem);
+  text-wrap: balance;
+}
+
+.metric-card dd:first-of-type {
+  font-size: clamp(1.5rem, 11cqi, 2rem);
+  line-height: 1.25;
+}
+
+.metric-card:first-child dd:first-of-type {
+  font-size: clamp(1.75rem, 12cqi, 2.5rem);
+}
+
+.metric-icon {
+  position: absolute;
+  z-index: -1;
+  top: 50%;
+  right: 17%;
+  transform: translate(50%, -50%);
+  display: grid;
+  place-items: center;
+  font-size: clamp(2.5rem, 21cqi, 4rem);
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  box-shadow:
+    0 0 0 .28em color-mix(in srgb, currentColor 6%, transparent),
+    0 0 0 .59em color-mix(in srgb, currentColor 5%, transparent),
+    0 0 0 .94em color-mix(in srgb, currentColor 4%, transparent);
+}
+
+@media (width < 34rem) {
+  .metric-card {
+    justify-content: flex-start;
+    padding-block: .875rem;
+  }
+
+  .metric-card > :is(dt, dd) {
+    padding-inline: min(.75rem, 7cqi);
+  }
+
+  .metric-card dt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .25rem;
+    font-size: clamp(.75rem, 8.6cqi, .8125rem);
+    line-height: 1.3;
+  }
+
+  .metric-icon {
+    position: relative;
+    inset: auto;
+    flex-shrink: 0;
+    transform: none;
+  }
 }
 
 .desk :is(button, a) {

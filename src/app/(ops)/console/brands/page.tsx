@@ -8,7 +8,8 @@ import {
 import { useRef, useState } from "react";
 import type { BrandConfig } from "@/lib/agent/types";
 import { send, useAction, useResource } from "@/components/ops/api";
-import { type BrandDirectory, initials, languageCodes, languageLabel } from "@/components/ops/data";
+import { BrandIcon } from "@/components/ops/BrandIcon";
+import { type BrandDirectory, languageCodes, languageLabel } from "@/components/ops/data";
 import { Feedback, field, Notice, primary, secondary, SwitchTrack } from "@/components/ops/ui";
 
 const actions = [
@@ -30,13 +31,6 @@ function toggle<T>(values: T[], value: T) {
   return values.includes(value) ? values.filter(v => v !== value) : [...values, value];
 }
 
-function Monogram({ name }: { name: string }) {
-  const colors = ["bg-primary-soft text-on-primary-soft", "bg-warning-soft text-on-warning-soft", "bg-success-soft text-success",
-    "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300", "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300"];
-  const color = colors[Array.from(name).reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % colors.length];
-  return <span aria-hidden className={`grid size-10 shrink-0 place-items-center rounded-xl font-semibold ${color}`}>{initials(name)}</span>;
-}
-
 function Settings({ config, edit, busy }: { config: BrandConfig; edit: (config: BrandConfig) => void; busy: boolean }) {
   const { brand, tone, allowedActions, languages: enabled } = config;
   return (
@@ -46,13 +40,13 @@ function Settings({ config, edit, busy }: { config: BrandConfig; edit: (config: 
         <div className="grid gap-3 sm:grid-cols-2">
           {tones.map(({ code, Icon, name, example }) => (
             <button key={code} aria-pressed={tone === code} onClick={() => edit({ ...config, tone: code })}
-              className="flex items-start gap-3 rounded-xl border border-line p-4 text-left hover:bg-surface aria-pressed:border-primary aria-pressed:bg-surface-low">
-              <Icon size={20} className="text-primary" aria-hidden />
+              className="choice-tile flex items-start gap-3 rounded-xl border border-line p-4 text-left">
+              <Icon size={20} aria-hidden />
               <span className="grid flex-1 gap-1">
                 <span className="font-semibold">{name}</span>
                 <span className="text-[13px] text-ink-muted">“{example}”</span>
               </span>
-              {tone === code && <Check size={17} className="text-primary" aria-hidden />}
+              {tone === code && <Check size={17} aria-hidden />}
             </button>
           ))}
         </div>
@@ -76,7 +70,7 @@ function Settings({ config, edit, busy }: { config: BrandConfig; edit: (config: 
           {languageCodes.map(lang => (
             <button key={lang} aria-pressed={enabled.includes(lang)}
               onClick={() => edit({ ...config, languages: toggle(enabled, lang) })}
-              className="flex min-h-10 items-center gap-1.5 rounded-lg border border-line px-3 py-2 text-[13px] font-medium text-ink-muted hover:bg-surface aria-pressed:border-primary/30 aria-pressed:bg-surface-low aria-pressed:text-on-primary-soft">
+              className="choice-tile flex min-h-10 items-center gap-1.5 rounded-lg border border-line px-3 py-2 text-[13px] font-medium text-ink-muted">
               {enabled.includes(lang) && <Check size={14} aria-hidden />}{languageLabel(lang)}
             </button>
           ))}
@@ -197,8 +191,8 @@ function Editor({ initial }: { initial: BrandDirectory }) {
               {!matches.length && <Notice>No brands found.</Notice>}
               {matches.map(brand => (
                 <button key={brand} onClick={() => setSelected(brand)} aria-current={brand === selected ? "true" : undefined}
-                  className="flex w-full items-center gap-3 rounded-xl p-3 text-left hover:bg-surface aria-[current]:bg-surface-low aria-[current]:text-primary">
-                  <Monogram name={brand} />
+                  className="choice-tile flex w-full items-center gap-3 rounded-xl p-3 text-left">
+                  <BrandIcon name={brand} />
                   <span className="grid flex-1 gap-1">
                     <span className="font-semibold">{brand}</span>
                     <span className={`text-xs ${drafts.has(brand) ? "text-on-warning-soft" : "text-ink-muted"}`}>{state(brand)}</span>
@@ -213,7 +207,7 @@ function Editor({ initial }: { initial: BrandDirectory }) {
           </select>
           <section className="desk-panel min-w-0">
             <header className="flex flex-wrap items-center gap-3 border-b border-line p-5 sm:px-7">
-              <Monogram name={selected} />
+              <BrandIcon name={selected} />
               <h2 className="mr-auto text-xl font-semibold tracking-tight">{selected}</h2>
               <Link className="flex items-center gap-1 text-[13px] font-medium text-primary hover:underline"
                 href={`/console?brand=${encodeURIComponent(selected)}`}>Conversations <ArrowUpRight size={15} aria-hidden /></Link>
