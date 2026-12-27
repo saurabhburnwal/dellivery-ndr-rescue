@@ -17,5 +17,8 @@ export function getDb(): Database {
   if (injected) return injected;
   return cache.ndrDatabase ??= drizzle(postgres(requireEnv("DATABASE_URL"), {
     prepare: false,
+    max: 5,
+    idle_timeout: 20,
+    connect_timeout: 10,
   }), { schema });
 }

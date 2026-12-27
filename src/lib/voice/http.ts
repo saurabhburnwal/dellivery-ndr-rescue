@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { checkBudget } from "./budget";
+import { checkBudget, recordSpeechCost, voiceAvailable } from "./budget";
 import { createSarvamClient, VoiceUnavailableError } from "./sarvam";
 
 export const conversationIdSchema = z.string().regex(/\S/);
@@ -11,11 +11,16 @@ export async function serveVoice(
   amount: number,
   run: (client: ReturnType<typeof createSarvamClient>) => Promise<Response>,
 ): Promise<Response> {
-  const client = createSarvamClient(() => {
-    if (!checkBudget(conversationId, kind, amount)) throw new BudgetExceededError();
+  const client = createSarvamClient(async () => {
+    if (!await checkBudget(conversationId, kind, amount)) throw new BudgetExceededError();
   });
   try {
-    return await run(client);
+    if (!await voiceAvailable(conversationId)) {
+      return Response.json({ error: "Conversation unavailable" }, { status: 404 });
+    }
+    const response = await run(client);
+    await recordSpeechCost(conversationId, kind, amount);
+    return response;
   } catch (error) {
     if (error instanceof BudgetExceededError) {
       return Response.json({ error: "Voice budget exhausted", fallback: "browser" }, { status: 429 });

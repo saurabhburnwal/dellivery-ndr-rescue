@@ -20,7 +20,9 @@ function response({ body, status, headers }: { body: unknown; status: number; he
 
 function setup(apiKey = randomUUID()) {
   const fetchImpl = vi.fn<typeof fetch>();
-  const sleep = vi.fn<(ms: number) => Promise<void>>().mockResolvedValue(undefined);
+  const sleep = vi.fn(async (ms: number) => {
+    if (vi.isFakeTimers()) vi.advanceTimersByTime(ms);
+  });
   const client = new TmsClient({ baseUrl: "https://tms.test/", apiKey, fetchImpl, sleep });
   return { client, fetchImpl, sleep, apiKey };
 }
@@ -57,6 +59,7 @@ describe("TMS reads", () => {
   });
 
   it("respects Retry-After on 429", async () => {
+    vi.useFakeTimers();
     const { client, fetchImpl, sleep } = setup();
     fetchImpl.mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "7" } }))
       .mockResolvedValueOnce(response(afterReattempt));
@@ -127,11 +130,30 @@ describe("TMS writes", () => {
       applied.add(id);
       throw new Error("connection lost after commit");
     });
-    await expect(client.write(awb, action, key)).resolves.toEqual({ status: "ok", shipment: replay.body });
+    await expect(client.write(awb, action, key)).resolves.toEqual({ status: "ok", shipment: replay.body, replayed: true });
     expect(keys).toEqual([key, key]);
     expect(applied.size).toBe(1);
     expect(fetchImpl.mock.calls[0][0]).toBe(`https://tms.test/v1/shipments/${awb}/reattempt`);
     expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual(scheduled.body.next_attempt);
+  });
+
+  it("caps repeated Retry-After 60 waits at the total deadline, including time used before the write", async () => {
+    vi.useFakeTimers();
+    const start = Date.now();
+    const { client, fetchImpl, sleep } = setup();
+    vi.advanceTimersByTime(5_000);
+    fetchImpl.mockImplementation(async () => new Response(null, { status: 429, headers: { "Retry-After": "60" } }));
+    expect(await client.write(awb, action, key)).toEqual({ status: "unknown" });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(sleep.mock.calls).toEqual([[60_000], [25_000]]);
+    expect(Date.now() - start).toBe(90_000);
+  });
+
+  it("attempts verification only once even when the GET also fails transiently", async () => {
+    const { client, fetchImpl } = setup();
+    fetchImpl.mockImplementation(async () => new Response(null, { status: 503 }));
+    expect(await client.write(awb, action, key)).toEqual({ status: "unknown" });
+    expect(fetchImpl).toHaveBeenCalledTimes(7);
   });
 
   it("verifies after six uncertain attempts with capped exponential backoff", async () => {

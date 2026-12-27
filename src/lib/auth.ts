@@ -1,6 +1,11 @@
 import { SignJWT } from "jose/jwt/sign";
 import { jwtVerify } from "jose/jwt/verify";
 import type { NextRequest } from "next/server";
+import { createHash } from "node:crypto";
+import { and, eq, gte, sql } from "drizzle-orm";
+import { secretMatches } from "./crypto";
+import { getDb } from "./db";
+import { loginFailures } from "./db/schema";
 import { getEnv, requireEnv } from "./env";
 
 export const sessionCookie = "ndr_ops";
@@ -28,7 +33,23 @@ function configuredPassword(email: string) {
 export async function login(email: string, password: string) {
   const subject = email.trim().toLowerCase();
   const expected = configuredPassword(subject);
-  if (!expected || password !== expected) return null;
+  const emailHash = createHash("sha256").update(subject).digest("hex");
+  const db = getDb();
+  const expired = sql`${loginFailures.windowStart} <= now() - interval '10 minutes'`;
+  if (!secretMatches(password, expected ?? "") || !expected) {
+    await db.insert(loginFailures).values({ emailHash, failures: 1 }).onConflictDoUpdate({
+      target: loginFailures.emailHash,
+      set: {
+        failures: sql`case when ${expired} then 1 else least(5, ${loginFailures.failures} + 1) end`,
+        windowStart: sql`case when ${expired} then now() else ${loginFailures.windowStart} end`,
+      },
+    });
+    return null;
+  }
+  const [blocked] = await db.select().from(loginFailures).where(and(
+    eq(loginFailures.emailHash, emailHash), gte(loginFailures.failures, 5), sql`not (${expired})`,
+  ));
+  if (blocked) return null;
   return new SignJWT({})
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(subject)

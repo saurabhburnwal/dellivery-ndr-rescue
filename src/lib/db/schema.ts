@@ -1,5 +1,5 @@
 import {
-  boolean, index, integer, jsonb, numeric, pgEnum, pgTable, serial, text, timestamp,
+  boolean, doublePrecision, index, integer, jsonb, numeric, pgEnum, pgTable, serial, text, timestamp,
 } from "drizzle-orm/pg-core";
 import type { AgentState, Lang, Outcome, ReasonCode, TmsAction } from "@/lib/agent/types";
 import type { NdrEvent } from "@/lib/tms/types";
@@ -36,6 +36,12 @@ export const conversations = pgTable("conversations", {
   resolvedAt: time("resolved_at"),
   reminderSentAt: time("reminder_sent_at"),
   voiceCallAt: time("voice_call_at"),
+  finishedAt: time("finished_at"),
+  lockToken: text("lock_token"),
+  lockedUntil: time("locked_until"),
+  ttsCalls: integer("tts_calls").notNull().default(0),
+  ttsCharacters: integer("tts_characters").notNull().default(0),
+  sttSeconds: doublePrecision("stt_seconds").notNull().default(0),
 }, table => [
   index("conversations_awb_idx").on(table.awb),
   index("conversations_status_contact_idx").on(table.status, table.firstContactAt),
@@ -73,14 +79,34 @@ export const timelineEvents = pgTable("timeline_events", {
 export const writeStatus = pgEnum("write_status", ["pending", "ok", "unknown", "failed"]);
 export const tmsWrites = pgTable("tms_writes", {
   idempotencyKey: text("idempotency_key").primaryKey(),
+  conversationId: text("conversation_id").references(() => conversations.id),
   awb: text("awb").notNull(),
   action: text("action").$type<TmsAction["type"]>().notNull(),
   payload: jsonb("payload").$type<Omit<TmsAction, "type">>().notNull(),
   status: writeStatus("status").notNull().default("pending"),
   attempts: integer("attempts").notNull().default(0),
+  replays: integer("replays").notNull().default(0),
   lastError: text("last_error"),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
+}, table => [index("tms_writes_status_updated_idx").on(table.status, table.updatedAt)]);
+
+export const tmsBuckets = pgTable("tms_buckets", {
+  keyHash: text("key_hash").primaryKey(),
+  tokens: doublePrecision("tokens").notNull(),
+  updatedAt: updatedAt(),
+  pausedUntil: time("paused_until"),
+});
+
+export const loginFailures = pgTable("login_failures", {
+  emailHash: text("email_hash").primaryKey(),
+  failures: integer("failures").notNull(),
+  windowStart: time("window_start").notNull().defaultNow(),
+});
+
+export const jobClaims = pgTable("job_claims", {
+  name: text("name").primaryKey(),
+  claimedAt: time("claimed_at").notNull().defaultNow(),
 });
 
 export const brandTone = pgEnum("brand_tone", ["friendly", "formal"]);
@@ -110,6 +136,10 @@ export const voiceCalls = pgTable("voice_calls", {
   kind: voiceKind("kind").notNull(),
   status: text("status").notNull(),
   twilioSid: text("twilio_sid"),
+  followUp: boolean("follow_up").notNull().default(false),
   startedAt: time("started_at").notNull().defaultNow(),
   endedAt: time("ended_at"),
-}, table => [index("voice_calls_conversation_idx").on(table.conversationId)]);
+}, table => [
+  index("voice_calls_conversation_idx").on(table.conversationId),
+  index("voice_calls_status_started_idx").on(table.status, table.startedAt),
+]);

@@ -1,3 +1,7 @@
+import { eq } from "drizzle-orm";
+import { conversations, llmUsage } from "@/lib/db/schema";
+import { computeMetrics } from "@/lib/orchestrator";
+import { voiceDatabase } from "./database";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, POST as tts } from "@/app/api/voice/tts/route";
 import { POST as stt } from "@/app/api/voice/stt/route";
@@ -6,6 +10,7 @@ import { signedTtsUrl, signTts, verifyTtsSignature } from "@/lib/voice/tts-url";
 const origin = "https://rescue.example";
 const input = { text: "कल + 5? & #1", lang: "hi", conversationId: "id&2" } as const;
 const fetchMock = vi.fn<typeof fetch>();
+const db = voiceDatabase(input.conversationId, "auth", "retry", "missing-key", "pcm", "webm", "unavailable");
 
 beforeEach(() => {
   vi.stubEnv("SESSION_SECRET", "test-secret");
@@ -96,6 +101,45 @@ function wav(seconds: number) {
 }
 
 describe("voice routes", () => {
+  it("rejects missing and expired conversations but allows a recent final reply", async () => {
+    expect((await postAudio("missing", wav(1))).status).toBe(404);
+    expect((await postJson({ ...input, conversationId: "missing" })).status).toBe(404);
+    const where = eq(conversations.id, input.conversationId);
+    await db.update(conversations).set({ status: "closed", finishedAt: new Date(Date.now() - 610_000) }).where(where);
+    expect((await postJson(input)).status).toBe(404);
+    expect((await postAudio(input.conversationId, wav(1))).status).toBe(404);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await db.update(conversations).set({ finishedAt: new Date(Date.now() - 590_000) }).where(where);
+    fetchMock.mockResolvedValueOnce(Response.json({ audios: ["AAH/"] }));
+    expect((await postJson(input)).status).toBe(200);
+  });
+
+  it("rejects oversized audio and inconsistent or unsupported PCM formats", async () => {
+    expect((await postAudio("pcm", new Blob([new Uint8Array(1_500_001)]))).status).toBe(413);
+    for (const [offset, value] of [[22, 3], [24, 96000], [24, 7999], [34, 8], [28, 999999], [40, 200]]) {
+      const bytes = Buffer.from(await wav(1).arrayBuffer());
+      if (offset === 22 || offset === 34) bytes.writeUInt16LE(value, offset);
+      else bytes.writeUInt32LE(value, offset);
+      if (offset === 24) bytes.writeUInt32LE(2 * value, 28);
+      expect((await postAudio("pcm", new Blob([bytes], { type: "audio/wav" }))).status).toBe(400);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("bills successful speech in INR for the measured seconds and characters", async () => {
+    fetchMock.mockResolvedValueOnce(Response.json({ transcript: "Hello", language_code: "en-IN" }))
+      .mockResolvedValueOnce(Response.json({ audios: ["AAH/"] }));
+    expect((await postAudio(input.conversationId, wav(30))).status).toBe(200);
+    expect((await postJson({ ...input, text: "hello" })).status).toBe(200);
+    const costs = await db.select().from(llmUsage).orderBy(llmUsage.id);
+    expect(costs).toMatchObject([
+      { provider: "sarvam", costInr: "0.245" }, { provider: "sarvam", costInr: "0.01" },
+    ]);
+    expect((await computeMetrics()).costPerRescueInr).toBeNull();
+    await db.update(conversations).set({ status: "resolved" }).where(eq(conversations.id, input.conversationId));
+    expect((await computeMetrics()).costPerRescueInr).toBeCloseTo(0.255);
+  });
+
   it("checks the remaining character allowance again before a 5xx retry", async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 500 }));
     const response = await postJson({ ...input, conversationId: "retry", text: "x".repeat(1001) });

@@ -1,11 +1,13 @@
-import type { NextRequest } from "next/server";
+import { after, type NextRequest } from "next/server";
 import { z } from "zod";
 import { conversationStatus } from "@/lib/db/schema";
-import { listConversations } from "@/lib/orchestrator";
+import { requestDeadline } from "@/lib/tms/client";
+import { listConversations, tickIfDue } from "@/lib/orchestrator";
 import { languageSchema, reasonCodeSchema } from "@/lib/tms/types";
 import { ops, parse } from "../../_route";
 
 export const runtime = "nodejs";
+export const maxDuration = 120;
 
 const filters = z.object({
   status: z.enum(conversationStatus.enumValues).optional(),
@@ -16,8 +18,11 @@ const filters = z.object({
 });
 
 export async function GET(request: NextRequest) {
+  const deadline = requestDeadline();
   return ops(request, async () => {
     const query = Object.fromEntries([...request.nextUrl.searchParams].filter(([, value]) => value));
-    return { conversations: await listConversations(parse(filters, query)) };
+    const conversations = await listConversations(parse(filters, query));
+    after(() => tickIfDue(deadline));
+    return { conversations };
   });
 }

@@ -1,36 +1,23 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { pauseBucket, takeToken } from "./bucket";
 import {
   ndrSchema, shipmentSchema, writeResponseSchema,
   type NdrEvent, type Shipment, type WriteAction, type WriteResult,
 } from "./types";
 
 const maxAttempts = 6;
-const capacity = 28;
-const refillMs = 60_000 / capacity;
-const buckets = new Map<string, { tokens: number; at: number }>();
-let lastCleanup = 0;
+export const requestDeadline = () => Date.now() + 90_000;
 
 type Sleep = (ms: number) => Promise<void>;
 type OnAttempt = (attempt: number, previousError?: string) => Promise<void>;
-type Options = { baseUrl: string; apiKey: string; fetchImpl?: typeof fetch; sleep?: Sleep };
-
-// Reserve a token synchronously so concurrent callers don't wake up for the
-// same token. Negative balances represent requests already waiting in line.
-async function takeToken(key: string, sleep: Sleep) {
-  const now = Date.now();
-  if (now - lastCleanup >= 60_000) {
-    for (const [id, bucket] of buckets) {
-      if (bucket.tokens + (now - bucket.at) / refillMs >= capacity) buckets.delete(id);
-    }
-    lastCleanup = now;
-  }
-  const bucket = buckets.get(key) ?? { tokens: capacity, at: now };
-  bucket.tokens = Math.min(capacity, bucket.tokens + (now - bucket.at) / refillMs) - 1;
-  bucket.at = now;
-  buckets.set(key, bucket);
-  if (bucket.tokens < 0) await sleep(Math.ceil(-bucket.tokens * refillMs));
-}
+type Options = {
+  baseUrl: string;
+  apiKey: string;
+  fetchImpl?: typeof fetch;
+  sleep?: Sleep;
+  deadline?: number; // absolute UTC milliseconds, shared across the whole turn
+};
 
 export class TmsError extends Error {
   constructor(readonly status: number, readonly code: string) {
@@ -77,9 +64,11 @@ export class TmsClient {
   private readonly bucket: string;
   private readonly fetchImpl: typeof fetch;
   private readonly sleep: Sleep;
+  private readonly deadline: number;
   readonly #apiKey: string;
 
-  constructor({ baseUrl, apiKey, fetchImpl = fetch, sleep }: Options) {
+  constructor({ baseUrl, apiKey, fetchImpl = fetch, sleep, deadline = requestDeadline() }: Options) {
+    this.deadline = deadline;
     this.base = baseUrl.replace(/\/+$/, "") + "/v1";
     this.#apiKey = apiKey;
     this.bucket = createHash("sha256").update(apiKey).digest("hex");
@@ -87,10 +76,23 @@ export class TmsClient {
     this.sleep = sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
   }
 
+  private remaining() {
+    const ms = this.deadline - Date.now();
+    if (ms <= 0) throw new TmsError(0, "DEADLINE");
+    return ms;
+  }
+
+  private async wait(ms: number) {
+    const remaining = this.remaining();
+    await this.sleep(Math.min(ms, remaining));
+    if (ms >= remaining) throw new TmsError(0, "DEADLINE");
+  }
+
   private async request<T>(
     path: string,
     schema: z.ZodType<T>,
-    post?: { body: object; key: string; onAttempt?: OnAttempt },
+    post?: { body: object; key: string; onAttempt?: OnAttempt; onReplay?: () => void },
+    attempts = maxAttempts,
   ): Promise<T> {
     const headers: Record<string, string> = { Authorization: `Bearer ${this.#apiKey}` };
     if (post) {
@@ -101,10 +103,13 @@ export class TmsClient {
     let previousError: string | undefined;
 
     for (let attempt = 1; ; attempt++) {
-      await takeToken(this.bucket, this.sleep);
+      this.remaining();
+      let delay;
+      while ((delay = await takeToken(this.bucket)) > 0) await this.wait(delay);
+      this.remaining();
       await post?.onAttempt?.(attempt, previousError);
       let retryAfter = 0;
-      const signal = AbortSignal.timeout(10_000);
+      const signal = AbortSignal.timeout(Math.min(10_000, this.remaining()));
       try {
         const response = await this.fetchImpl(this.base + path, {
           method: post ? "POST" : "GET", headers, body, signal, cache: "no-store", redirect: "error",
@@ -116,14 +121,16 @@ export class TmsClient {
         }
         const result = schema.safeParse(response.status === 204 ? undefined : await response.json());
         if (!result.success) throw new TmsError(0, "INVALID_RESPONSE");
+        if (response.headers.get("idempotent-replay") === "true") post?.onReplay?.();
         return result.data;
       } catch (cause) {
         const error = cause instanceof TmsError ? cause
           : new TmsError(0, signal.aborted ? "TIMEOUT" : "NETWORK");
-        if (!error.retryable || attempt >= maxAttempts) throw error;
+        if (error.status === 429) await pauseBucket(this.bucket, Math.max(0, retryAfter));
+        if (!error.retryable || attempt >= attempts) throw error;
         previousError = error.code;
         const backoff = Math.min(8000, 500 * 2 ** (attempt - 1)) + Math.floor(Math.random() * 250);
-        await this.sleep(Math.max(retryAfter, backoff));
+        await this.wait(Math.max(retryAfter, backoff));
       }
     }
   }
@@ -143,8 +150,8 @@ export class TmsClient {
     return items.find(item => item.awb === awb) ?? null;
   }
 
-  getShipment(awb: string): Promise<Shipment> {
-    return this.request(`/shipments/${encodeURIComponent(awb)}`, shipmentSchema);
+  getShipment(awb: string, attempts = maxAttempts): Promise<Shipment> {
+    return this.request(`/shipments/${encodeURIComponent(awb)}`, shipmentSchema, undefined, attempts);
   }
 
   async checkPincode(pincode: string) {
@@ -156,15 +163,19 @@ export class TmsClient {
     const { type, ...body } = action;
     const path = `/shipments/${encodeURIComponent(awb)}/${type.replace("_", "-")}`;
     try {
-      const shipment = await this.request(path, writeResponseSchema, { body, key: idempotencyKey, onAttempt });
-      if (shipment.awb === awb) return { status: "ok", shipment };
+      let replayed = false;
+      const shipment = await this.request(path, writeResponseSchema, {
+        body, key: idempotencyKey, onAttempt, onReplay: () => { replayed = true; },
+      });
+      if (shipment.awb === awb) return { status: "ok", shipment, replayed };
     } catch (error) {
       if (!(error instanceof TmsError) || !error.retryable) throw error;
     }
 
     // A lost reply does not mean the write failed. Require evidence of the
     // requested change on this shipment before confirming it to the customer.
-    const shipment = await this.getShipment(awb).catch(() => null);
+    if (Date.now() >= this.deadline) return { status: "unknown" };
+    const shipment = await this.getShipment(awb, 1).catch(() => null);
     if (shipment?.awb === awb && matches(shipment, action)) return { status: "ok", shipment };
     return { status: "unknown" };
   }

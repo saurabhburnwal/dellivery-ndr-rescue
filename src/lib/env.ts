@@ -15,6 +15,7 @@ const schema = z.object({
   TWILIO_ACCOUNT_SID: optional,
   TWILIO_AUTH_TOKEN: optional,
   TWILIO_FROM_NUMBER: optional,
+  DEMO_CALL_TO: optional,
   EVAL_HOOKS_ENABLED: z.string().optional().transform(value => value === "true"),
   OPS_USERS: optional,
   SESSION_SECRET: optional,
