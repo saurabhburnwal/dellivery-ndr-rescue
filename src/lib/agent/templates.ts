@@ -379,7 +379,7 @@ export function reattemptDoneText(
     case "ta":
       return `முடிந்தது! உங்கள் டெலிவரி ${when} அன்று பதிவு செய்யப்பட்டது. நன்றி!`;
     case "kn":
-      return `ಆಯಿತು! ನಿಮ್ಮ ಡೆಲಿವರಿ ${when} ಕ್ಕೆ ಬುಕ್ ಆಗಿದೆ. ಧನ್ಯವಾದಗಳು!`;
+      return `ಆಯಿತು! ನಿಮ್ಮ ಡೆಲಿವರಿ ${when} ಬುಕ್ ಆಗಿದೆ. ಧನ್ಯವಾದಗಳು!`;
   }
 }
 
@@ -409,6 +409,22 @@ export function askAddressMissingText(
       return `ವಿಳಾಸ ನವೀಕರಿಸಲು ದಯವಿಟ್ಟು ನಿಮ್ಮ ${items} ಕಳುಹಿಸಿ.`;
   }
 }
+
+export const pincodeChoicesText: Record<Lang, string> = {
+  en: "We don't deliver there. Please share a different address in our delivery area or ask our team to call you back.",
+  hinglish: "Wahan delivery nahi hoti. Hamare delivery area ka koi aur address bhejenge ya hamari team se call back chahenge?",
+  hi: "वहाँ हम डिलीवरी नहीं करते। जहाँ डिलीवरी होती है वहाँ का कोई दूसरा पता भेजेंगे या हमारी टीम से कॉल चाहेंगे?",
+  ta: "அங்கு டெலிவரி இல்லை. நாங்கள் டெலிவரி செய்யும் பகுதியில் வேறு முகவரி தருகிறீர்களா அல்லது எங்கள் குழு உங்களை அழைக்கட்டுமா?",
+  kn: "ಅಲ್ಲಿ ಡೆಲಿವರಿ ಇಲ್ಲ. ನಾವು ಡೆಲಿವರಿ ಮಾಡುವ ಪ್ರದೇಶದ ಬೇರೆ ವಿಳಾಸ ಕೊಡುತ್ತೀರಾ ಅಥವಾ ನಮ್ಮ ತಂಡ ನಿಮಗೆ ಕರೆ ಮಾಡಬೇಕೇ?",
+};
+
+export const pincodeRetryText: Record<Lang, string> = {
+  en: "I couldn’t check that pincode right now. Please send it again.",
+  hinglish: "Abhi pincode check nahi ho paya. Please dobara bhejein.",
+  hi: "अभी पिनकोड की जाँच नहीं हो पाई। कृपया फिर से भेजें।",
+  ta: "இப்போது பின்கோடைச் சரிபார்க்க முடியவில்லை. மீண்டும் அனுப்பவும்.",
+  kn: "ಈಗ ಪಿನ್‌ಕೋಡ್ ಪರಿಶೀಲಿಸಲು ಆಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಮತ್ತೆ ಕಳುಹಿಸಿ.",
+};
 
 export function pincodeNotServedText(
   lang: Lang,

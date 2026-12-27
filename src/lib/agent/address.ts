@@ -1,4 +1,7 @@
-import { addressChange, affirmative, landmarkAfter, landmarkBefore, negative, normalize, openingYes, question, streetEnd } from "./lexicon";
+import {
+  addressChange, affirmative, change, correctAddress, hasNegation, hedge, landmarkAfter, landmarkBefore,
+  negative, normalize, openingYes, originalAddress, question, streetEnd,
+} from "./lexicon";
 import { containsMaskedToken, unmaskHouseSequence } from "./pii";
 import type { AgentState } from "./types";
 
@@ -9,12 +12,24 @@ export function missingFields(parts: AddressParts) {
   return required.filter(field => !parts[field]);
 }
 
+// During collection "the address is correct" refers to the saved address.
+// Once a replacement is read back it can instead confirm that replacement.
+export function keepsOriginalAddress(raw: string, collecting: boolean) {
+  const text = normalize(raw);
+  if (!originalAddress.test(text) && !(collecting && correctAddress.test(text))) return false;
+  return !hasNegation(text) && !addressChange.test(text) && !change.test(text)
+    && !hedge.test(text.replace(/\binstead$/, "")) && !/[?？]/.test(raw);
+}
+
 const unit = /\[HOUSE\]|\b(?:flat|house|door|plot|office|room|kiosk|shop|unit|no\.?)\s*#?\s*[a-z]?\d/iu;
 const pinLabel = /(?:\bpin(?:\s*code)?|पिन(?:\s*(?:कोड|नंबर))?|பின்(?:கோடு)?|ಪಿನ್(?:‌?\s*ಕೋಡ್)?)\s*(?:is|hai|है)?[\s:=-]*$/iu;
 const numberAtStart = /^(?:[\p{L}\p{M}]{1,3}\s*)?\d{1,4}[a-z]?\s+/iu;
 
 export function pinDigits(value: string) {
-  return value.replace(/[०-९]/g, digit => String(digit.charCodeAt(0) - "०".charCodeAt(0)));
+  return value.replace(/[०-९௦-௯೦-೯]/gu, digit => {
+    const zero = digit >= "೦" ? "೦" : digit >= "௦" ? "௦" : "०";
+    return String(digit.charCodeAt(0) - zero.charCodeAt(0));
+  });
 }
 
 function clean(value: string) {
@@ -49,7 +64,8 @@ function street(value: string, source: "message" | "field") {
   // A message can contain a long explanation before the street. In an
   // isolated model field the words before a number can be the unit label.
   const anchor = body.search(/\[HOUSE\]|\b(?:kiosk|room|shop|office|unit)\s+\d|(?:^|\s)[a-z]?\d{1,4}[a-z]?(?=[,\s])/i);
-  if (source === "message" && anchor > 0 && !numberAtStart.test(body) && !streetEnd.test(body.slice(0, anchor))) {
+  const streetStart = body.search(streetEnd);
+  if (source === "message" && anchor > 0 && !numberAtStart.test(body) && (streetStart < 0 || streetStart >= anchor)) {
     body = body.slice(anchor).trim();
   }
   return clean(body.replace(/\s+(?:please|pls|hai|है|कर दो|kar do|karna|வந்துட்டோம்)(?:\s+address)?$/iu, ""));
@@ -58,6 +74,8 @@ function street(value: string, source: "message" | "field") {
 // Fill omissions while fields are still masked. A single cursor must restore
 // house numbers in street/landmark order even if they came from different parsers.
 export function reconcileAddress(model: AddressParts, local: AddressParts, masked: string, originals: string[]) {
+  // A PIN-only reply cannot replace street, landmark or city with a model guess.
+  if (local.pincode && clean(pinDigits(masked)) === local.pincode) return { pincode: local.pincode };
   const usable = (value?: string) => value && !containsMaskedToken(value.replaceAll("[HOUSE]", "")) ? value.trim() : "";
   let line1 = street(usable(model.line1), "field") || local.line1;
   let landmark = cleanLandmark(usable(model.landmark)) || local.landmark;
@@ -73,7 +91,8 @@ export function reconcileAddress(model: AddressParts, local: AddressParts, maske
   const pin = pinDigits(model.pincode?.trim() ?? "");
   // Preserve the model's selection among multiple PINs if it actually
   // occurs in this turn. Otherwise use the parser's last correction.
-  const pincode = pin && pinDigits(masked).match(/\b\d+\b/g)?.includes(pin) ? pin : local.pincode;
+  const suppliedPin = /^\d{6}$/.test(pin) && pinDigits(masked).match(/\b\d{6}\b/g)?.includes(pin);
+  const pincode = suppliedPin ? pin : local.pincode;
   // Do not put an old field from the dialogue or a PIN correction into a
   // different field. Keep model-only details that the customer did supply.
   if (local.line1 || local.landmark || local.pincode) {
@@ -101,16 +120,16 @@ export function reconcileAddress(model: AddressParts, local: AddressParts, maske
 function splitBeforeLandmark(value: string) {
   value = clean(value);
   let end = value.lastIndexOf(",") + 1;
-  if (unit.test(value) || /\d/.test(value)) {
+  // Once a comma follows a complete street, a word like "Park" or
+  // "Garden" in the landmark should not move that boundary.
+  if (end && streetEnd.test(value.slice(0, end))) return [value.slice(0, end), value.slice(end)];
+  if (unit.test(value) || /\p{Nd}/u.test(value) || /^(?:पहला|पहली|दूसरी|முதல்|இரண்டாவது|ಮೊದಲ|ಎರಡನೇ)\s/u.test(value)) {
     // Keep a numbered lane/sector and any following locality together.
     // A comma after the house alone need not mark the end of the street.
     const unitEnd = value.indexOf("[HOUSE]");
     if (unitEnd >= 0 && !end) end = unitEnd + "[HOUSE]".length;
     for (const match of value.matchAll(new RegExp(streetEnd.source, "giu"))) {
-      let boundary = match.index + match[0].length;
-      if (/^(?:गली|सेक्टर|ब्लॉक|रोड|फेज|टावर)$/u.test(match[0])) {
-        boundary += /^\s*(?:(?:नंबर|नम्बर|नं\.?)\s*)?[0-9०-९]+[a-z]?/iu.exec(value.slice(boundary))?.[0].length ?? 0;
-      }
+      const boundary = match.index + match[0].length;
       if (boundary > end && clean(value.slice(boundary))) end = boundary;
     }
   }
@@ -123,10 +142,25 @@ interface AddressOptions {
   scheduled: boolean;
 }
 
+function findPincode(digits: string, addressPhase: boolean) {
+  const exact = [...digits.matchAll(/\b\d{6}\b/g)].at(-1);
+  if (exact) return exact;
+  if (addressPhase) {
+    // A mistyped or spaced PIN should never become a replacement street.
+    // Only infer these formats for a PIN label or a standalone reply.
+    const reply = clean(digits);
+    for (const match of digits.matchAll(/\b(?:\d{3}[ -]\d{3}|[a-z\d]{1,9})\b/gi)) {
+      const token = match[0];
+      if (!/^\d+$/.test(token) && token.replace(/\D/g, "").length < 4) continue;
+      if (token === reply || pinLabel.test(digits.slice(0, match.index))) return match;
+    }
+  }
+  return /\b\d{4,7}\b(?!-\d)/.exec(digits);
+}
+
 export function parseAddress(text: string, { addressPhase, missing, scheduled }: AddressOptions): AddressParts {
   const parts: AddressParts = {};
-  const digits = pinDigits(text);
-  const pin = [...digits.matchAll(/\b\d{6}\b/g)].at(-1) ?? /\b\d{4,7}\b(?!-\d)/.exec(digits);
+  const pin = findPincode(pinDigits(text), addressPhase);
   let body = text;
   if (pin) {
     const before = text.slice(0, pin.index);

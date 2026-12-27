@@ -57,7 +57,11 @@ export function extractKeywords(
   const question = isQuestion(raw);
   if (offTopic(text, question)) return result("off_topic");
 
-  const schedule = { ...parseDayWord(raw), slot: parseTimeSlot(raw) };
+  // In Roman Hindi, "sun" with a verb auxiliary means listen. It cannot
+  // switch a return prompt to a Sunday booking. Retain any real date.
+  const dayText = ctx.phase === "confirm_rto"
+    ? raw.replace(/\bsun(?=\s+(?:rah[aiye]+|rh[aiye]+|lo|lena|liye|liya)\b)/gi, "") : raw;
+  const schedule = { ...parseDayWord(dayText), slot: parseTimeSlot(raw) };
   const scheduled = hasSchedule(schedule);
   if (isCancelWithdrawal(raw, ctx.phase) || isDeclinePrepaid(raw)) {
     return scheduled ? result("provide_slot", schedule) : result("confirm_no");
