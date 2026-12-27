@@ -30,7 +30,18 @@ TMS_BASE_URL, TMS_API_KEY, TMS_TENANT_ID, DATABASE_URL, GEMINI_API_KEY, GROQ_API
 - Writes accept an `Idempotency-Key` header. Re-attempt dates must fall between today and 3 days ahead (IST), and never on a Sunday.
 - The tests use a TMS that sometimes loses the response to a write that succeeded.
 - Every key gets its own copy of the 2,000 NDRs, with its own AWB and NDR id prefix. Never hard-code AWBs.
-- Real response shapes are in `tests/fixtures/tms/*.json` (scrubbed).
+- Real response shapes are in `tests/fixtures/tms/*.json` (scrubbed). Each file holds `{status, headers, body}`. The facts the probe found:
+  - The NDR list is `{data: NdrEvent[], page, per_page, total, next_page}`. `?awb=` uses the same shape with one item.
+  - Errors look like `{error: {code, message}}`:
+    - `422 BAD_DATE` means the date is outside the allowed range or on a Sunday.
+    - `422 NOT_SERVICEABLE` means the address pincode is not served.
+    - `409 OPTED_OUT` means the customer opted out, so the action is refused.
+    - `404 NOT_FOUND` means there is no such shipment.
+  - A 4xx is final: do not retry it.
+  - A successful write returns `{awb, status, next_attempt, address, payment_mode, payment_link, opted_out}`. Replaying the same `Idempotency-Key` returns the same body with the header `idempotent-replay: true`.
+  - `GET /v1/pincodes/{pin}` returns `{pincode, valid, serviceable}`.
+  - `GET /v1/shipments/{awb}` adds a `timeline: [{event, at, detail}]` list. Event names include `DELIVERY_FAILED`, `ADDRESS_UPDATED`, `PAYMENT_LINK_SENT` and `CUSTOMER_OPTED_OUT`.
+  - The probe also saw real random 500s on GET requests.
 
 ## Area A: backend core (owner: Codex)
 
