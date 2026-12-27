@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { agentStep, openingMessage, reminderMessage, writeFailedMessage } from "@/lib/agent";
-import { checkExplicitConsent, isExplicitStop } from "@/lib/agent/consent";
+import { checkExplicitConsent, isCancelWithdrawal, isExplicitStop } from "@/lib/agent/consent";
 import { extractKeywords } from "@/lib/agent/keywords";
 import * as templates from "@/lib/agent/templates";
 import type { AgentDeps, Lang, NdrContext, ReasonCode } from "@/lib/agent/types";
@@ -374,4 +374,29 @@ describe("indirect contact preferences", () => {
     "parcel anuppa vendam", "parcel kalsbedi", "I check updates in the app", "I want automated messages"])(
     "does not opt out from an unrelated negative or preference — %s", text => expect(isExplicitStop(text)).toBe(false),
   );
+});
+
+it.each(["forget the return", "ok skip the return", "stop the cancellation", "yes undo the return", "return rehne do", "return chhod do"])(
+  "never returns the parcel for %j", raw => {
+    expect(isCancelWithdrawal(raw, "confirm_rto")).toBe(true);
+    expect(checkExplicitConsent(raw, { type: "rto", reason: "Customer refused" }).allowed).toBe(false);
+  });
+
+it.each([
+  "Remove me from your chat notification list. I prefer updates by email only", "Please turn off all notifications",
+  "மெசேஜ் அனுப்பாதீங்க! என்னை மெசேஜ் லிஸ்ட்ல இருந்து நீக்குங்க", "மெசேஜ் நோட்டிபிகேஷன் ஆஃப் பண்ணிடுங்க",
+])("opts out when another clause also has a negative or a preference — %s", raw => expect(isExplicitStop(raw)).toBe(true));
+
+it.each(["My phone was switched off, I saw your message now", "Don't remove me from the message list, please",
+  "போன் சுவிட்ச் ஆஃப் ஆயிடுச்சு, மெசேஜ் பார்க்கல"])(
+  "keeps contact open — %s", raw => expect(isExplicitStop(raw)).toBe(false));
+
+it("refuses an address confirmation that names another place", () => {
+  const pending = { type: "address", line1: "Flat 9, Lake Road", landmark: "City Park", city: "Bengaluru", pincode: "560001" } as const;
+  for (const raw of ["yes save it to my office", "save this address for my brother", "haan purana address save karo", "yes but use flat 8"]) {
+    expect(checkExplicitConsent(raw, pending).allowed, raw).toBe(false);
+  }
+  for (const raw of ["thats spot on, pls save that adress for delivery", "ಹೌದು ಇದೇ ಕರೆಕ್ಟ್ ಅಡ್ರೆಸ್, ಸೇವ್ ಮಾಡಿ", "கரெக்ட் அட்ரஸ், இதையே சேவ் பண்ணிடுங்க"]) {
+    expect(checkExplicitConsent(raw, pending).allowed, raw).toBe(true);
+  }
 });

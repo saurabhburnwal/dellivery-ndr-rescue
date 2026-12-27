@@ -65,8 +65,16 @@ export function canAcceptModelStop(raw: string, local: Extraction) {
   return !/\b(?:messages?|texts?) (?:say|said|says|came)|नहीं भेजा|आया था/u.test(text);
 }
 
+function leavesList(text: string) {
+  return words.contactList.test(text) && words.removeFromList.test(text)
+    && (words.contact.test(text) || /chat|notification|mailing|चैट|சாட்|ಚಾಟ್/u.test(text))
+    && !words.hasNegation(text) && !words.addressWords.test(text);
+}
+
 export function isExplicitStop(raw: string): boolean {
   const text = contactText(raw);
+  // "Take me off the list" stands on its own, whatever another clause says.
+  if (!words.callbackRequest.test(text) && raw.split(/[.,!;।\n]+/).map(contactText).some(leavesList)) return true;
   if (keepContact(text) || /\b(?:how|what|if|why|can i|could i)\b/.test(text)) return false;
   const command = text.replace(/^(?:please|pls|plz|kindly|कृपया|दया करके|தயவுசெய்து|ದಯವಿಟ್ಟು) /u, "")
     .replace(/ (?:please|pls|plz|now)$/u, "");
@@ -78,9 +86,9 @@ export function isExplicitStop(raw: string): boolean {
   if (/\b(?:stop|end|quit|cease|discontinue) (?:all |any |further )?(?:messaging|texting|calling|contacting|notifying|pinging|emailing|reaching out|communication|communications)\b/.test(text)) return true;
   if (/\b(?:no more|no further|dont want any|do not want any) (?:communication|communications|outreach)\b/.test(text)) return true;
   if (/\b(?:dont|do not|never) (?:want to hear from you|get in touch|reach me)\b/.test(text)) return true;
-  if (words.contactList.test(text) && words.removeFromList.test(text)
-      && (words.contact.test(text) || /chat|notification|mailing|चैट|சாட்|ಚಾಟ್/u.test(text))
-      && !words.hasNegation(text) && !words.addressWords.test(text)) return true;
+  if (leavesList(text)) return true;
+  if (/அன்சப்ஸ்கிரைப்|अनसब्सक्राइब|ಅನ್ ?ಸಬ್ ?ಸ್ಕ್ರೈಬ್/u.test(text)) return true;
+  if (/\b(?:turn|switch) off (?:the |all |these |my |your )?(?:chat |whatsapp )?(?:messages|notifications|alerts|updates)\b|(?:நோட்டிபிகேஷன்|மெசேஜ்).*ஆஃப் (?:பண்ண|செய்)|(?:ನೋಟಿಫಿಕೇಶನ್|ಮೆಸೇಜ್).*ಆಫ್ ಮಾಡ/u.test(text)) return true;
   if (words.removeContact.test(text) && !words.addressWords.test(text)) return true;
   const stopEnglish = /\b(?:stop|end|cease|no more|no further|do not|dont|never) (?:ever )?(?:(?:want|need)(?: to (?:get|receive))? |send(?:ing)? (?:me )?)?(?:any (?:more |further )?|of these |all |another |a )?(?:messages?|msgs?|texts?|contact|sms|whatsapp|calls?|alerts?|notifications?|updates?|emails?|phone(?: calls?)?|reach out|ping)\b/;
   if (stopEnglish.test(text.replace(/\b(?:automated|automatic|auto generated|promotional|bot|whatsapp|chat|notification) (?=(?:\w+ )?(?:messages?|texts?|alerts?|updates?|notifications?)\b)/g, ""))) return true;
@@ -110,6 +118,8 @@ export function isCancelWithdrawal(raw: string, phase?: Phase): boolean {
   const acceptingSlot = phase === "confirm_slot" && /\bill take it\b/.test(text);
   return (!keepPlan && /\bkeep it\b/.test(text)) || (!acceptingSlot && words.keepOrder.test(text)) || /\bno\s+(?:cancel|return)\b/i.test(raw)
     || /\b(?:dont|do not|never|not|no longer) (?:(?:want|need) (?:(?:it|this|that|the|my) )?(?:(?:order|parcel|package) )?(?:to (?:be )?)?)?(?:cancel(?:led|ed)?|return(?:ed)?|sen[dt] (?:it )?back)\b/.test(text)
+    || /\b(?:forget|skip|drop|scrap|undo|ignore|stop|leave|abandon) (?:about )?(?:the |my |this |that )?(?:return|returning|cancellation|rto)\b/.test(text)
+    || /\b(?:cancel|cancellation|return|wapas) (?:rehne|chhod|chod|chhodo|chodo|bhool) ?(?:do|de|dijiye|jao|jaiye)?\b/.test(text)
     || /\b(?:cancel|return|wapas) (?:karna |bhejna )?(?:mat|nahi|nahin|nhi|venam|vendam|beda)\b/.test(text)
     || /\b(?:mat|nahi|nahin|nhi) (?:bhejna |bhejo )?(?:cancel|return|wapas)\b/.test(text)
     || /(?:रद्द|कैंसल|कैंसिल|वापस|रिटर्न) (?:करना |भेजना )?(?:मत|नहीं|नही)/u.test(text)

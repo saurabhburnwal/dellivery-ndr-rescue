@@ -146,6 +146,7 @@ export const openingYes = new RegExp("^(?:" + assent.join("|") + ")(?![\\p{L}\\p
 // Match complete phrases. A polite filler can accompany agreement, but
 // cannot authorize a write on its own.
 const approvals = [
+  "spot on", "दुरुस्त", "करेक्ट", "கரெக்ட்", "கரெக்டா", "சரியான", "ಕರೆಕ್ಟ್", "ಸರಿ ಇದೆ",
   ...agreement, "ya", "absolutely", "correct", "confirmed", "confirm", "i confirm", "right", "fine",
   "agreed", "definitely", "go ahead", "sounds good", "sounds fine", "looks good", "that matches", "done",
   "sahi", "pakka", "zaroor", "chalega", "हाँजी", "हांजी", "सही", "पक्का", "ज़रूर", "जरूर",
@@ -154,6 +155,9 @@ const approvals = [
   "sari", "sariyagide", "howdhu", "haudu", "aamanga", "okey", "seri nga", "சரிதாங்க", "ಸರಿ ಬಿಡಿ",
 ];
 const fillers = [
+  "kr dijiye", "kr do", "krdo", "kr dena", "agreed", "அப்படியே", "தாராளமா", "மே",
+  "कर लेना", "कर लें", "कर लीजिए", "सर", "भाई", "சார்", "அண்ணா", "பண்ணிடுங்க", "பண்ணிக்கோங்க", "விடுங்க", "வைங்க",
+  "ಸರ್", "ಮಾಡಿ", "ಮಾಡ್ಬಿಡಿ", "ಆಗಲಿ",
   "great", "boss", "pa", "nga", "da", "akka", "guru", "saar", "அக்கா", "பா", "ங்க", "ಅಕ್ಕ", "ಬಾಸ್", "बॉस",
   "just", "go on", "ahead", "as discussed", "as agreed", "as shown", "as mentioned", "as you said",
   "ab", "abhi", "aur", "isko", "isi", "usko", "ko", "ke liye", "karke", "kar ke",
@@ -189,6 +193,8 @@ const returnOrders = [
 ];
 const actionWords = {
   rto: [
+    "with the", "cancellation", "hi", "bhijwa do", "seller ko", "सेलर को", "விற்பனையாளருக்கு", "செல்லருக்கு", "भेजने", "की प्रक्रिया", "पूरी",
+    "यह", "यह सामान", "सामान", "अब",
     "अब", "अभी", "இப்போ", "இப்போது", "இனி", "ippo", "ಈಗ", "ಇನ್ನು", "iga", "anymore",
     "mark", "as", "marked", "back", "send", "ship", "seller", "sender", "to", "origin", "for return",
     "duplicate", "by mistake", "galti se", "ho gaya", "ho gya", "गलती से",
@@ -199,6 +205,8 @@ const actionWords = {
     "ನನಗೆ", "ನಾನು", "ಈ", "ಇದನ್ನ", "ಕಳಿಸಿಬಿಡಿ",
   ],
   reattempt: [
+    "we will be waiting", "well be waiting", "for it", "for the parcel", "the parcel",
+    "to collect", "collect", "டெலிவரி", "அனுப்பி", "அனுப்பி வைங்க",
     "ill take it", "ill collect it", "i will collect it", "i can collect it", "i will receive it", "ill receive it",
     "ill be at home", "be home", "i can take it", "take it", "le lunga", "le lungi", "le loonga", "le loongi",
     "ले लूंगा", "ले लूँगा", "ले लूंगी", "ले लूँगी", "घर पे रहूँगा", "घर पे रहूंगा",
@@ -223,6 +231,8 @@ const actionWords = {
     "ಹಾಗೇ", "ಇರಲಿ", "ಅದೇ", "ಸಮಯಕ್ಕೆ", "ಫೈನಲ್", "ಹಾಕಿ", "ಗಂಟೆ", "ಕ್ಕೆ",
   ],
   address: [
+    "adress", "adres", "that", "this one", "for delivery", "my order", "my parcel", "isi", "yahi",
+    "यही", "यह", "अड्रेस", "இதையே", "இதுக்கே", "அட்ரஸை", "இருக்கு", "எல்லாம்", "என்", "ಇದೇ", "ಗೆ", "ಎಲ್ಲಾ",
     "all", "those", "everything", "looks", "exact", "exactly", "as is", "thats all", "this is", "as above", "this place",
     "अब", "सब", "बिलकुल", "एकदम", "इसी", "दीजिए", "दें", "इसे", "इसी को",
     "இப்போ", "இப்போது", "சரியா", "இது", "தான்", "இதுதான்", "ippo", "thaan", "dhaan",
@@ -240,6 +250,9 @@ const actionWords = {
     "ಹೊಸ", "ವಿಳಾಸ", "ಹತ್ತಿರ", "ಇಲ್ಲಿಗೇ",
   ],
   payment_mode: [
+    "across", "option", "payment option", "mark it", "करने", "की", "करता हूँ", "करती हूँ", "சிஓடியை", "ப்ரீபெய்டா", "ப்ரீபெய்ட்",
+    "மாத்துறதை", "ஆப்ஷனுக்கு", "மாத்திடுங்க",
+    "ஆன்லைன்லயே", "கட்டிறேன்", "கட்டிடறேன்", "பண்ணிடுறேன்", "பண்ணிடறேன்", "மாத்தி", "ಆನ್ ಲೈನ್", "ಫೋನ್ ಪೇ", "ಕಳ್ಸಿ", "ಶೇರ್",
     "நான்", "ನಾನು", "இப்ப", "பணம் கட்டுறேன்", "ಕಟ್ಟುತ್ತೀನಿ", "ಮಾಡುತ್ತೀನಿ",
     "right now", "im paying", "i am paying", "i will", "ill", "using", "through", "gpay", "google pay", "phonepe", "phone pe",
     "abhi", "abhi hi", "turant", "kar deta hu", "kar deta hoon", "kar dungi", "kar leti hu", "karo", "kardunga",

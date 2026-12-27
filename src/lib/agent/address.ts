@@ -130,10 +130,18 @@ function clean(value: string) {
   return value.replace(/^[\s,.:;।-]+|[\s,.:;।-]+$/g, "").replace(/\s+/g, " ");
 }
 
+const oldCityNames: Record<string, string> = {
+  bangalore: "bengaluru", bombay: "mumbai", madras: "chennai", calcutta: "kolkata", poona: "pune", gurgaon: "gurugram",
+};
+function modernCity(name: string) {
+  const city = normalize(name);
+  return oldCityNames[city] ?? city;
+}
+
 // A city may be a separate field or part of a name like "Hotel Pune".
 export function withoutCitySuffix(value: string, city: string) {
   const comma = value.lastIndexOf(",");
-  return comma >= 0 && normalize(value.slice(comma + 1)) === normalize(city)
+  return comma >= 0 && modernCity(value.slice(comma + 1)) === modernCity(city)
     ? clean(value.slice(0, comma)) : value;
 }
 
