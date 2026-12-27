@@ -1,0 +1,125 @@
+.home :is(a, button) {
+  transition: none;
+}
+
+.home-chip,
+.home-languages button {
+  display: inline-flex;
+  flex: 1 0 auto;
+  min-height: 44px;
+  min-width: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.85rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.home-chip {
+  border: 1px solid var(--color-line);
+  background: var(--color-card);
+}
+
+.home-chip:hover,
+.home-languages button:hover {
+  background: var(--color-surface-low);
+}
+
+.home-chip[aria-pressed="true"] {
+  border-color: var(--color-primary);
+  background: var(--color-surface-low);
+  color: var(--text-color-primary);
+}
+
+.home-languages button[aria-pressed="true"] {
+  background: var(--color-primary-soft);
+  color: var(--color-on-primary-soft);
+}
+
+.home-parcel {
+  transform: translateX(100%);
+}
+
+.home-phone {
+  box-shadow: 0 22px 48px -20px rgb(36 31 125 / 18%), 0 4px 10px rgb(36 31 125 / 4%);
+}
+
+/* Allow for the longer Tamil address read-back, even while other scripts play. */
+.home-messages {
+  min-height: 26rem;
+}
+
+.home-glow {
+  display: none;
+}
+
+@media (width < 40rem) {
+  .home-chip,
+  .home-languages button {
+    padding-inline: 0.5rem;
+    font-size: 0.75rem;
+  }
+}
+
+@media (width < 29rem) {
+  .home-messages {
+    min-height: 32rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-phone button {
+    visibility: hidden;
+  }
+}
+
+/* In the static view, point out the relevant exchange without hiding any messages. */
+@media (prefers-reduced-motion: reduce), (scripting: none) {
+  .home-steps li:is(:hover, :focus-visible) .home-highlight {
+    opacity: 1;
+  }
+
+  .home:has(.home-steps li:first-child:is(:hover, :focus-visible)) .home-messages li:first-child,
+  .home:has(.home-steps li:nth-child(2):is(:hover, :focus-visible)) .home-messages li:not(:first-child, :last-child),
+  .home:has(.home-steps li:last-child:is(:hover, :focus-visible)) .home-messages li:last-child {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .home-hero {
+    isolation: isolate;
+  }
+
+  .home-glow {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    overflow: hidden;
+  }
+
+  .home-glow::before {
+    content: "";
+    display: block;
+    width: 28rem;
+    height: 28rem;
+    background: radial-gradient(closest-side, rgb(59 59 245 / 8%), transparent);
+    transform: translate(calc(var(--glow-x, -30rem) - 50%), calc(var(--glow-y, -30rem) - 50%));
+  }
+
+  .home-parcel svg {
+    transform: rotate(var(--tilt, 0deg));
+    transition: transform 150ms ease-out;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .home-glow::before {
+    background: radial-gradient(closest-side, rgb(192 193 255 / 14%), transparent);
+  }
+}
