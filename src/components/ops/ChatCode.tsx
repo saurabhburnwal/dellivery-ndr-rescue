@@ -20,7 +20,7 @@ export function ChatCode({ url }: { url: string }) {
       {state === "loading" && <Notice>Generating QR…</Notice>}
       {state === "error" && <Feedback error="QR unavailable. Use the chat link." />}
       <canvas ref={canvas} role="img" aria-label="QR code for customer chat" hidden={state !== "ready"}
-        className="size-[156px]! rounded-lg" />
+        className="qr-in size-[156px]! rounded-lg" />
     </div>
   );
 }

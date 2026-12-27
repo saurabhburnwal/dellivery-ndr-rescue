@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { House, LayoutDashboard, MapPinOff, PackageX } from "lucide-react";
 import Link from "next/link";
 import { Logo, secondary } from "@/components/ops/ui";
+import { ThemeToggle } from "../ThemeToggle";
 import { DemoLink, type Access } from "./DemoLink";
 import { SampleChat, Steps } from "./SampleChat";
 import type { Samples } from "./sample";
@@ -21,17 +22,18 @@ export function HomeHero({ samples, signedIn, login, initialScenario, initialLan
   const hero = useRef<HTMLElement>(null);
   const page = useRef<HTMLElement>(null);
   const { paused, toggle, preview } = usePlayback(page, hero, destination);
-  usePointer(hero);
+  usePointer(page);
 
   return (
     <main ref={page} className="home ops-ui mx-auto flex min-h-dvh max-w-6xl flex-col justify-center gap-10 px-4 py-7 font-sans sm:px-8 sm:py-12">
+      <div className="home-map" aria-hidden />
       <section ref={hero} aria-labelledby="hero-heading"
         className="home-hero relative grid items-center gap-8 lg:grid-cols-2 lg:gap-12">
-        <span className="home-glow" aria-hidden />
         <div className="mx-auto w-full max-w-md lg:mx-0 lg:max-w-lg">
           <div className="flex items-center gap-3 text-lg font-semibold tracking-tight">
             <Logo large /> Dellivery
             <span className="border-l border-line pl-3 text-sm font-medium tracking-normal text-ink-muted">NDR Rescue</span>
+            <ThemeToggle className={secondary + " ml-auto size-11 p-0!"} />
           </div>
           <h1 id="hero-heading" className="mt-7 text-[clamp(2.6rem,6vw,4.5rem)] leading-[1.03] font-semibold tracking-[-0.055em]">
             Rescue failed <span className="block text-primary">deliveries.</span>

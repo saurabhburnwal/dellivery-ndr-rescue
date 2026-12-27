@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 /* Brand tokens from the Stitch design system (indigo + amber). Dark values are below. */
 @theme {
   --color-primary: #3b3bf5;
@@ -34,6 +36,8 @@
   --text-color-accent-soft: #ffeede;
   --background-color-ink: #1a192e;
   --background-color-on-primary-soft: #05006c;
+  --background-image-header: linear-gradient(#3b3bf5, #3b3bf5);
+  --shadow-primary: 0 0 transparent;
 }
 
 @theme inline {
@@ -41,35 +45,70 @@
   --font-mono: var(--font-code), ui-monospace, monospace;
 }
 
-/* The device setting picks the theme. */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-primary-soft: #333252;
-    --color-on-primary-soft: #e1e0ff;
-    --color-accent: #ffb95f;
-    --color-on-accent: #3b2200;
-    --color-accent-soft: #533200;
-    --color-on-accent-soft: #ffddb3;
-    --color-surface: #141324;
-    --color-card: #1a192e;
-    --color-surface-low: #222138;
-    --color-ink: #f2efff;
-    --color-ink-muted: #c6c4d9;
-    --color-line: #454556;
-    --color-success: #6ee7b7;
-    --color-success-soft: #064e3b;
-    --color-warning-soft: #452b00;
-    --color-on-warning-soft: #fde68a;
-    --color-danger-soft: #93000a;
-    --color-on-danger-soft: #ffdad6;
-    --text-color-primary: #c0c1ff;
-    --text-color-danger: #ffb4ab;
-    --background-color-on-primary-soft: #1e13e2;
-  }
+/* Dark is its own design, not the light colours turned around. The page is the
+   darkest layer and each layer above it is lighter. Borders stay quiet, and
+   strong colour is kept for actions and results. */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --color-primary: #5a5af9;
+  --color-primary-soft: #232552;
+  --color-on-primary-soft: #d3d4ff;
+  --color-accent: #ffb454;
+  --color-on-accent: #241500;
+  --color-accent-soft: #30230f;
+  --color-on-accent-soft: #ffdca8;
+  --color-surface: #0c0d14;
+  --color-card: #14161f;
+  --color-surface-low: #1d202c;
+  --color-ink: #eceef6;
+  --color-ink-muted: #9ea3b8;
+  --color-line: #282c3a;
+  --color-success: #5fe0a5;
+  --color-success-soft: #102c22;
+  --color-warning-soft: #30230f;
+  --color-on-warning-soft: #f7cf82;
+  --color-danger-soft: #3a181c;
+  --color-on-danger-soft: #ffb3ad;
+  --color-call-dark: #0c0d14;
+  --text-color-primary: #a9acff;
+  --text-color-danger: #ff9d95;
+  --background-color-ink: #14161f;
+  --background-color-on-primary-soft: #4a4aec;
+  --background-image-header: linear-gradient(120deg, #34359c, #1e1f57);
+  --shadow-primary: inset 0 1px 0 rgb(255 255 255 / 18%), 0 6px 20px -8px rgb(90 90 249 / 70%);
+  --page-light: radial-gradient(70rem 34rem at 70% -12rem, rgb(90 90 249 / 16%), transparent);
+}
+
+/* Raised surfaces catch a little light along the top edge. */
+[data-theme="dark"] .bg-card {
+  background-image: linear-gradient(rgb(255 255 255 / 2.5%), transparent 7rem);
+}
+
+/* Small labels sit on top of a card, so they are lighter than it. */
+[data-theme="dark"] :is(span, button).bg-surface {
+  background-color: var(--color-line);
+}
+
+[data-theme="dark"] :is(input, select).bg-card {
+  background: var(--color-surface);
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+}
+
+::view-transition-new(root) {
+  animation: theme-reveal 560ms cubic-bezier(.4, 0, .2, 1);
+}
+
+@keyframes theme-reveal {
+  from { clip-path: circle(0 at var(--reveal)); }
+  to { clip-path: circle(150vmax at var(--reveal)); }
 }
 
 body {
-  background: var(--color-surface);
+  background: var(--page-light, none) no-repeat var(--color-surface);
   color: var(--color-ink);
   font-family: var(--font-sans);
 }
