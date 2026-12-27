@@ -7,7 +7,7 @@
 }
 
 .ops-ui :focus-visible {
-  outline: 2px solid var(--color-primary);
+  outline: 2px solid var(--text-color-primary);
   outline-offset: 2px;
 }
 
