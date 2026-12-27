@@ -193,3 +193,12 @@ The agent's actions are named after the TMS endpoints: `reattempt`, `address`, `
 - `POST /api/ops/conversations/{id}/remind` sends the single reminder now (the demo panel's "Simulate no reply").
 - Speech: `POST /api/voice/stt` (multipart `audio`, `conversationId`) and `POST /api/voice/tts` (`{ text, lang, conversationId }`). On `503 { fallback: "browser" }` the page uses the browser's own speech APIs. `conversationId` is the id returned by `GET /api/chat/{token}`.
 - Shared look: brand tokens live in `src/app/globals.css` (`bg-primary`, `text-ink`, `bg-accent`, ...), fonts in `src/app/layout.tsx`, icons from `lucide-react`. Light theme only.
+
+## Safe confirmations and resends (added after the UI review)
+
+- `GET /api/chat/{token}`: `pending` includes `id`, a short hash of the pending request (type, date, slot, address fields). The conversation also includes `slotDraft: { date?, slot? } | null`.
+- `POST /api/chat/{token}` accepts two optional fields:
+  - `pendingId`: sent by the Confirm button. If it does not match the current pending request, nothing is written and the agent reads the current request back again.
+  - `clientId`: a UUID made by the browser for each message. The server stores it with the message (unique per conversation). Sending the same `clientId` again never stores or processes the message twice; it returns the replies already given.
+- `messages[]` entries for customer messages include their `clientId`, so the page can match its own unsent bubbles.
+- A message that cannot be processed because the conversation is busy returns `409 { error, retryable: true }`. It is never dropped with a 200.
