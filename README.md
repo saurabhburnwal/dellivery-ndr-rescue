@@ -174,7 +174,7 @@ Two issues found during review explain the current safeguards.
 - The demo shares a private web chat link. It sends no SMS or WhatsApp messages, collects no payments and does not verify final delivery.
 - Some natural confirmations get the question once more. An address told as a long story can take a second message.
 - One TMS key allows 28 requests a minute. After that, replies wait for the next minute.
-- With no page open, polling and reminders run on a schedule every 15 minutes from 09:00 through 20:45 IST and can start up to 15 minutes late. The schedule needs `CRON_SECRET`.
+- With no page open, a schedule runs every 15 minutes, day and night, and can start up to 15 minutes late. It polls for new failed deliveries and finishes queued work at any hour. It sends reminders and places calls only from 09:00 to 21:00 IST. The schedule needs `CRON_SECRET`.
 - Two delivery attempts of the same shipment that are open at the same time are not fully handled.
 - A phone read-back can be held back if the waybill number looks like a phone number.
 - A change to a completed booking needs an operator.
