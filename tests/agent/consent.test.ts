@@ -336,3 +336,10 @@ it.each(["forget the return", "ok skip the return", "stop the cancellation", "ye
     expect(isCancelWithdrawal(raw, "confirm_rto")).toBe(true);
     expect(checkExplicitConsent(raw, { type: "rto", reason: "Customer refused" }).allowed).toBe(false);
   });
+
+it.each([
+  ["I don't want it, return it", false], ["dont want it cancel it", false], ["do not want this order return it", false],
+  ["I don't want it returned", true], ["don't want to return it", true], ["I don't want the return", true], ["do not cancel", true],
+])("reads %j as keeping the parcel: %s", (raw, keep) => {
+  expect(isCancelWithdrawal(raw, "confirm_rto")).toBe(keep);
+});
