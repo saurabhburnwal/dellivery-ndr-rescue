@@ -334,5 +334,5 @@ describe("customer wording rules across all 5 languages", () => {
 it.each(["forget the return", "ok skip the return", "stop the cancellation", "yes undo the return", "return rehne do", "return chhod do"])(
   "never returns the parcel for %j", raw => {
     expect(isCancelWithdrawal(raw, "confirm_rto")).toBe(true);
-    expect(checkExplicitConsent(raw, { type: "rto", reason: "Customer refused" }, {}).allowed).toBe(false);
+    expect(checkExplicitConsent(raw, { type: "rto", reason: "Customer refused" }).allowed).toBe(false);
   });
