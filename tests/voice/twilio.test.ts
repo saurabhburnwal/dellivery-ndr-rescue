@@ -79,7 +79,8 @@ describe("TwiML", () => {
     ["en", "en-IN"], ["hinglish", "hi-IN"], ["hi", "hi-IN"], ["ta", "ta-IN"], ["kn", "kn-IN"],
   ] as const)("plays the audio then gathers speech in %s and escapes both URLs", (lang, code) => {
     const xml = twimlSay(lang, "https://x.example/?a=1&b=<x>", '/next?a=1&b="two"');
-    expect(xml).toContain("<Play>https://x.example/?a=1&amp;b=&lt;x&gt;</Play><Gather ");
+    expect(xml).toMatch(/<Gather [^>]+><Play>https:\/\/x\.example\/\?a=1&amp;b=&lt;x&gt;<\/Play><\/Gather>/);
+    expect(xml).toContain('timeout="10"');
     expect(xml).toContain('input="speech"');
     expect(xml).toContain(`language="${code}"`);
     expect(xml).toContain('speechTimeout="auto"');
@@ -139,13 +140,21 @@ describe("gather flow", () => {
     expect(await handleGather(params, deps)).toContain("<Hangup/>");
   });
 
-  it.each([{ turn: 7 }, { turn: "bad" }, { status: "closed" }, { SpeechResult: " " }])(
+  it.each([{ turn: 7 }, { turn: "bad" }, { status: "closed" }, { SpeechResult: " ", turn: 2 }])(
     "skips the handler for %o", async (overrides) => {
       const deps = dependencies({ messages: [] });
       expect(await handleGather({ ...params, ...overrides }, deps)).toContain("<Hangup/>");
       expect(deps.handle).not.toHaveBeenCalled();
     },
   );
+});
+
+it("asks once more after the first silence", async () => {
+  const deps = dependencies({ messages: [] });
+  const xml = await handleGather({ conversationId: "c", SpeechResult: "", turn: 1 }, deps);
+  expect(deps.handle).not.toHaveBeenCalled();
+  expect(xml).toContain("turn=2");
+  expect(xml).not.toContain("<Hangup");
 });
 
 describe("Twilio HTTP callbacks", () => {

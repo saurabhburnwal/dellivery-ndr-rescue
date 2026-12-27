@@ -62,15 +62,17 @@ export async function placeCall({ conversationId, baseUrl, callId }: {
 
 export function twimlSay(lang: Lang, audioUrl: string, gatherActionUrl: string): string {
   const response = new twilio.twiml.VoiceResponse();
-  response.play(audioUrl);
-  response.gather({
+  // Playing inside Gather lets the customer answer before the question ends.
+  const gather = response.gather({
     input: ["speech"],
     language: languageCodes[lang],
     speechTimeout: "auto",
+    timeout: 10,
     action: gatherActionUrl,
     method: "POST",
     actionOnEmptyResult: true,
   });
+  gather.play(audioUrl);
   return response.toString();
 }
 

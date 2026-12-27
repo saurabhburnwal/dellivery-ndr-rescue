@@ -9,6 +9,14 @@ const goodbye: Record<Lang, string> = {
   kn: "ನಿಮ್ಮ ಸಮಯಕ್ಕಾಗಿ ಧನ್ಯವಾದಗಳು. ನಮಸ್ಕಾರ!",
 };
 
+const askAgain: Record<Lang, string> = {
+  en: "Sorry, we couldn't hear you. Please say your answer now.",
+  hinglish: "Maaf kijiye, aapki awaaz nahi aayi. Ab apna jawab boliye.",
+  hi: "माफ़ कीजिए, हमें आपकी आवाज़ सुनाई नहीं दी। अब अपना जवाब बोलिए।",
+  ta: "மன்னிக்கவும், உங்கள் குரல் கேட்கவில்லை. இப்போது உங்கள் பதிலைச் சொல்லுங்கள்.",
+  kn: "ಕ್ಷಮಿಸಿ, ನಿಮ್ಮ ಧ್ವನಿ ಕೇಳಿಸಲಿಲ್ಲ. ಈಗ ನಿಮ್ಮ ಉತ್ತರ ಹೇಳಿ.",
+};
+
 const oneMoment: Record<Lang, string> = {
   en: "One moment, please.",
   hinglish: "Bas ek pal, please.",
@@ -63,6 +71,10 @@ export async function handleGather(params: GatherParams, deps: GatherDeps): Prom
   const turn = Number(params.turn ?? 1);
   if (!text || !validTurn(turn) || (status && finalStatuses.has(status))) {
     const lang = await deps.langOf(conversationId);
+    // The first silence gets one more chance. Another one ends the call.
+    if (lang && !text && turn === 1 && !(status && finalStatuses.has(status))) {
+      return twimlSay(lang, deps.ttsUrl(askAgain[lang], lang), deps.link(twimlPath(conversationId, 2)));
+    }
     return twimlHangup(lang ? deps.ttsUrl(goodbye[lang], lang) : undefined);
   }
 
