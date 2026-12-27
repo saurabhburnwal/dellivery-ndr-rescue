@@ -13,18 +13,19 @@ const PHONE_RE =
 
 // Single left-to-right regex for labeled (English/Hinglish/Hindi/Tamil/Kannada) and shorthand
 // house/flat/unit numbers so `houseOriginals` always preserves exact appearance order.
+const HOUSE_NUMBER = String.raw`[A-Za-z]?-?\p{Nd}{1,5}(?!\p{Nd})[A-Za-z]?(?:[/-][A-Za-z\p{Nd}]+)*`;
 const HOUSE_ANY_RE = new RegExp(
   [
     // English / Hinglish labeled (requires a number so "House no is missing" is untouched)
-    String.raw`\b(?:flat|house|h\.?\s*no\.?|apt\.?|apartment|door|room|plot|villa|bungalow|shop|office|unit|block|tower|quarter|makan|ghar)\s*(?:no\.?|number|#|:)?\s*[A-Za-z]?-?\d{1,5}[A-Za-z]?(?:[/-][A-Za-z0-9]+)*`,
+    String.raw`\b(?:flat|house|h\.?\s*no\.?|apt\.?|apartment|door|room|plot|villa|bungalow|shop|office|unit|block|tower|quarter|makan|ghar)\s*(?:no\.?|number|#|:)?\s*${HOUSE_NUMBER}`,
     // Hindi (Devanagari) labeled
-    String.raw`(?:मकान|घर|फ्लैट|फ़्लैट|कमरा|प्लॉट|दुकान)\s*(?:नंबर|नम्बर|नं\.?|सं\.?|संख्या|#|:)?\s*[A-Za-z]?-?\d{1,5}[A-Za-z]?(?:[/-][A-Za-z0-9]+)*`,
+    String.raw`(?:मकान|घर|फ्लैट|फ़्लैट|कमरा|प्लॉट|दरवाज़ा|दरवाजा|दुकान)\s*(?:नंबर|नम्बर|नं\.?|सं\.?|संख्या|#|:)?\s*${HOUSE_NUMBER}`,
     // Tamil labeled
-    String.raw`(?:வீட்டு|வீடு|ஃபிளாட்|பிளாட்|கதவு|கடை)\s*(?:எண்\.?|நம்பர்|#|:)?\s*[A-Za-z]?-?\d{1,5}[A-Za-z]?(?:[/-][A-Za-z0-9]+)*`,
+    String.raw`(?:வீட்டு|வீடு|ஃபிளாட்|பிளாட்|கதவு|மனை|கடை)\s*(?:எண்\.?|நம்பர்|#|:)?\s*${HOUSE_NUMBER}`,
     // Kannada labeled
-    String.raw`(?:ಮನೆ|ಮನೆಯ|ಫ್ಲಾಟ್|ಬಾಗಿಲು|ಅಂಗಡಿ)\s*(?:ಸಂಖ್ಯೆ|ನಂಬರ್|ನಂ\.?|#|:)?\s*[A-Za-z]?-?\d{1,5}[A-Za-z]?(?:[/-][A-Za-z0-9]+)*`,
+    String.raw`(?:ಮನೆ|ಮನೆಯ|ಫ್ಲಾಟ್|ಪ್ಲಾಟ್|ಬಾಗಿಲು|ಅಂಗಡಿ)\s*(?:ಸಂಖ್ಯೆ|ನಂಬರ್|ನಂ\.?|#|:)?\s*${HOUSE_NUMBER}`,
     // Shorthand unit identifiers like "#42", "No. 12/A", "B-204", "B-307"
-    String.raw`(?:#|\bno\.?\s*)\s*[A-Za-z]?-?\d{1,5}[A-Za-z]?(?:[/-][A-Za-z0-9]+)*`,
+    String.raw`(?:#|\bno\.?\s*)\s*${HOUSE_NUMBER}`,
     String.raw`\b[A-Za-z]-\d{1,4}[A-Za-z]?\b`,
   ].join("|"),
   "giu",

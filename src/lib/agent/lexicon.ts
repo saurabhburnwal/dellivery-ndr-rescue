@@ -109,16 +109,18 @@ export const otherSubjects = phrases(
   "मेट्रो", "மெட்ரோ", "ಮೆಟ್ರೋ", "சமையல்", "சமைக்க", "ரயில்", "பஸ்", "ಅಡುಗೆ", "ಬಸ್", "ರೈಲು",
 );
 
-export const notOrdered = phrases(
+const ownershipDenials = [
   "never ordered", "didnt order", "did not order", "not ordered", "havent ordered", "not my order",
   "isnt mine", "isnt ours", "not mine", "not ours", "not our order", "not my parcel", "not our parcel",
-  "wrong person", "wrong number", "never placed", "didnt place", "mera nahi", "hamara nahi", "hamara order nahi",
+  "never placed", "didnt place", "mera nahi", "hamara nahi", "hamara order nahi",
   "मेरा नहीं", "हमारा नहीं", "मेरा ऑर्डर नहीं", "हमारा ऑर्डर नहीं", "என்னுடையது இல்லை", "எனது இல்லை", "என் ஆர்டர் இல்லை",
   "ನನ್ನದಲ್ಲ", "ನನ್ನದು ಅಲ್ಲ", "ನಮ್ಮದಲ್ಲ", "ನನ್ನ ಆರ್ಡರ್ ಅಲ್ಲ",
   "maine order nahi", "order hi nahi", "order nahi kiya", "mera order nahi", "ऑर्डर नहीं किया", "ऑर्डर ही नहीं",
   "मैंने ऑर्डर नहीं", "मैंने यह ऑर्डर नहीं", "ஆர்டர் செய்யவில்லை", "ஆர்டர் பண்ணல", "order pannala",
   "ಆರ್ಡರ್ ಮಾಡಿಲ್ಲ", "ಆರ್ಡರ್ ಮಾಡಲಿಲ್ಲ",
-);
+];
+export const disownsOrder = phrases(...ownershipDenials);
+export const notOrdered = phrases(...ownershipDenials, "wrong person", "wrong number");
 export const refuse = phrases(
   "cancel", "cancellation", "return it", "return this", "return my order", "return the order", "return the parcel",
   "send back", "send it back", "send this back", "take it back", "return to sender", "return to seller", "refuse",
@@ -138,13 +140,45 @@ export const prepaid = phrases(
 
 // A leading assent can override a mistaken "no". Keep verbs such as
 // "confirm", "send" and "do" out of this narrower set.
-const assent = [
-  "yes", "yeah", "yep", "yup", "ok", "okay", "sure", "haanji", "hanji", "haan", "haa", "han", "ha", "ji",
-  "bilkul", "theek", "thik", "जी", "हाँ", "हां", "ठीक", "बिल्कुल", "बिलकुल", "ஆம்", "ஆமாம்", "ஆமா", "சரி",
+const agreement = [
+  "yes", "yeah", "yep", "yup", "ok", "okay", "sure", "haanji", "hanji", "haan", "haa", "han", "ha",
+  "bilkul", "theek", "thik", "हाँ", "हां", "ठीक", "बिल्कुल", "बिलकुल", "ஆம்", "ஆமாம்", "ஆமா", "சரி",
   "ஓகே", "aama", "aamam", "seri", "saringa", "ಹೌದು", "ಸರಿ", "ಓಕೆ", "haudu", "howdu",
 ];
+const assent = [...agreement, "ji", "जी"];
 export const openingYes = new RegExp("^(?:" + assent.join("|") + ")(?![\\p{L}\\p{M}\\d])", "iu");
-export const explicitYes = new RegExp("(?:^| )(?:" + assent.join("|") + ")(?= |$)", "iu");
+
+// Consume whole phrases, including Indic word endings. Require an actual
+// agreement or a direct return command. Honorifics like "ji" can be just
+// politeness, and "do it" alone doesn't identify what to do.
+const returnApproval = new Set([
+  ...agreement, "absolutely", "correct", "thats correct", "that is correct", "confirmed", "i confirm",
+  "agreed", "definitely", "go ahead", "fine", "right", "thats right", "sounds good",
+  "return", "रिटर्न", "रद्द", "कैंसल", "कैंसिल", "ரத்து", "ರದ್ದು", "ರಿಟರ್ನ್", "ಕ್ಯಾನ್ಸಲ್",
+  "theek hai", "thik hai", "sahi", "sahi hai", "pakka", "zaroor", "हाँजी", "हांजी", "ठीक है",
+  "सही", "सही है", "पक्का", "ज़रूर", "जरूर", "ஆமாங்க", "சரிங்க", "சரிதான்", "உறுதி", "ಖಂಡಿತ", "ಒಪ್ಪಿಗೆ", "ಆಯ್ತು",
+].map(normalize));
+const returnFillers = [
+  "please", "pls", "plz", "kindly", "sir", "maam", "madam", "bro", "thank you", "thanks",
+  "do it", "do that", "proceed", "send it", "ji", "जी", "bhai", "bhaiya", "yaar", "sahab", "kar do", "kardo",
+  "kr do", "krdo", "karo", "kar dijiye", "kar dena", "bhej do", "bhejdo", "bhejo", "bhej dijiye",
+  "कृपया", "भाई", "भैया", "सर", "साहब", "कर दो", "करदो", "कर दें", "कर दीजिए", "कर दीजिये", "कर देना",
+  "करो", "कीजिए", "भेज दो", "भेजदो", "भेजिए", "भेज दीजिए", "धन्यवाद",
+  "தயவுசெய்து", "அண்ணா", "சார்", "செய்யுங்கள்", "செய்யுங்க", "செய்யவும்", "பண்ணுங்க", "பண்ணிடுங்க", "அனுப்புங்க", "அனுப்புங்கள்",
+  "நன்றி", "pannunga", "anuppunga", "ದಯವಿಟ್ಟು", "ಸರ್", "ಅಣ್ಣ", "ಮಾಡಿ", "ಕಳುಹಿಸಿ", "ಕಳಿಸಿ", "ಧನ್ಯವಾದ", "maadi", "madi",
+];
+const returnTerm = new RegExp("(?:^| )(" + [...returnApproval, ...returnFillers.map(normalize)]
+  .sort((a, b) => b.length - a.length).join("|") + ")(?= |$)", "gu");
+
+export function isShortReturnConfirmation(text: string): boolean {
+  let agreed = false;
+  const rest = text.replace(returnTerm, (_, term: string) => {
+    agreed ||= returnApproval.has(term);
+    return "";
+  });
+  return agreed && !rest.trim();
+}
+
 export const affirmative = phrases(
   ...assent, "ya", "fine", "right", "correct", "confirm", "confirmed",
   "go ahead", "proceed", "book it", "book that", "do it", "sounds good", "sounds fine", "looks good", "thats it",
@@ -170,14 +204,21 @@ export const question = phrases(
 );
 export const redelivery = phrases("reattempt", "re attempt", "redeliver", "re deliver", "redelivery", "re delivery", "schedule", "reschedule", "try again", "फिर से भेज", "दोबारा भेज", "மீண்டும் அனுப்ப", "ಮತ್ತೆ ಕಳುಹಿ");
 
-export const streetEnd = phrases(
+// "main" alone is also the Roman Hindi pronoun. Require a street number
+// for that reading. Include the number after a sector, lane or ward in
+// the match so a following landmark starts at the right boundary.
+const ordinalStreet = /(?<![\p{L}\p{M}\d])\p{Nd}+(?:st|nd|rd|th|वां|वीं|वा|वी|ला|ली|रा|री|வது|ஆம்|ನೇ|ನೆಯ)?\s*(?:main\b|cross\b|block\b|मेन|मुख्य|क्रॉस|ब्लॉक|மெயின்|குறுக்கு|கிராஸ்|பிளாக்|ಮೇನ್|ಮುಖ್ಯ|ಕ್ರಾಸ್|ಬ್ಲಾಕ್)/iu;
+const streetWithNumber = /(?<![\p{L}\p{M}])(?:sector|ward|gali|lane|block|phase|गली|सेक्टर|ब्लॉक|रोड|फेज|टावर|वार्ड|वॉर्ड|வார்டு|வார்ட்|செக்டர்|பிளாக்|ವಾರ್ಡ್|ಸೆಕ್ಟರ್|ಬ್ಲಾಕ್)\s*(?:(?:no\.?|number|नंबर|नम्बर|नं\.?|எண்|நம்பர்|ನಂ\.?|ನಂಬರ್|ಸಂಖ್ಯೆ)\s*)?(?:\[HOUSE\]|\p{Nd}+[a-z]?)/iu;
+const streetNames = phrases(
   "street", "road", "rd", "lane", "nagar", "colony", "sector", "layout", "cross", "phase", "block", "tower",
   "floor", "apartment", "apartments", "apt", "flats", "villa", "building", "enclave", "residency", "heights",
   "society", "complex", "plaza", "chawl", "grove", "view", "park", "garden", "marg", "gali", "terrace",
   "मार्ग", "गली", "नगर", "अपार्टमेंट", "धाम", "कॉलोनी", "कालोनी", "रोड", "लेन", "विहार", "सेक्टर", "ब्लॉक",
   "सोसाइटी", "मंजिल", "मंज़िल", "एन्क्लेव", "टावर", "बाग", "बाजार", "बाज़ार", "पार्क", "फेज", "रेजिडेंसी",
-  "தெரு", "சாலை", "இல்லம்", "நகர்", "ರಸ್ತೆ", "ನಗರ", "ಮನೆ",
+  "मेन", "क्रॉस", "वार्ड", "தெரு", "சாலை", "இல்லம்", "நகர்", "மெயின்", "கிராஸ்", "பிளாக்", "செக்டர்", "வார்டு",
+  "ರಸ್ತೆ", "ನಗರ", "ಮನೆ", "ಮೇನ್", "ಕ್ರಾಸ್", "ಬ್ಲಾಕ್", "ಸೆಕ್ಟರ್", "ವಾರ್ಡ್",
 );
+export const streetEnd = new RegExp([ordinalStreet, streetWithNumber, streetNames].map(re => re.source).join("|"), "iu");
 export const landmarkBefore = phrases(
   "landmark", "near", "opposite", "opp", "behind", "beside", "next to", "above", "below", "across from",
   "in front of", "paas mein", "paas me", "पास में", "सामने", "लैंडमार्क", "लैंड मार्क", "लैण्डमार्क",
@@ -190,6 +231,30 @@ export const landmarkAfter = phrases(
   "के बगल मे", "के पास ही", "के पीछे ही", "के नजदीक", "के समीप", "के बराबर में", "के बाजू में",
   "அருகில்", "அருகே", "எதிரில்", "எதிர்ல", "எதிரே", "பக்கத்தில்", "பக்கத்துல", "பின்னாடி", "pakkathula", "arugil", "ethirla",
   "ಹತ್ತಿರ", "ಹತ್ತಿರದಲ್ಲಿ", "ಎದುರು", "ಎದುರಿಗೆ", "ಪಕ್ಕ", "ಪಕ್ಕದಲ್ಲಿ", "ಮುಂದೆ", "ಹಿಂದೆ", "hattira", "pakkadalli",
+);
+export const originalAddress = phrases(
+  "same address", "old address", "original address", "previous address", "existing address", "current address",
+  "address on file", "address is the same", "address is same", "address as before", "address unchanged",
+  "address is unchanged", "same delivery address", "address remains the same", "address already given",
+  "purana address", "purane address", "purana pata", "purane pate", "pehle wala address", "pahle wala address",
+  "pehle wale address", "pehle wala pata", "wahi address", "wahi pata", "usi address", "usi pate", "address wahi",
+  "पुराना पता", "पुराने पते", "पुराना एड्रेस", "पुराने एड्रेस", "पुराने अड्रेस", "पुराना अड्रेस", "पहले वाला पता", "पहले वाले पते",
+  "पहले वाला एड्रेस", "वही पता", "वही एड्रेस", "उसी पते", "उसी एड्रेस", "पता वही",
+  "அதே முகவரி", "பழைய முகவரி", "முந்தைய முகவரி", "அதே அட்ரஸ", "பழைய அட்ரஸ", "முகவரி அதே",
+  "adhe address", "athe address", "pazhaya address", "pazhaiya address", "palaya address", "pazhaiya mugavari",
+  "ಅದೇ ವಿಳಾಸ", "ಹಳೆ ವಿಳಾಸ", "ಹಳೇ ವಿಳಾಸ", "ಹಳೆಯ ವಿಳಾಸ", "ಹಿಂದಿನ ವಿಳಾಸ", "ಅದೇ ಅಡ್ರೆಸ್", "ಹಳೆಯ ಅಡ್ರೆಸ್", "ವಿಳಾಸ ಅದೇ",
+  "ade address", "hale address", "haleya vilasa",
+);
+export const correctAddress = phrases(
+  "address is correct", "address is already correct", "address is right", "address is fine", "address sahi hai", "pata sahi hai",
+  "पता सही है", "एड्रेस सही है", "முகவரி சரி", "அட்ரஸ் சரி", "ವಿಳಾಸ ಸರಿ", "ಅಡ್ರೆಸ್ ಸರಿ",
+);
+// Match the contact noun as a whole word. In particular, कॉलोनी is a
+// locality in an address, even though it starts with कॉल.
+export const callbackRequest = /(?:^| )(?:call|callback|phone|कॉल|फोन|फ़ोन|बात करा\S*|அழைக்க\S*|அழையுங்கள்|கால்|போன்|ಕರೆ|ಕಾಲ್|ಫೋನ್)(?= |$)/u;
+export const differentAddress = phrases(
+  "different address", "another address", "other address", "dusra address", "doosra address", "aur address",
+  "दूसरा पता", "दूसरे पते", "दूसरा एड्रेस", "வேறு முகவரி", "வேற முகவரி", "ಬೇರೆ ವಿಳಾಸ",
 );
 export const addressChange = phrases(
   "different address", "another address", "wrong address", "address is wrong", "change address", "change my address", "update address", "update my address",
@@ -208,6 +273,10 @@ export const contact = phrases(
   "செய்தி", "செய்திகளை", "மெசேஜ்", "குறுஞ்செய்தி", "தொடர்பு", "அழைப்பு", "கால்",
   "ಸಂದೇಶ", "ಸಂದೇಶಗಳನ್ನು", "ಮೆಸೇಜ್", "ಮೆಸೇಜುಗಳನ್ನು", "ಸಂಪರ್ಕ", "ಕಾಲ್", "ಕರೆ",
 );
+// Canonicalize Roman Hindi spelling and spacing before checking whether
+// the contact verb belongs to a stop command or an alternative channel.
+export const romanMessage = /\b(?:m(?:e|ai)?s{1,3}[aei]?[gj]e?s?|mas{1,2}[ei]?[gj]e?s?)\b/g;
+export const romanBandCommand = /\b(?:(?:ka?r(?:na|ne)|bheja?(?:na|ne)) )?ba?ndh? ?(?:ka?r ?(?:do|de|dena|dijiye|dijie)|ka?ro|k(?:i|ee)?ji(?:ye|e)|kariye|karein)\b/g;
 export const endContact = phrases(
   "mat bhejo", "mat bhejna", "mat karo", "mat karna", "band karo", "band kar do", "bhejna band",
   "mat krna", "mat kro", "mt kro", "mt krna", "mat bhej", "mt bhejna", "mat bhejiye", "band kro", "band krdo",
@@ -239,6 +308,9 @@ export const negation = phrases(
   "नही", "செய்யாத", "பண்ணாத", "அனுப்பாத", "வேண்டாம்", "வேணாம்", "vendam", "venam", "beda", "ಬೇಡ", "ಮಾಡಬೇಡ",
   "ಕಳುಹಿಸಬೇಡ", "ಕಳಿಸಬೇಡ", "ಹಿಂತಿರುಗಿಸಬೇಡ", "ದೃಢೀಕರಿಸಬೇಡ",
 );
+export function hasNegation(text: string) {
+  return isNegative(text) || negation.test(text) || /(?:^| )(?:मत|ना|இல்ல)(?: |$)/u.test(text);
+}
 export const change = phrases(
   "change", "modify", "different", "shift", "move", "badal", "badalna", "बदल", "மாற்ற", "மாத்த", "ಬದಲಾಯಿಸ",
 );

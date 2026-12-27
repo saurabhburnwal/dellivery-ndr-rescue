@@ -15,8 +15,10 @@ export interface ConsentCheckResult {
 // A request to use a different channel is not a request to end contact.
 // Exclude negated verbs before looking for an affirmative alternative.
 function alternateContact(text: string) {
-  const rest = text.replace(/\b(?:dont|do not|never|stop|or) (?:send|message|msg|text|call|phone|email|whatsapp)\b/g, "");
-  return /\b(?:call|phone|ring|text|message|email|whatsapp) (?:me|us|instead|please|karo|karna|kar do|krna|kro)\b/.test(rest)
+  const rest = text
+    .replace(/\b(?:whatsapp (?:pe|par) )?(?:messages?|texts?|sms|whatsapp|call|phone) band karo\b/g, "")
+    .replace(/\b(?:dont|do not|never|stop|or) (?:send|message|msg|text|call|phone|email|whatsapp)\b/g, "");
+  return /\b(?:call|phone|ring|text|message|email|whatsapp) (?:me|us|instead|please|ka?r(?:o|na| ?do| ?dena)|kijiye|kariye)\b/.test(rest)
     || /\b(?:just|instead|please) (?:call|text|phone|whatsapp)\b/.test(rest)
     || /\b(?:send|use) (?:me )?(?:a |an )?(?:text|sms|email|message|whatsapp)\b/.test(rest)
     || /(?:कॉल|फोन|मैसेज|टेक्स्ट) (?:कर दो|कर देना|करो|कीजि|करना(?! बं| बन्)|भेजना(?! बं| बन्)|भेज दो)|(?:கால்|போன்) பண்ணுங்க|(?:ಕರೆ|ಕಾಲ್) ಮಾಡಿ/u.test(rest);
@@ -25,10 +27,12 @@ function alternateContact(text: string) {
 // Opt-out is itself a write. A stop sign, parking instruction or request to wait
 // is insufficient. Require a standalone command or an explicit contact target.
 export function isExplicitStop(raw: string): boolean {
-  const text = words.normalize(raw);
+  const text = words.normalize(raw)
+    .replace(words.romanMessage, word => word.endsWith("s") ? "messages" : "message")
+    .replace(words.romanBandCommand, "band karo");
   if (/\b(?:dont|do not|never|not|no need to) (?:want to )?(?:stop|unsubscribe|opt ?out|remove)\b/.test(text)) return false;
   if (/\b(?:how|what|if|why|can i|could i)\b/.test(text)) return false;
-  if (alternateContact(text)) return false;
+  if (/\bba?ndh? (?:mat|mt|nahi|nhi|na)\b/.test(text) || alternateContact(text)) return false;
   if (/\b(?:today|tonight|tomorrow|for now|aaj|kal)\b|(?:आज|कल|இன்று|நாளை|ಇಂದು|ನಾಳೆ)(?: |$)/u.test(text)
       && !/\b(?:anymore|ever again|from today|aaj se)\b|आज से/u.test(text)) return false;
   const command = text.replace(/^(?:please|pls|plz|kindly|कृपया|दया करके|தயவுசெய்து|ದಯವಿಟ್ಟು) /u, "")
@@ -154,7 +158,7 @@ function blocker(raw: string, pending?: TmsAction): ConsentBlockReason | undefin
   // A denial of ownership can explain a return. Retain all other negatives,
   // including a second clause withdrawing the cancellation.
   const rest = pending?.type === "rto" ? withoutParcelRefusal(text.replace(words.notOrdered, " ")) : text;
-  if (words.isNegative(rest) || words.negation.test(rest) || /(?:^| )(?:मत|ना|இல்ல)(?: |$)/u.test(rest)) return "negation";
+  if (words.hasNegation(rest)) return "negation";
   // Approving "the change" or switching to prepaid can refer to the plan itself.
   const paymentSwitch = pending?.type === "payment_mode" && words.prepaid.test(text) && !words.scheduleWords.test(text);
   const edit = pending?.type === "address" ? text.replace(/\bthe change\b(?! to)/, "") : text;
@@ -220,9 +224,11 @@ export function checkExplicitConsent(
   const reason = blocker(raw, pending);
   if (reason) return { allowed: false, reason };
   if (conflicts(raw, pending, now, details)) return { allowed: false, reason: "new_request" };
-  const insistence = pending?.type === "rto" && isExplicitRefusal(raw);
-  if (!insistence && !words.affirmative.test(words.normalize(raw))) return { allowed: false, reason: "not_affirmative" };
-  return { allowed: true };
+  const text = words.normalize(raw);
+  const allowed = pending?.type === "rto"
+    ? words.isShortReturnConfirmation(text) || isExplicitRefusal(raw) || words.disownsOrder.test(text)
+    : words.affirmative.test(text);
+  return allowed ? { allowed: true } : { allowed: false, reason: "not_affirmative" };
 }
 
 export function isClosedBookingChangeRequest(raw: string): boolean {
