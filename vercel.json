@@ -6,7 +6,7 @@
   ],
   "schedules": {
     "follow-up": {
-      "schedule": "*/15 9-20 * * *",
+      "schedule": "*/15 * * * *",
       "timezone": "Asia/Kolkata",
       "path": "/api/cron/tick",
       "requestMethod": "GET"

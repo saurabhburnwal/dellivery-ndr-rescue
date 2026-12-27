@@ -140,22 +140,36 @@ it("waits the configured interval after a delayed reminder and restores an unfin
   expect((await detail()).conversation).toMatchObject({
     outcome: null, finishedAt: null, agentState: { pending: scheduled.body.next_attempt },
   });
-  expect(await tickAfter(30 * minute)).toBe(0);
+  expect(await tickAfter(23 * minute - 1)).toBe(0);
   expect((await detail()).timeline.filter(e => e.type === "handoff")).toHaveLength(1);
+  expect(await tickAfter(23 * minute)).toBe(0);
+  expect((await detail()).conversation.status).toBe("no_reply");
 });
 
-it("cancels the handoff when the customer replies to the reminder and never sends a second one", async () => {
+it("restarts the quiet wait after a correction and accepts a late yes for the new slot", async () => {
   const { conversationId, send, detail } = await open();
   await send("tomorrow evening");
   expect(await tickAfter(2 * minute)).toBe(1);
   vi.setSystemTime(replyAt + 3 * minute);
   await send("morning instead");
-  expect(await tickAfter(20 * minute)).toBe(0);
+  expect(await tickAfter(9 * minute - 1)).toBe(0);
   expect(await sendReminderIfDue(conversationId, new Date(), true)).toBe(false);
+  expect((await detail()).conversation.status).toBe("awaiting_confirmation");
+  expect(await tickAfter(9 * minute)).toBe(0);
+  expect(await tickAfter(20 * minute)).toBe(0);
+  const next_attempt = { ...scheduled.body.next_attempt, slot: "morning" };
   const { conversation, timeline } = await detail();
-  expect(conversation.status).toBe("awaiting_confirmation");
-  expect(timeline.filter(e => e.type === "handoff")).toEqual([]);
+  expect(conversation).toMatchObject({
+    status: "no_reply", outcome: "no_reply", finishedAt: new Date(replyAt + 9 * minute),
+    agentState: { phase: "confirm_slot", pending: next_attempt },
+  });
+  expect(timeline.filter(e => e.type === "handoff")).toMatchObject([{ data: { reason: "no_reply" } }]);
   expect(timeline.filter(e => e.type === "reminder_sent")).toHaveLength(1);
+  expect(await db.select().from(voiceCalls)).toEqual([]);
+  expect(await db.select().from(tmsWrites)).toEqual([]);
+  fetchMock.mockResolvedValueOnce(Response.json({ ...scheduled.body, awb, next_attempt }));
+  expect((await send("yes")).status).toBe("resolved");
+  expect(await db.select().from(tmsWrites)).toMatchObject([{ status: "ok", payload: next_attempt }]);
 });
 
 it.each([true, false])("uses saved order when a manual reminder and customer messages tie (answered: %s)", async answered => {
@@ -165,6 +179,8 @@ it.each([true, false])("uses saved order when a manual reminder and customer mes
   if (answered) await send("morning instead");
   expect(await tickAfter(4 * minute)).toBe(0);
   expect((await detail()).conversation.status).toBe(answered ? "awaiting_confirmation" : "no_reply");
+  expect(await tickAfter(6 * minute)).toBe(0);
+  expect((await detail()).conversation.status).toBe("no_reply");
 });
 
 it("waits for an outgoing answer and skips chats with queued customer work", async () => {

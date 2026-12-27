@@ -129,9 +129,13 @@ async function resumeWhenReady(deadline: number) {
   if (await checkBackgroundKeys([...keys])) await resumeTurns(deadline);
 }
 
-async function tick(now: Date, deadline: number) {
-  const reminders = await runFollowUps(now, deadline);
-  const voiceDue = await runCalls(now, deadline);
+export function runMaintenanceTick(now: Date) {
+  return withBackgroundTms(() => tick(now, requestDeadline(), false));
+}
+
+async function tick(now: Date, deadline: number, outreach = true) {
+  const reminders = outreach ? await runFollowUps(now, deadline) : 0;
+  const voiceDue = outreach ? await runCalls(now, deadline) : [];
   let ingested = 0;
   try {
     await resumeWhenReady(deadline);
