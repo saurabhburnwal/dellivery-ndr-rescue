@@ -1,4 +1,4 @@
-import { and, eq, gt } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, lt } from "drizzle-orm";
 import {
   agentStep, createLlmExtractor, maskPII, writeFailedMessage,
   type AgentStepResult, type BrandConfig, type LlmUsage,
@@ -47,6 +47,12 @@ async function confirmationPrompt(row: Conversation, message: Message, brand?: B
     eq(messages.conversationId, row.id), eq(messages.role, "agent"), gt(messages.id, message.id),
   )).limit(1);
   if (laterReply) return readBack(row, brand);
+
+  // After a takeover, "yes" may answer the operator. Read the proposal back again.
+  const [previous] = await getDb().select({ role: messages.role }).from(messages).where(and(
+    eq(messages.conversationId, row.id), inArray(messages.role, ["agent", "ops"]), lt(messages.id, message.id),
+  )).orderBy(desc(messages.id)).limit(1);
+  if (previous?.role === "ops") return readBack(row, brand);
 }
 
 async function runAgent(

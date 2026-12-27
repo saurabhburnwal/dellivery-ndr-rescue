@@ -18,6 +18,7 @@ import {
   parseDayWord,
   parseTimeSlot,
   resolveReattemptDate,
+  slotHasPassed,
   validateReattemptDate,
 } from "./policy";
 import {
@@ -376,7 +377,7 @@ export async function agentStep(
     // IST midnight can invalidate an earlier read-back.
     if (action.type === "reattempt") {
       const check = validateReattemptDate(action.date, now);
-      if (!check.valid) {
+      if (!check.valid || slotHasPassed(action.date, action.slot, now)) {
         return reply("collect_slot", invalidDateText(lang, check.reason ?? "past", dates));
       }
     }
@@ -591,6 +592,7 @@ export async function agentStep(
       if (pending?.type === "reattempt" && pending.date === date && pending.slot === slot) {
         return rejectsSlot ? askForSlot() : repeat(pending);
       }
+      if (slotHasPassed(date, slot, now)) return reply("collect_slot", invalidDateText(lang, "past", dates));
       const action: TmsAction = { type: "reattempt", date, slot };
       return reply("confirm_slot", readBack(action), { pending: action });
     }

@@ -407,3 +407,30 @@ it("refuses an address confirmation that names another place", () => {
     expect(checkExplicitConsent(raw, pending).allowed, raw).toBe(true);
   }
 });
+
+it.each(["I will return home", "I will return to Pune", "I'll return on Monday", "நான் திரும்ப வருவேன்", "main wapas ghar aa raha hu",
+  "yes I will return home by 6", "मैं वापस आ रहा हूँ", "ok send it", "ஆமா இப்போ ஆர்டரை அனுப்பிடுங்க", "ಹೌದು ಆರ್ಡರ್ ಕಳ್ಸಿ"])("does not read %j as consent to return the parcel", raw => {
+  expect(checkExplicitConsent(raw, { type: "rto", reason: "Customer refused" }).allowed).toBe(false);
+});
+
+it.each(["lock the door", "send my friend tomorrow evening", "I will book a cab"])("does not book a delivery for %j", raw => {
+  expect(checkExplicitConsent(raw, { type: "reattempt", date: "2026-12-29", slot: "evening" }, new Date("2026-12-28T05:00:00Z")).allowed).toBe(false);
+});
+
+it.each(["STOP. I won't be home tomorrow", "Stop! Not at home today", "unsubscribe. deliver nothing"])("treats a leading stop as an opt-out — %s",
+  raw => expect(isExplicitStop(raw)).toBe(true));
+it.each(["Stop, I want to change my address", "रुको, कल भेजो", "Don't stop. Deliver tomorrow"])("keeps the chat open — %s",
+  raw => expect(isExplicitStop(raw)).toBe(false));
+
+it.each([
+  "ok return the money", "please return my deposit", "I will return the flat keys", "paise wapas karo", "पैसे वापस करो",
+  "பணம் திருப்பி கொடுங்க", "ಹಣ ವಾಪಸ್ ಕೊಡಿ", "ok I will be returning home", "yes I return to office",
+  "can you return it", "when will you return it", "do I have to return it", "who will return the parcel", "wapas kab hoga", "वापस कब होगा",
+])("needs the parcel itself and no question before a return — %s", raw => {
+  expect(checkExplicitConsent(raw, { type: "rto", reason: "Customer refused" }).allowed).toBe(false);
+});
+
+it.each(["yes return it", "ok cancel and return", "haan wapas bhej do", "हाँ वापस कर दो", "ஆமா ரிட்டர்ன் பண்ணுங்க", "ಹೌದು ವಾಪಸ್ ಮಾಡಿ"])(
+  "still accepts a clear return — %s", raw => {
+    expect(checkExplicitConsent(raw, { type: "rto", reason: "Customer refused" }).allowed).toBe(true);
+  });

@@ -74,6 +74,7 @@ function leavesList(text: string) {
 export function isExplicitStop(raw: string): boolean {
   const text = contactText(raw);
   // "Take me off the list" stands on its own, whatever another clause says.
+  if (/^\s*(?:stop|unsubscribe|opt ?out)\s*[.!\n]/i.test(raw)) return true;
   if (!words.callbackRequest.test(text) && raw.split(/[.,!;।\n]+/).map(contactText).some(leavesList)) return true;
   if (keepContact(text) || /\b(?:how|what|if|why|can i|could i)\b/.test(text)) return false;
   const command = text.replace(/^(?:please|pls|plz|kindly|कृपया|दया करके|தயவுசெய்து|ದಯವಿಟ್ಟು) /u, "")

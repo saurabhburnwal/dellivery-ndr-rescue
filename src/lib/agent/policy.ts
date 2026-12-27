@@ -127,6 +127,14 @@ export function validateReattemptDate(dateStr: string, now: Date): DateValidatio
   return { valid: true, date: dateStr, dayOffset: diff };
 }
 
+const slotEndsAt = { morning: 12, afternoon: 17, evening: 21 };
+
+// "Today morning" cannot be booked at six in the evening.
+export function slotHasPassed(date: string, slot: keyof typeof slotEndsAt, now: Date): boolean {
+  const hour = Number(now.toLocaleString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", hourCycle: "h23" }));
+  return date === formatIstDate(now) && hour >= slotEndsAt[slot];
+}
+
 const weekdayPatterns = weekdays.map(names => phrases(...names));
 
 export function normalizeWeekday(weekday: string): number | null {

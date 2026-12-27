@@ -211,3 +211,16 @@ it("repeats the open proposal in the reminder, because a yes to it counts", asyn
   expect((await detail()).messages.at(-1)?.text).toContain("cancel and return");
   expect(await db.select().from(tmsWrites)).toEqual([]);
 });
+
+it("reads the proposal back after a takeover instead of booking on the operator's yes", async () => {
+  const { conversationId, send, detail } = await open();
+  await send("tomorrow evening");
+  await setTakeover(conversationId, true);
+  await sendOpsMessage(conversationId, "Would Wednesday suit you better?");
+  await setTakeover(conversationId, false);
+  await send("yes");
+  expect((await detail()).conversation.status).toBe("awaiting_confirmation");
+  fetchMock.mockResolvedValueOnce(Response.json({ ...scheduled.body, awb }));
+  await send("yes");
+  expect((await detail()).conversation.status).toBe("resolved");
+});

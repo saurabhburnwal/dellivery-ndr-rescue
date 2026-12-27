@@ -193,6 +193,10 @@ const returnOrders = [
 ];
 const actionWords = {
   rto: [
+    "item", "this item", "anymore", "any more", "by mistake", "duplicate", "galti se", "order ho gaya", "order ho gaya tha", "ho gaya", "tha",
+    "करवा दीजिए", "करवा दो", "मार्क", "मार्क कर दीजिए", "भैया", "गलती से", "लौटा दें", "लौटा दो", "इसे", "पार्सल", "ऑर्डर",
+    "ஆர்டரை", "ஆர்டர்", "பார்சல்", "செல்லருக்கே", "பண்ணி", "அனுப்பிடுங்க", "அனுப்பிருங்க", "பொருள்", "அந்த பொருள்", "போட்டுடுங்க", "கண்டிப்பா", "இப்போ",
+    "ಆರ್ಡರ್", "ಪಾರ್ಸೆಲ್", "ಸೆಲ್ಲರ್ ಗೆ", "ಸೆಲ್ಲರ್ಗೆ", "ಕಳ್ಸಿ", "ಪರವಾಗಿಲ್ಲ",
     "with the", "cancellation", "hi", "bhijwa do", "seller ko", "सेलर को", "விற்பனையாளருக்கு", "செல்லருக்கு", "भेजने", "की प्रक्रिया", "पूरी",
     "यह", "यह सामान", "सामान", "अब",
     "अब", "अभी", "இப்போ", "இப்போது", "இனி", "ippo", "ಈಗ", "ಇನ್ನು", "iga", "anymore",
@@ -281,7 +285,7 @@ const sending = [
   "bhejo", "bhej", "bhejna", "bhejdo", "bhej do", "bhej dena", "bhej dijiye", "bhijwa do", "bhijwa", "bhijvao",
   "भेज", "भेजिए", "भेजें", "भेज दो", "भेज दीजिए", "भेज देना", "भिजवा", "शेयर",
   "அனுப்புங்க", "அனுப்புங்கள்", "அனுப்பவும்", "அனுப்பிடுங்க", "அனுப்பு", "ஷேர்", "anuppunga", "anupunga", "anuppu", "anupidu",
-  "ಕಳುಹಿಸಿ", "ಕಳಿಸಿ", "ಕಳಿಸಿಬಿಡಿ", "ಕಳುಹಿಸಿರಿ", "ಶೇರ್", "kalisi", "kalsi", "kaluhisi", "kalsbidi", "kalsi bidi",
+  "ಕಳುಹಿಸಿ", "ಕಳ್ಸಿ", "ಕಳಿಸಿ", "ಕಳಿಸಿಬಿಡಿ", "ಕಳುಹಿಸಿರಿ", "ಶೇರ್", "kalisi", "kalsi", "kaluhisi", "kalsbidi", "kalsi bidi",
 ];
 const booking = [
   "book", "fix", "schedule", "reschedule", "lock", "lock in", "lock it in", "deliver", "redeliver", "bring it",
@@ -345,10 +349,17 @@ function consentPattern(action: Change, verbs: string[], commands: string[]) {
       return "";
     });
     const rest = remainder.trim();
+    // "Yes, send the order" asks for delivery, not for a return.
+    if (action === "rto" && sendVerb.test(text) && !returnVerb.test(text) && !/\bback\b/.test(text)
+        && (parcel.test(text) || /order|ऑर्डर|ஆர்டர|ಆರ್ಡರ್|\bsend it\b/u.test(text))) return false;
     if (!rest && agreed) return true;
     if (!instructs(action, text)) return false;
-    // At an address read-back an unknown word may be a different place.
-    return !rest || (action !== "address" && rest.split(/\s+/).length <= 3 && !unsafeExtra.test(rest));
+    // "I will return" can mean the customer is coming back. A return needs an object or a yes.
+    if (action === "rto" && !agreed && /\bi(?:ll| will| am| can| may)? return/.test(text) && !parcel.test(text) && !/\breturn it\b/.test(text)) return false;
+    // An unknown word can change the meaning: "I will return to Pune", "lock the door".
+    // Only a delivery or prepaid switch with a clear yes may contain a few.
+    return !rest || (agreed && action !== "address" && action !== "rto"
+      && rest.split(/\s+/).length <= 3 && !unsafeExtra.test(rest));
   };
 }
 

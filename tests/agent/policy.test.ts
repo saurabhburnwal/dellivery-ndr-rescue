@@ -137,3 +137,12 @@ describe("policy: parseTimeSlot and mapHourToSlot", () => {
     expect(parseTimeSlot("ಸಂಜೆ")).toBe("evening");
   });
 });
+
+it("rejects a slot that has already ended today", async () => {
+  const { slotHasPassed } = await import("@/lib/agent/policy");
+  const sixPm = new Date("2026-12-28T12:30:00Z");
+  expect(slotHasPassed("2026-12-28", "morning", sixPm)).toBe(true);
+  expect(slotHasPassed("2026-12-28", "afternoon", sixPm)).toBe(true);
+  expect(slotHasPassed("2026-12-28", "evening", sixPm)).toBe(false);
+  expect(slotHasPassed("2026-12-29", "morning", sixPm)).toBe(false);
+});
