@@ -6,6 +6,18 @@ const EMAIL_RE = /[\p{L}\p{M}\p{N}._%+'-]+@[\p{L}\p{M}\p{N}.-]+\.[\p{L}\p{M}]{2,
 // Six-digit PINs and dates stay available to the local parsers.
 const DATE_OR_PHONE = /\b20\d\d-\d\d-\d\d\b|(?<!\p{Nd})\+?\(?\p{Nd}(?:[().\s-]*\p{Nd}){9,12}(?!\p{Nd})|\p{Nd}{8,}/gu;
 
+// "nine eight seven six ..." Seven or more digit words in a row. A six-digit PIN stays readable.
+const DIGIT_WORD = [
+  "zero|oh|one|two|three|four|five|six|seven|eight|nine|double|triple",
+  "shunya|ek|do|teen|char|chaar|panch|paanch|chhe|chhah|che|cheh|saat|sat|aath|ath|nau",
+  "शून्य|ज़ीरो|जीरो|एक|दो|तीन|चार|पांच|पाँच|छह|छः|छे|सात|आठ|नौ|डबल",
+  "பூஜ்யம்|பூஜ்ஜியம்|ஒன்று|ஒண்ணு|இரண்டு|ரெண்டு|மூன்று|மூணு|நான்கு|நாலு|ஐந்து|அஞ்சு|ஆறு|ஏழு|எட்டு|ஒன்பது",
+  "ಸೊನ್ನೆ|ಒಂದು|ಎರಡು|ಮೂರು|ನಾಲ್ಕು|ಐದು|ಆರು|ಏಳು|ಎಂಟು|ಒಂಬತ್ತು",
+].join("|");
+const SPOKEN_PHONE = new RegExp(
+  String.raw`(?<![\p{L}\p{M}\p{N}])(?:(?:${DIGIT_WORD}|\p{Nd}+)(?![\p{L}\p{M}\p{N}])[\s,.-]*){7,}`, "giu",
+);
+
 // Single left-to-right regex for labeled (English/Hinglish/Hindi/Tamil/Kannada) and shorthand
 // house/flat/unit numbers so `houseOriginals` always preserves exact appearance order.
 const HOUSE_NUMBER = String.raw`[A-Za-z]?-?\p{Nd}{1,5}(?!\p{Nd})[A-Za-z]?(?:[/-][A-Za-z\p{Nd}]+)*`;
@@ -213,6 +225,13 @@ export function prepareMessage(
     if (/^20\d\d-\d\d-\d\d$/.test(value)) return value;
     foundSet.add("phone");
     return "[PHONE]";
+  });
+
+  masked = masked.replace(SPOKEN_PHONE, value => {
+    // Plain digits were handled above. What is left of them can be a house number and a PIN.
+    if (!/[\p{L}]/u.test(value)) return value;
+    foundSet.add("phone");
+    return "[PHONE]" + (/\s$/.test(value) ? " " : "");
   });
 
   masked = masked.replace(new RegExp(houseNumber, "giu"), (match) => {

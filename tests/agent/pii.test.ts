@@ -181,5 +181,22 @@ describe("address privacy at the extraction boundary", () => {
 });
 
 it("masks the first name when the surname is one letter", () => {
-  expect(maskPII("Ask Kavya tomorrow", "Kavya S").masked).toBe("Ask [NAME] tomorrow");
+  expect(maskPII("Ask Meher tomorrow", "Meher Q").masked).toBe("Ask [NAME] tomorrow");
 });
+
+it.each([
+  ["My number is nine eight seven six five four three two one zero", "My number is [PHONE]"],
+  ["call nau aath saat chhe paanch char teen do ek shunya kal shaam", "call [PHONE] kal shaam"],
+  ["मेरा नंबर नौ आठ सात छह पाँच चार तीन दो एक शून्य है", "मेरा नंबर [PHONE] है"],
+  ["nine eight double seven six five four three two one, tomorrow evening", "[PHONE] tomorrow evening"],
+  ["எண் ஒன்பது எட்டு ஏழு ஆறு ஐந்து நான்கு மூன்று இரண்டு ஒன்று பூஜ்யம்", "எண் [PHONE]"],
+  ["ಒಂಬತ್ತು ಎಂಟು ಏಳು ಆರು ಐದು ನಾಲ್ಕು ಮೂರು ಎರಡು ಒಂದು ಸೊನ್ನೆ", "[PHONE]"],
+])("masks a phone number written in words: %s", (text, masked) => {
+  expect(maskPII(text).masked).toBe(masked);
+});
+
+it.each(["between two and four tomorrow", "ek do din baad", "pin five six zero zero three four", "two or three days"])(
+  "keeps short number words readable: %s", text => {
+    expect(maskPII(text).found).not.toContain("phone");
+  },
+);
