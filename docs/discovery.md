@@ -68,4 +68,6 @@ Live feed, demo and judge API each show contacted, replied and rescued counts. T
 | Duplicate booking | Retries reuse one key per change | What request rate can the pilot use? |
 | Misunderstood request | Consent checks use the customer's words | Can the desk share more real chats, including Kannada? |
 | Personal data exposure | Recognised addresses stay out of live model prompts and server speech. Missed details can reach models. Voice providers may receive greetings and customer audio | Which providers may process personal data, and for how long? |
+| Missed or late failures: lost webhooks, TMS errors and 30 requests a minute | Polling every 15 minutes finds missed NDRs. Unsent work waits and retries. A large backlog can take longer than 30 minutes | How many NDRs arrive in the busiest hour? |
+| Unauthorised promises or disputed returns | Replies use fixed text. The desk cannot send a discount promise the filter recognises. A return needs a clear yes and TMS confirmation | Who approves refunds and settles disputes? |
 | Unwanted contact | Scheduled reminders and calls run only from 09:00 to 21:00 IST, but page activity can trigger them at any hour | Who sends the links and what quiet hours apply? |
