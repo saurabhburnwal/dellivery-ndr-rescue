@@ -11,6 +11,7 @@ export function updateFilter(name: string, value: string) {
   const url = new URL(window.location.href);
   if (value) url.searchParams.set(name, value);
   else url.searchParams.delete(name);
+  if (name !== "page") url.searchParams.delete("page");
   window.history.replaceState(null, "", url);
 }
 

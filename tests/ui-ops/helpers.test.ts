@@ -36,16 +36,32 @@ describe("conversation data", () => {
 describe("manual replies", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("preserves the selected conversation when changing, searching and clearing filters", () => {
+  function stubQueue() {
     const location = { href: "https://example.test/console?id=selected&brand=Store" };
     const history = { replaceState: (_data: unknown, _title: string, url: URL) => { location.href = url.href; } };
     vi.stubGlobal("window", { location, history });
+    return () => Object.fromEntries(new URL(location.href).searchParams);
+  }
+
+  it("preserves the selected conversation when changing, searching and clearing filters", () => {
+    const params = stubQueue();
     updateFilter("status", "active");
     updateFilter("q", "an order");
     updateFilter("brand", "");
-    expect(Object.fromEntries(new URL(location.href).searchParams)).toEqual({
+    expect(params()).toEqual({
       id: "selected", status: "active", q: "an order",
     });
+  });
+
+  it("keeps the selection and filters while paging, then resets the page on filter or search", () => {
+    const params = stubQueue();
+    updateFilter("page", "3");
+    expect(params()).toEqual({ id: "selected", brand: "Store", page: "3" });
+    updateFilter("lang", "ta");
+    expect(params()).toEqual({ id: "selected", brand: "Store", lang: "ta" });
+    updateFilter("page", "2");
+    updateFilter("q", "ORDER");
+    expect(params()).toEqual({ id: "selected", brand: "Store", lang: "ta", q: "ORDER" });
   });
 
   it("explains how to send after a takeover conflict, regardless of response format", async () => {

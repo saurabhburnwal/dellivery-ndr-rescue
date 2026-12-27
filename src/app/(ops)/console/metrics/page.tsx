@@ -3,7 +3,7 @@
 import {
   type Counts, type Metrics, label, languages, reasons, statuses,
 } from "@/components/ops/data";
-import { Kpis, useMetrics } from "@/components/ops/Metrics";
+import { Kpis, SourceTable, useMetrics } from "@/components/ops/Metrics";
 import { card, Notice, PageHeader } from "@/components/ops/ui";
 
 function Chart({ title, counts, labels }: { title: string; counts: Counts; labels: Record<string, string> }) {
@@ -51,10 +51,11 @@ export default function MetricsPage() {
   const { data } = useMetrics();
   return (
     <>
-      <PageHeader title="Metrics" description="All conversations, grouped by status, delivery issue and language." />
+      <PageHeader title="Metrics" description="All conversations, grouped by source, status, delivery issue and language." />
       <Kpis />
       {data && (
         <div className="grid items-start gap-5 p-4 sm:p-8 lg:grid-cols-2 xl:grid-cols-3">
+          <SourceTable bySource={data.bySource} />
           <Activity metrics={data} />
           <Chart title="status" labels={statuses} counts={data.byStatus} />
           <Chart title="reason" labels={reasons} counts={data.byReason} />

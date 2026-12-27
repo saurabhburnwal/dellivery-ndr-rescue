@@ -1,13 +1,13 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useResource } from "./api";
 import { age, type ConversationList, type ConversationRow, label, reasons, shortLang } from "./data";
-import { Filters } from "./Filters";
+import { Filters, updateFilter } from "./Filters";
 import { Kpis } from "./Metrics";
-import { Feedback, Notice, Status, tag } from "./ui";
+import { Feedback, Notice, secondary, Status, tag } from "./ui";
 import { Detail } from "./Detail";
 import { useReplyDraft } from "./drafts";
 
@@ -48,6 +48,26 @@ function QueueRow({ row, selected }: { row: ConversationRow; selected: boolean }
   );
 }
 
+function QueuePages({ data, go }: { data: ConversationList; go: (page: number) => void }) {
+  const { page, pageSize, total } = data;
+  const button = secondary + " min-h-11 min-w-11 px-2!";
+  if (page > 1 && !data.conversations.length) {
+    return <button className={button} onClick={() => go(1)}>Go to first page</button>;
+  }
+  if (total <= pageSize) return null;
+  const first = (page - 1) * pageSize + 1;
+  const last = Math.min(page * pageSize, total);
+  return (
+    <nav aria-label="Conversation pages" className="flex flex-wrap items-center justify-between gap-1 border-t border-line p-2">
+      <button className={button} disabled={page <= 1} onClick={() => go(page - 1)}>Previous</button>
+      <span role="status" className="text-center text-xs tabular-nums md:max-lg:order-first md:max-lg:w-full">
+        {first}–{last} of {total}
+      </span>
+      <button className={button} disabled={last >= total} onClick={() => go(page + 1)}>Next</button>
+    </nav>
+  );
+}
+
 function DetailPane({ id, selected, refresh }: { id?: string; selected: boolean; refresh: () => void }) {
   const draft = useReplyDraft(id);
   if (!id) return null;
@@ -72,6 +92,12 @@ export function Workspace() {
     if (data) setBrands(previous => [...new Set([...previous, ...data.conversations.map(row => row.brand)])]);
   }, [data]);
   const rows = data?.conversations;
+  const queue = useRef<HTMLElement>(null);
+  function goToPage(page: number) {
+    updateFilter("page", page === 1 ? "" : String(page));
+    queue.current?.focus();
+    if (queue.current) queue.current.scrollTop = 0;
+  }
   // Keep the open thread stable if a newer delivery arrives during a reply.
   const [desktop, setDesktop] = useState(false);
   const [pinned, setPinned] = useState<string>();
@@ -88,32 +114,31 @@ export function Workspace() {
   const clearFilters = selected ? "/console?id=" + encodeURIComponent(selected) : "/console";
 
   return (
-    <div className={`flex h-full flex-col ${selected ? "min-h-[520px]" : "min-h-[630px]"}`}>
+    <div className={`flex h-full flex-col ${selected ? "min-h-[520px] md:min-h-[630px]" : "min-h-[630px]"}`}>
       <h1 className="sr-only">Conversations</h1>
       <div className={selected ? "hidden md:block" : ""}>
         <Kpis />
         <Filters params={params} brands={brands} />
       </div>
       <div className="flex min-h-0 flex-1">
-        <section aria-label="Live conversations" tabIndex={0}
-          className={`w-full shrink-0 overflow-y-auto border-r border-line bg-card md:block md:w-[34%] md:max-w-[410px] ${selected ? "hidden" : ""}`}>
-          <Feedback error={error && "Could not refresh conversations. " + error} retry={refresh} />
-          {data && data.total > data.conversations.length && (
-            <p className="px-3 pt-3 text-xs text-ink-muted">Showing {data.conversations.length} of {data.total}</p>
-          )}
-          {!rows && !error && <Notice>Loading conversations…</Notice>}
-          {rows?.length === 0 && (
-            <div className="flex flex-col items-center">
-              <Notice>{query ? "No conversations match these filters." : "No conversations yet."}</Notice>
-              <Link href={query ? clearFilters : "/console/demo"} className="font-medium text-primary hover:underline">
-                {query ? "Clear filters" : "Create a test delivery"}
-              </Link>
-            </div>
-          )}
-          <ul className="divide-y divide-line">
-            {rows?.map(row => <QueueRow key={row.id} row={row} selected={current === row.id} />)}
-          </ul>
-        </section>
+        <div className={`w-full shrink-0 flex-col border-r border-line bg-card md:flex md:w-[34%] md:max-w-[410px] ${selected ? "hidden" : "flex"}`}>
+          <section ref={queue} aria-label="Live conversations" tabIndex={0} className="min-h-0 flex-1 overflow-y-auto">
+            <Feedback error={error && "Could not refresh conversations. " + error} retry={refresh} />
+            {!rows && !error && <Notice>Loading conversations…</Notice>}
+            {data?.page === 1 && !data.conversations.length && (
+              <div className="flex flex-col items-center">
+                <Notice>{query ? "No conversations match these filters." : "No conversations yet."}</Notice>
+                <Link href={query ? clearFilters : "/console/demo"} className="inline-flex min-h-11 items-center font-medium text-primary hover:underline">
+                  {query ? "Clear filters" : "Create a test delivery"}
+                </Link>
+              </div>
+            )}
+            <ul className="divide-y divide-line">
+              {rows?.map(row => <QueueRow key={row.id} row={row} selected={current === row.id} />)}
+            </ul>
+          </section>
+          {data && <QueuePages data={data} go={goToPage} />}
+        </div>
         <DetailPane id={current} selected={!!selected} refresh={refresh} />
         {!current && rows && !rows.length && (
           <div className="hidden flex-1 place-items-center md:grid">
