@@ -143,6 +143,16 @@ export function normalizeWeekday(weekday: string): number | null {
   return index < 0 ? null : index;
 }
 
+// "29 Dec" has no year and "29 tareekh" has no month. Take the closest
+// calendar date, so a day that has just passed is reported as past.
+function nearestDate(today: string, day: string, month?: string): string {
+  const [year, thisMonth] = today.split("-").map(Number);
+  const choices = month ? [-1, 0, 1].map(n => `${year + n}-${month}-${day}`)
+    : [-1, 0, 1].map(n => new Date(Date.UTC(year, thisMonth - 1 + n, 1)).toISOString().slice(0, 8) + day);
+  const distance = (date: string) => Math.abs(diffDaysIst(today, date) ?? Infinity);
+  return choices.reduce((best, date) => distance(date) < distance(best) ? date : best);
+}
+
 /**
  * Resolve extracted date / dayOffset / weekday against `now` (IST) and enforce
  * the hard policy: today..today+3 IST, never Sunday.
@@ -153,6 +163,8 @@ export function resolveReattemptDate(
 ): DateValidationResult | null {
   const today = formatIstDate(now);
 
+  const partial = /^(?:(\d\d)-)?(\d\d)$/.exec(input.date ?? "");
+  if (partial) return validateReattemptDate(nearestDate(formatIstDate(now), partial[2], partial[1]), now);
   if (input.date && ISO_DATE_RE.test(input.date.trim())) {
     return validateReattemptDate(input.date.trim(), now);
   }
@@ -238,9 +250,44 @@ function lastWanted<T>(text: string, matches: SpanMatch<T>[]): T | undefined {
   return (wanted.at(-1) ?? matches.at(-1))?.value;
 }
 
+const monthNames = [
+  "jan(?:uary)?|जनवरी|ஜனவரி|ಜನವರಿ", "feb(?:ruary)?|फ़रवरी|फरवरी|பிப்ரவரி|ಫೆಬ್ರವರಿ", "mar(?:ch)?|मार्च|மார்ச்|ಮಾರ್ಚ್",
+  "apr(?:il)?|अप्रैल|ஏப்ரல்|ಏಪ್ರಿಲ್", "may|मई|மே|ಮೇ", "june?|जून|ஜூன்|ಜೂನ್", "july?|जुलाई|ஜூலை|ಜುಲೈ",
+  "aug(?:ust)?|अगस्त|ஆகஸ்ட்|ಆಗಸ್ಟ್", "sept?(?:ember)?|सितंबर|सितम्बर|செப்டம்பர்|ಸೆಪ್ಟೆಂಬರ್", "oct(?:ober)?|अक्टूबर|அக்டோபர்|ಅಕ್ಟೋಬರ್",
+  "nov(?:ember)?|नवंबर|नवम्बर|நவம்பர்|ನವೆಂಬರ್", "dec(?:ember)?|दिसंबर|दिसम्बर|டிசம்பர்|ಡಿಸೆಂಬರ್",
+];
+// "26 January Marg" is a street.
+const wordEnd = String.raw`(?![\p{L}\p{M}])(?!\s+(?:road|rd|marg|street|nagar|colony|chowk|रोड|मार्ग|नगर))`;
+const twoDigits = (value: string) => value.padStart(2, "0");
+
+function calendarDates(raw: string, matches: SpanMatch<ParsedDay>[]) {
+  // One digit replaces one digit, so positions in the text stay the same.
+  const text = raw.replace(/[०-९௦-௯೦-೯]/gu, digit => String((digit.charCodeAt(0) - 0x0966) % 0x80));
+  const day = String.raw`(?<![\d:./-])(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?`;
+  monthNames.forEach((names, index) => {
+    const month = twoDigits(String(index + 1));
+    collect(text, matches, new RegExp(`${day}\\s*(?:of\\s+)?(?:${names})(?:,?\\s*(20\\d\\d))?${wordEnd}`, "iu"),
+      m => ({ date: (m[2] ? m[2] + "-" : "") + month + "-" + twoDigits(m[1]) }));
+  });
+  monthNames.forEach((names, index) => {
+    if (index === 4) return; // "I may 5" is not a date.
+    const month = twoDigits(String(index + 1));
+    collect(text, matches, new RegExp(`(?<![\\p{L}\\p{M}])(?:${names})\\s+${day}(?![\\d:]|\\s*(?:am|pm|baje|बजे))${wordEnd}`, "iu"),
+      m => ({ date: month + "-" + twoDigits(m[1]) }));
+  });
+  collect(text, matches, new RegExp(`${day}\\s*(?:tar(?:ee|i)kh|date|तारीख|தேதி|ತಾರೀಖು|ತಾರೀಕು)${wordEnd}`, "iu"), m => ({ date: twoDigits(m[1]) }));
+  // A house number can look the same ("29/12", "7th"), so these need a time of day beside them.
+  const daypart = String.raw`(?=\s*,?\s*(?:morning|afternoon|evening|subah|dopahar|shaam|sham|सुबह|दोपहर|शाम|காலை|மதியம்|மாலை|ಬೆಳಿಗ್ಗೆ|ಮಧ್ಯಾಹ್ನ|ಸಂಜೆ)(?![\p{L}\p{M}]))`;
+  collect(text, matches, new RegExp(String.raw`(?<![\d:./-])(0?[1-9]|[12]\d|3[01])[/-](0?[1-9]|1[0-2])` + daypart, "iu"),
+    m => ({ date: twoDigits(m[2]) + "-" + twoDigits(m[1]) }));
+  collect(text, matches, new RegExp(String.raw`(?<![\d:./-])(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)(?:` + daypart + String.raw`|(?=\s*[.!]?\s*$))`, "iu"),
+    m => ({ date: twoDigits(m[1]) }));
+}
+
 function dayMentions(text: string) {
   const matches: SpanMatch<ParsedDay>[] = [];
   collect(text, matches, /\b20\d\d-\d\d-\d\d\b/, m => ({ date: m[0] }));
+  calendarDates(text, matches);
   collect(text, matches, /\b(?:in|after)\s+(\d{1,2})\s+days?\b/i, m => ({ dayOffset: Number(m[1]) }));
   collect(text, matches, /(\d{1,2})\s*(?:din|दिन|நாள்|ದಿನ)\s*(?:baad|बाद|கழித்து|ನಂತರ)/i,
     m => ({ dayOffset: Number(m[1]) }));
