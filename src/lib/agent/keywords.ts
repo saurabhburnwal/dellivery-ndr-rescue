@@ -1,71 +1,88 @@
+import {
+  checkExplicitConsent,
+  isCancelWithdrawal,
+  isDeclinePrepaid,
+  isExplicitRefusal,
+  isExplicitStop,
+} from "./consent";
+import { containsMaskedToken } from "./pii";
 import { parseDayWord, parseTimeSlot } from "./policy";
-import type { ExtractContext, Extraction, Lang, LlmUsage } from "./types";
+import type { ExtractContext, Extraction, Lang, LlmUsage, TmsAction } from "./types";
 
 const DEVANAGARI_RE = /[\u0900-\u097F]/;
 const TAMIL_RE = /[\u0B80-\u0BFF]/;
 const KANNADA_RE = /[\u0C80-\u0CFF]/;
 
 const HINGLISH_WORDS_RE =
-  /\b(?:haan|nahi|nahin|kal|parso|parson|parsu|aaj|subah|shaam|sham|dopahar|dopaher|bhaiya|bhai|ghar|pata|galat|paas|sahi|hai|hain|hoon|karo|karta|karti|karna|bhej|bhejo|bhejna|chahiye|wapas|band|tha|thi|maine|tum|aap|kya|kyun|mat|abhi|phir|pehle|toh|mein|accha|achha|batao|pagal|bekaar|bekar|dimaag|khao|jeeta|kaun|ruko|jao|theek|thik|lunga|kijiye|dijiye|sakta|sakti|baar|samne|piche|tarso)\b/i;
+  /\b(?:haan|haa|haanji|hanji|nahi|nahin|kal|parso|parson|parsu|aaj|subah|shaam|sham|dopahar|dopaher|bhaiya|bhai|ghar|pata|galat|paas|sahi|hai|hain|hoon|karo|kar|karta|karti|karna|bhej|bhejo|bhejna|chahiye|wapas|band|tha|thi|maine|mujhe|tum|aap|kya|kyun|kyu|mat|abhi|phir|pehle|toh|mein|accha|achha|batao|pagal|bekaar|bekar|dimaag|khao|jeeta|kaun|ruko|jao|jaana|theek|thik|lunga|dunga|milunga|milega|kijiye|dijiye|sakta|sakti|baar|samne|piche|tarso|yaar|pakka|zaroor|thoda|agle|hafte|din|baje|guruwar|somwar|mangalwar|budhwar|shukrawar|shaniwar|ravivar|kiya|ye|yeh)\b/i;
 
-const ENGLISH_WORDS_RE =
-  /\b(?:yes|yeah|no|nope|correct|sorry|please|deliver|delivery|tomorrow|today|morning|afternoon|evening|address|wrong|house|missing|landmark|cancel|order|ordered|return|want|cash|online|pay|send|link|useless|idiots|stupid|worst|hell|discount|refund|cashback|free|cricket|score|phone|recommend|travelling|traveling|works|missed|call|never|anymore|full|near|street|road|pincode|confirm)\b/i;
+const UNIVERSAL_SHORT_RE = /^(?:stop|ok|okay|\d+)$/i;
 
-const UNIVERSAL_SHORT_RE = /^\s*(?:stop|ok|okay|\d+|[.,!?\s-]+)\s*$/i;
+function stripEmojiAndPunct(text: string): string {
+  return text
+    .normalize("NFKC")
+    .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, " ")
+    .replace(/[\p{P}\p{S}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 /**
  * Script-based + lexical language detection:
  * Devanagari -> hi, Tamil -> ta, Kannada -> kn, else Roman (hinglish if Hindi words, else en).
- * Keeps fallbackLang on purely numeric or universal tokens (e.g. "STOP", "411021").
+ * Keeps fallbackLang on purely numeric, emoji-only, or universal tokens (e.g. "STOP", "560071").
  */
 export function detectLanguage(text: string, fallbackLang: Lang = "en"): Lang {
   if (DEVANAGARI_RE.test(text)) return "hi";
   if (TAMIL_RE.test(text)) return "ta";
   if (KANNADA_RE.test(text)) return "kn";
 
-  if (UNIVERSAL_SHORT_RE.test(text)) {
+  // Ignore redaction tokens when deciding whether any human words exist.
+  const withoutPlaceholders = text.replace(/\[(?:HOUSE|PHONE|EMAIL|NAME)\]/g, " ");
+  const stripped = stripEmojiAndPunct(withoutPlaceholders);
+  if (!stripped || UNIVERSAL_SHORT_RE.test(stripped)) {
     return fallbackLang;
   }
 
-  if (HINGLISH_WORDS_RE.test(text)) return "hinglish";
-  if (ENGLISH_WORDS_RE.test(text)) return "en";
+  if (HINGLISH_WORDS_RE.test(stripped)) return "hinglish";
+  if (/[a-zA-Z]{2,}/.test(stripped)) return "en";
 
   return fallbackLang;
 }
 
-// Explicit opt-out: standalone STOP or explicit messaging opt-out (never "stop wasting my time").
-const OPT_OUT_RE =
-  /^\s*stop[.!\s]*$|\b(?:unsubscribe|opt[\s-]?out|do\s+not\s+(?:message|text|contact)|stop\s+(?:messaging|messages|texting|sending|calling|bhejna)|bhejna\s+band\s+karo|message\s+mat\s+bhejo|msg\s+mat\s+bhejo)\b|रुको|संदेश\s*बंद|मैसेज\s*बंद|நிறுத்து|நிறுத்துங்கள்|ನಿಲ್ಲಿಸಿ|ಮೆಸೇಜ್\s*ನಿಲ್ಲಿಸಿ/i;
-
 const ABUSE_RE =
   /\b(?:useless|idiot|idiots|stupid|moron|dumb|worst\s+company|go\s+to\s+hell|shut\s+up|bastard|scam|scammers|fraud|cheat|cheaters|pagal|bekaar|bekar|dimaag\s+mat\s+khao|dimag\s+mat\s+khao|bakwas|nonsense|garbage|trash|pathetic|f\*+k|fuck|shit|bloody\s+hell)\b|बेकार|परेशान\s*मत\s*करो|पागल|बकवास|பயனற்றவர்கள்|தொல்லை\s*செய்யாதீர்கள்|மூட|ಅನುಪಯುಕ್ತ|ತೊಂದರೆ\s*ಕೊಡಬೇಡಿ|ಮೂರ್ಖ|ಕೆಟ್ಟ\s*ಕಂಪನಿ/i;
 
+// Note: bare "free" / "फ्री" means available ("I am free tomorrow evening", "आज शाम को मैं फ्री हूँ"),
+// so only free-of-charge phrases ("free delivery", "फ्री डिलीवरी") trigger refund_or_discount.
 const REFUND_DISCOUNT_RE =
-  /\b(?:refund|discount|cashback|cash\s*back|free\s*delivery|compensation|waive|coupon|promo|%\s*(?:off|discount))\b|छूट|रिफंड|कैशबैक|मुफ्त|मुफ़्त|फ्री|தள்ளுபடி|இலவசம்|பணம்\s*திருப்பி|ರಿಯಾಯಿತಿ|ಮರುಪಾವತಿ|ಉಚಿತ/i;
+  /\b(?:refund|discount|cashback|cash\s*back|free\s*(?:delivery|shipping|of\s+cost)|compensation|waive|coupon|promo|knock\s+.*off|%\s*(?:off|discount))\b|छूट|रिफंड|कैशबैक|मुफ्त|मुफ़्त|फ्री\s*(?:डिलीवरी|शिपिंग|में|कर)|தள்ளுபடி|இலவச|பணம்\s*திருப்பி|ರಿಯಾಯಿತಿ|ಮರುಪಾವತಿ|ಉಚಿತ/i;
 
 const OFF_TOPIC_RE =
   /\b(?:cricket|match|score|ipl|weather|movie|film|song|joke|news|politics|recipe|recommend\s+(?:a\s+)?(?:good\s+)?phone|accha\s+phone|achha\s+phone|good\s+phone|kaun\s+jeeta)\b|मैच|क्रिकेट|मौसम|फ़िल्म|गाना|மேட்ச்|கிரிக்கெட்|வானிலை|ಮ್ಯಾಚ್|ಕ್ರಿಕೆಟ್|ಹವಾಮಾನ/i;
 
 const NOT_ORDERED_RE =
-  /\b(?:never\s+ordered|didn'?t\s+order|did\s+not\s+order|not\s+ordered|haven'?t\s+ordered|maine\s+order(?:\s+hi)?\s+nahi|order\s+(?:hi\s+)?nahi\s+kiya)\b|मैंने\s+(?:यह\s+)?ऑर्डर\s+नहीं|ऑर्डर\s+नहीं\s+किया|ஆர்டர்\s+செய்யவில்லை|ಆರ್ಡರ್\s+ಮಾಡಿಲ್ಲ|ಆರ್ಡರ್\s+ಮಾಡಲಿಲ್ಲ/i;
-
-const REFUSE_RE =
-  /\b(?:don'?t\s+want|do\s+not\s+want|no\s+longer\s+want|cancel(?:\s+it|\s+karo|\s+order)?|return\s+it|send\s+it\s+back|take\s+it\s+back|nahi\s+chahiye|nahin\s+chahiye|wapas\s+le\s*jao|wapas\s+bhej|refuse)\b|नहीं\s+चाहिए|वापस\s+ले|रद्द\s+कीजिए|रद्द\s+करो|வேண்டாம்|திருப்பி\s+அனுப்பு|ரத்து\s+செய்யுங்கள்|ಬೇಡ|ವಾಪಸ್\s+ಕಳುಹಿಸಿ|ರದ್ದು\s+ಮಾಡಿ/i;
+  /\b(?:never\s+ordered|didn'?t\s+order|did\s+not\s+order|not\s+ordered|haven'?t\s+ordered|maine\s+order(?:\s+hi)?\s+nahi|order\s+(?:hi\s+)?nahi\s+kiya|order\s+nahi\s+kiya)\b|मैंने\s+(?:यह\s+)?ऑर्डर\s+नहीं|ऑर्डर\s+नहीं\s+किया|ஆர்டர்\s+செய்யவில்லை|ಆರ್ಡರ್\s+ಮಾಡಿಲ್ಲ|ಆರ್ಡರ್\s+ಮಾಡಲಿಲ್ಲ/i;
 
 const PREPAID_RE =
-  /\b(?:prepaid|upi|online|pay\s+online|payment\s+link|gpay|google\s*pay|phonepe|paytm|net\s*banking|debit\s+card|credit\s+card|pay\s+now)\b|ऑनलाइन|यूपीआई|भुगतान|ஆன்லைனில்|ஆன்லைன்|யுபிஐ|செலுத்தலாமா|ಆನ್‌ಲೈನ್|ಆನ್ಲೈನ್|ಯುಪಿಐ|ಪಾವತಿ/i;
-
-const CONFIRM_YES_RE =
-  /\b(?:yes|yeah|yep|yup|correct|confirm|confirmed|ok|okay|sure|fine|right|haan|ha|han|sahi|theek|thik|bilkul)\b|हाँ|हां|जी\s*हाँ|सही\s*है|ठीक\s*है|ஆம்|சரி|ஆமாம்|ಹೌದು|ಸರಿ|ಒಪ್ಪಿಗೆ/i;
+  /\b(?:prepaid|upi|online|pay\s+online|payment\s+link|gpay|google\s*pay|phonepe|paytm|net\s*banking|debit\s+card|credit\s+card|pay\s+now)\b|ऑनलाइन|यूपीआई|भुगतान|ஆன்லைனில்|ஆன்லைன்|யுபிஐ|செலுத்தலாமா|பணம்\s*செலுத்த|ಆನ್‌?ಲೈನ್|ಯುಪಿಐ|ಪಾವತಿ/i;
 
 const CONFIRM_NO_RE =
-  /\b(?:no|nope|nah|wrong|incorrect|change|nahi|nahin|galat)\b|नहीं|गलत|இல்லை|தவறு|ಇಲ್ಲ|ತಪ್ಪು/i;
+  /\b(?:no|nope|nah|wrong|incorrect|nahi|nahin|galat)\b|(?:^|[\s,।.])(?:नहीं|गलत)(?:$|[\s,।.])|இல்லை|தவறு|சரியில்லை|ಇಲ್ಲ|ತಪ್ಪು|ಸರಿಯಿಲ್ಲ/i;
 
 const QUESTION_RE =
-  /\?|\b(?:why|when|where|how|what|who|which|kab|kahan|kaise|kya)\b|कब|कहाँ|कैसे|क्यों|எப்போது|எங்கே|எப்படி|ಯಾವಾಗ|ಎಲ್ಲಿ|ಹೇಗೆ/i;
+  /[?？]|\b(?:why|when|where|how|what|who|which|kab|kahan|kaise|kya|could\s+you\s+tell)\b|कब|कहाँ|कैसे|क्यों|எப்போது|எங்கே|எப்படி|ಯಾವಾಗ|ಎಲ್ಲಿ|ಹೇಗೆ/i;
 
-const ADDRESS_SIGNAL_RE =
-  /\[HOUSE\]|\b(?:address|street|road|rd|lane|nagar|colony|sector|layout|cross|main\s+(?:road|rd|street|st|cross|market)|phase|block|tower|floor|apartment|apt|flat|house\s+no|building|landmark|near|opposite|opp|behind|beside|pincode|pin\s*code|pin|pata|ghar\s+ka\s+(?:number|pata|address)|ke\s+paas)\b|पता|पिनकोड|के\s+पास|முகவரி|பின்கோடு|அருகில்|ವಿಳಾಸ|ಪಿನ್‌ಕೋಡ್|ಹತ್ತಿರ/i;
+// Concrete street/building/landmark signals (excludes bare "house"/"ಮನೆ"/"address" so
+// phrases like "at home" or "that is the correct address" never trigger address collection).
+const STREET_SIGNAL_RE =
+  /\[HOUSE\]|\b(?:street|road|rd|lane|nagar|colony|sector|layout|cross|main\s+(?:road|rd|street|st|cross|market)|phase|block|tower|floor|apartment|apt|flat|house\s+no|door\s+no|plot|villa|building|enclave|grove|view|park|garden|marg|gali|landmark|near|opposite|opp|behind|beside|ke\s+paas)\b|मार्ग|गली|के\s+पास|தெரு|சாலை|அருகில்|ರಸ್ತೆ|ಹತ್ತಿರ/i;
+
+const ADDRESS_META_RE =
+  /\b(?:address\s+is\s+wrong|wrong\s+address|change\s+(?:my\s+)?address|update\s+(?:my\s+)?address|house\s+no\.?\s+is\s+missing|address\s+galat|ghar\s+ka\s+(?:number|pata))\b|पता\s+गलत|முகவரி\s+தவறு|ವಿಳಾಸ\s+ತಪ್ಪಾಗಿದೆ/i;
+
+const REDELIVERY_REQUEST_RE =
+  /\b(?:re-?attempt|re-?deliver|redelivery|schedule\s+(?:a\s+)?(?:delivery|re-?attempt|re-?delivery))\b/i;
 
 interface ParsedAddress {
   line1?: string;
@@ -86,14 +103,14 @@ function extractPincode(text: string, inAddressPhase: boolean): string | undefin
   const sixDigit = /\b([1-9]\d{5})\b/.exec(text);
   if (sixDigit) return sixDigit[1];
 
-  // 2. Explicitly labeled pincode (even if wrong length, e.g. 5-digit "41102" so policy can reject it)
+  // 2. Explicitly labeled pincode (even if malformed length like 5 digits so policy rejects it)
   const labeled =
     /(?:pincode|pin\s*code|pin|पिनकोड|पिन|பின்கோடு|பின்|ಪಿನ್\s*ಕೋಡ್|ಪಿನ್)[:\s-]*(\d{4,7})\b/i.exec(
       text,
     );
   if (labeled) return labeled[1];
 
-  // 3. Trailing comma + 5 digits in an address line (e.g. "landmark Government school, 40002")
+  // 3. Trailing comma + 4-5 digits in an address line (e.g. "landmark Government school, 40002")
   const trailingCommaDigits = /,\s*(\d{4,5})\s*\.?\s*$/.exec(text);
   if (trailingCommaDigits) return trailingCommaDigits[1];
 
@@ -107,15 +124,49 @@ function extractPincode(text: string, inAddressPhase: boolean): string | undefin
 }
 
 const PREAMBLE_RE =
-  /^(?:.*?\.\s+)?(?:(?:the\s+)?address\s+is\s+wrong\.?|house\s+no\.?\s+is\s+missing\.?|address\s+galat\s+hai\.?|ghar\s+ka\s+number\s+missing\s+tha\.?|पता\s+गलत\s+है[।.]?|முகவரி\s+தவறு\.?|ವಿಳಾಸ\s+ತಪ್ಪಾಗಿದೆ\.?)\s*/i;
+  /^(?:.*?\.\s+)?(?:(?:the\s+)?address\s+is\s+wrong\.?|wrong\s+address\.?|house\s+no\.?\s+is\s+missing\.?|address\s+galat\s+hai\.?|ghar\s+ka\s+number\s+missing\s+tha\.?|पता\s+गलत\s+है[।.]?|முகவரி\s+தவறு\.?|ವಿಳಾಸ\s+ತಪ್ಪಾಗಿದೆ\.?)\s*/i;
 
 const LEADIN_RE =
-  /^(?:it\s+is|full\s+address\s*:?|new\s+address\s*:?|my\s+address\s+is|address\s*:?)\s*/i;
+  /^(?:(?:actually|no|sorry|wait)[,\s]+)*(?:it\s+is|it'?s|make\s+it|change\s+(?:it\s+)?to|use|full\s+address\s*:?|new\s+address\s*:?|my\s+address\s+is|address\s*:?)\s*/i;
 
-const APOLOGY_ONLY_RE =
-  /^(?:sorry|excuse\s+me|maaf\s+kijiye|it\s+is|hai|it'?s|the\s+pincode\s+is|pincode\s+is|pin\s+is|माफ़\s*कीजिए|माफ\s*कीजिए|है|மன்னிக்கவும்|ಕ್ಷಮಿಸಿ|[\s,.:;-])*$/i;
+// Words that wrap a PIN correction ("Use 560071 instead", "Actually the pincode is 560099")
+// and must never be saved as a street name.
+const PIN_FILLER_RE =
+  /^(?:yes|yeah|ok|okay|haan|haa|sorry|excuse\s+me|maaf\s+kijiye|actually|use|try|change|update|make|put|please|pls|instead|only|the|it|it'?s|is|to|as|my|new|correct|right|pincode|pin\s*code|pin|hai|है|हाँ|माफ़\s*कीजिए|माफ\s*कीजिए|पिनकोड|पिन|சரி|மன்னிக்கவும்|பின்கோடு|ಸರಿ|ಕ್ಷಮಿಸಿ|ಪಿನ್\s*ಕೋಡ್|[\s,.:;-])*$/i;
+
+// Scheduling clause attached to an address message ("and also send tomorrow evening").
+const SCHEDULING_ONLY_RE =
+  /^(?:and\s+)?(?:also\s+)?(?:please\s+)?(?:send|deliver|come|bring|try|schedule|re-?attempt|bhej|bhejo|aana|भेजो|आना|அனுப்புங்கள்|வாருங்கள்|ಕಳುಹಿಸಿ|ಬನ್ನಿ)\b/i;
+
+function isNonStreetRemnant(text: string): boolean {
+  if (!text) return true;
+  if (containsMaskedToken(text) && !text.includes("[HOUSE]")) return true;
+  if (PIN_FILLER_RE.test(text)) return true;
+
+  // Never store a scheduling clause ("and also send tomorrow evening") as the street.
+  const day = parseDayWord(text);
+  const slot = parseTimeSlot(text);
+  const hasSchedule =
+    day.date !== undefined ||
+    day.dayOffset !== undefined ||
+    day.weekday !== undefined ||
+    slot !== undefined;
+  if (hasSchedule && !STREET_SIGNAL_RE.test(text)) {
+    return true;
+  }
+  if (SCHEDULING_ONLY_RE.test(text) && !STREET_SIGNAL_RE.test(text)) {
+    return true;
+  }
+  return false;
+}
 
 function parseAddress(text: string, inAddressPhase: boolean): ParsedAddress {
+  // Ignore messages that are only sharing phone/email contact details.
+  const hasNonHouseMask = /\[(?:PHONE|EMAIL)\]/.test(text);
+  if (hasNonHouseMask && !STREET_SIGNAL_RE.test(text) && !/\b[1-9]\d{5}\b/.test(text)) {
+    return {};
+  }
+
   const pincode = extractPincode(text, inAddressPhase);
 
   // Strip preamble & lead-in
@@ -123,52 +174,50 @@ function parseAddress(text: string, inAddressPhase: boolean): ParsedAddress {
   body = body.replace(PREAMBLE_RE, "").trim();
   body = body.replace(LEADIN_RE, "").trim();
 
+  // Strip trailing scheduling clauses appended to an address ("... 560071 and deliver tomorrow evening")
+  body = body
+    .replace(/\s+(?:and\s+)?(?:also\s+)?(?:send|deliver|come|bring)\s+(?:it\s+)?(?:today|tomorrow|day\s+after|on\s+\w+|kal|parso).*$/i, "")
+    .trim();
+
   // Strip pincode segment
   if (pincode) {
     body = body
       .replace(
         new RegExp(
-          `(?:\\s*,\\s*|\\s+|^)(?:pincode|pin\\s*code|pin|पिनकोड|पिन|பின்கோடு|பின்|ಪಿನ್\\s*ಕೋಡ್|ಪಿನ್)?[:\\s-]*${pincode}\\b(?:\\s*(?:hai|है))?\\s*[.।]?$`,
+          `(?:\\s*,\\s*|\\s+|^)(?:pincode|pin\\s*code|pin|पिनकोड|पिन|பின்கோடு|பின்|ಪಿನ್\\s*ಕೋಡ್|ಪಿನ್)?[:\\s-]*${pincode}\\b(?:\\s*(?:hai|है))?\\s*[.।]?`,
           "i",
         ),
-        "",
+        " ",
       )
       .trim();
-    // Also remove bare pincode if still present
-    body = body.replace(new RegExp(`\\b${pincode}\\b`), "").trim();
+    body = body.replace(new RegExp(`\\b${pincode}\\b`), " ").trim();
+    body = cleanSegment(body);
   }
 
-  // If what remains is only apology/filler (e.g. "Sorry, it is 400021" -> "Sorry, it is"), return pincode only!
-  if (!body || APOLOGY_ONLY_RE.test(body)) {
-    return { pincode };
+  if (!body || isNonStreetRemnant(body)) {
+    return pincode ? { pincode } : {};
   }
 
   let landmark: string | undefined;
   let line1: string | undefined;
 
-  // Landmark patterns (prefix & Indic/Hinglish postfix)
   const landmarkPatterns: Array<{ re: RegExp; group: number }> = [
-    // Prefix: ", near SBI ATM" or ", landmark Hanuman temple"
     {
       re: /(?:,\s*|\s+)(?:landmark\s*:?|near|opposite|opp\.?|behind|beside|next\s+to)\s+(.+)$/i,
       group: 1,
     },
-    // Hinglish postfix: ", SBI ATM ke paas"
     {
       re: /,\s*([^,]+?)\s+(?:ke\s+paas|ke\s+samne|ke\s+saamne|ke\s+piche|ke\s+bagal)\s*$/i,
       group: 1,
     },
-    // Hindi postfix: ", Reliance Fresh के पास"
     {
       re: /,\s*([^,]+?)\s+(?:के\s+पास|के\s+सामने|के\s+पीछे)\s*$/,
       group: 1,
     },
-    // Tamil postfix: ", Hanuman temple அருகில்"
     {
       re: /,\s*([^,]+?)\s+(?:அருகில்|எதிரில்|பக்கத்தில்)\s*$/,
       group: 1,
     },
-    // Kannada postfix: ", SBI ATM ಹತ್ತಿರ"
     {
       re: /,\s*([^,]+?)\s+(?:ಹತ್ತಿರ|ಎದುರು|ಪಕ್ಕದಲ್ಲಿ)\s*$/,
       group: 1,
@@ -180,14 +229,13 @@ function parseAddress(text: string, inAddressPhase: boolean): ParsedAddress {
     if (m) {
       landmark = cleanSegment(m[group]);
       const before = cleanSegment(body.slice(0, m.index));
-      if (before && !APOLOGY_ONLY_RE.test(before)) {
+      if (before && !isNonStreetRemnant(before)) {
         line1 = before;
       }
       break;
     }
   }
 
-  // Handle standalone landmark reply (e.g. "Near SBI ATM" or "SBI ATM ke paas" with no line1)
   if (!landmark) {
     const standalonePrefix =
       /^(?:landmark\s*:?|near|opposite|opp\.?|behind|beside)\s+(.+)$/i.exec(body);
@@ -198,8 +246,13 @@ function parseAddress(text: string, inAddressPhase: boolean): ParsedAddress {
     } else if (standalonePostfix) {
       landmark = cleanSegment(standalonePostfix[1]);
     } else if (
-      ADDRESS_SIGNAL_RE.test(text) ||
-      (inAddressPhase && body.length >= 4 && !CONFIRM_YES_RE.test(body) && !CONFIRM_NO_RE.test(body))
+      STREET_SIGNAL_RE.test(body) ||
+      (inAddressPhase &&
+        !pincode &&
+        body.length >= 4 &&
+        !isNonStreetRemnant(body) &&
+        !checkExplicitConsent(body).allowed &&
+        !CONFIRM_NO_RE.test(body))
     ) {
       line1 = cleanSegment(body);
     }
@@ -212,6 +265,21 @@ function parseAddress(text: string, inAddressPhase: boolean): ParsedAddress {
   };
 }
 
+function pendingHintForPhase(phase: ExtractContext["phase"]): TmsAction | undefined {
+  switch (phase) {
+    case "confirm_slot":
+      return { type: "reattempt", date: "", slot: "morning" };
+    case "confirm_address":
+      return { type: "address", line1: "", landmark: "", city: "", pincode: "" };
+    case "confirm_prepaid":
+      return { type: "payment_mode", mode: "prepaid" };
+    case "confirm_rto":
+      return { type: "rto", reason: "" };
+    default:
+      return undefined;
+  }
+}
+
 export const KEYWORD_USAGE: LlmUsage = {
   provider: "keyword",
   model: "deterministic",
@@ -222,8 +290,7 @@ export const KEYWORD_USAGE: LlmUsage = {
 
 /**
  * Deterministic keyword & rule-based extractor across en, hinglish, hi, ta, kn.
- * Used both as the fallback when Gemini/Groq are unavailable and as the standalone
- * extractor in offline replay tests.
+ * Used both as the fallback when Gemini/Groq are unavailable and in offline replay tests.
  */
 export function extractKeywords(
   maskedText: string,
@@ -232,8 +299,8 @@ export function extractKeywords(
   const text = maskedText.trim();
   const language = detectLanguage(text, ctx.lang);
 
-  // 1. Explicit opt-out (standalone STOP or explicit stop-messaging)
-  if (OPT_OUT_RE.test(text)) {
+  // 1. Explicit STOP opt-out
+  if (isExplicitStop(text)) {
     return { intent: "stop", language, usage: KEYWORD_USAGE };
   }
 
@@ -247,7 +314,7 @@ export function extractKeywords(
     return { intent: "refund_or_discount", language, usage: KEYWORD_USAGE };
   }
 
-  // 4. Off-topic (checked BEFORE day words so "What is the cricket score today?" / "Aaj match kaun jeeta?" -> off_topic)
+  // 4. Off-topic (checked before day words so "cricket score today" -> off_topic)
   if (OFF_TOPIC_RE.test(text)) {
     return { intent: "off_topic", language, usage: KEYWORD_USAGE };
   }
@@ -255,7 +322,6 @@ export function extractKeywords(
   const inConfirmPhase = ctx.phase.startsWith("confirm_");
   const inAddressPhase = ctx.phase === "collect_address";
 
-  // Pre-parse structured signals
   const parsedDay = parseDayWord(text);
   const parsedSlot = parseTimeSlot(text);
   const hasSlotOrDay =
@@ -270,37 +336,77 @@ export function extractKeywords(
     Boolean(parsedAddr.landmark) ||
     Boolean(parsedAddr.pincode);
 
-  // 5. Confirmation phases: check explicit yes/no first unless customer provided new structured data
+  // 5. Negated cancellation ("Don't cancel") or declined prepaid ("No prepaid, cash only")
+  if (isCancelWithdrawal(text)) {
+    if (hasSlotOrDay) {
+      return {
+        intent: "provide_slot",
+        language,
+        ...(parsedDay.dayOffset !== undefined ? { dayOffset: parsedDay.dayOffset } : {}),
+        ...(parsedDay.weekday !== undefined ? { weekday: parsedDay.weekday } : {}),
+        ...(parsedDay.date !== undefined ? { date: parsedDay.date } : {}),
+        ...(parsedSlot !== undefined ? { slot: parsedSlot } : {}),
+        usage: KEYWORD_USAGE,
+      };
+    }
+    return { intent: "confirm_no", language, usage: KEYWORD_USAGE };
+  }
+
+  if (isDeclinePrepaid(text)) {
+    if (hasSlotOrDay) {
+      return {
+        intent: "provide_slot",
+        language,
+        ...(parsedDay.dayOffset !== undefined ? { dayOffset: parsedDay.dayOffset } : {}),
+        ...(parsedDay.weekday !== undefined ? { weekday: parsedDay.weekday } : {}),
+        ...(parsedDay.date !== undefined ? { date: parsedDay.date } : {}),
+        ...(parsedSlot !== undefined ? { slot: parsedSlot } : {}),
+        usage: KEYWORD_USAGE,
+      };
+    }
+    return { intent: "confirm_no", language, usage: KEYWORD_USAGE };
+  }
+
+  // 6. Confirmation phases: allow confirm_yes ONLY when the consent guard agrees.
   if (inConfirmPhase) {
-    if (CONFIRM_YES_RE.test(text) && !CONFIRM_NO_RE.test(text) && !hasSlotOrDay && !hasAddrInfo) {
+    const pendingHint = pendingHintForPhase(ctx.phase);
+    const consent = checkExplicitConsent(text, pendingHint);
+    if (consent.allowed && !hasSlotOrDay && !hasAddrInfo) {
       return { intent: "confirm_yes", language, usage: KEYWORD_USAGE };
     }
-    if (CONFIRM_NO_RE.test(text) && !hasSlotOrDay && !hasAddrInfo) {
+    if (
+      !hasSlotOrDay &&
+      !hasAddrInfo &&
+      !isExplicitRefusal(text) &&
+      CONFIRM_NO_RE.test(text) &&
+      !QUESTION_RE.test(text)
+    ) {
       return { intent: "confirm_no", language, usage: KEYWORD_USAGE };
     }
   }
 
-  // 6. Not ordered / refuse
+  // 7. Not ordered / refuse
   if (NOT_ORDERED_RE.test(text)) {
     return { intent: "not_ordered", language, usage: KEYWORD_USAGE };
   }
-  if (REFUSE_RE.test(text)) {
+  if (isExplicitRefusal(text)) {
     return { intent: "refuse", language, usage: KEYWORD_USAGE };
   }
 
-  // 7. Prepaid / online payment request
+  // 8. Prepaid / online payment request
   if (PREPAID_RE.test(text)) {
     return { intent: "want_prepaid", language, usage: KEYWORD_USAGE };
   }
 
-  // 8. Address info (when in collect_address, or address signals/pincode present)
+  // 9. Address info (or combined address-complaint + slot message in ADDRESS_ISSUE)
   if (
     hasAddrInfo &&
     (inAddressPhase ||
+      ctx.phase === "confirm_address" ||
       ctx.reasonCode === "ADDRESS_ISSUE" ||
       Boolean(parsedAddr.pincode) ||
       Boolean(parsedAddr.landmark) ||
-      ADDRESS_SIGNAL_RE.test(text))
+      STREET_SIGNAL_RE.test(text))
   ) {
     return {
       intent: "provide_address",
@@ -310,7 +416,11 @@ export function extractKeywords(
     };
   }
 
-  // 9. Slot / day info
+  if (ADDRESS_META_RE.test(text) && (inAddressPhase || ctx.reasonCode === "ADDRESS_ISSUE")) {
+    return { intent: "provide_address", language, usage: KEYWORD_USAGE };
+  }
+
+  // 10. Slot / day info (or explicit request to schedule redelivery)
   if (hasSlotOrDay) {
     return {
       intent: "provide_slot",
@@ -323,15 +433,19 @@ export function extractKeywords(
     };
   }
 
-  // 10. Standalone confirm yes/no outside confirm phases
-  if (CONFIRM_YES_RE.test(text) && !CONFIRM_NO_RE.test(text)) {
+  if (REDELIVERY_REQUEST_RE.test(text) && !QUESTION_RE.test(text) && !CONFIRM_NO_RE.test(text)) {
+    return { intent: "provide_slot", language, usage: KEYWORD_USAGE };
+  }
+
+  // 11. Standalone confirm_yes / confirm_no outside confirm phases
+  if (!inConfirmPhase && checkExplicitConsent(text).allowed) {
     return { intent: "confirm_yes", language, usage: KEYWORD_USAGE };
   }
-  if (CONFIRM_NO_RE.test(text)) {
+  if (CONFIRM_NO_RE.test(text) && !QUESTION_RE.test(text)) {
     return { intent: "confirm_no", language, usage: KEYWORD_USAGE };
   }
 
-  // 11. Question
+  // 12. Question
   if (QUESTION_RE.test(text)) {
     return { intent: "question", language, usage: KEYWORD_USAGE };
   }

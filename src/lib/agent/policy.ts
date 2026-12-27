@@ -228,102 +228,156 @@ export interface ParsedDay {
   date?: string;
 }
 
+interface SpanMatch<T> {
+  start: number;
+  end: number;
+  value: T;
+}
+
+// Detect clauses describing unavailability ("I'm out tomorrow evening", "non-stop meetings today")
+// so replaced/negated mentions lose to the wanted clause.
+const UNAVAILABLE_CLAUSE_RE =
+  /\b(?:i'?m\s+out|am\s+out|out\s+of|not\s+(?:available|home|free|possible|working)|won'?t\s+work|can'?t|cannot|busy|meetings?|travelling|traveling|unavailable|not\s+(?:in\s+the\s+)?(?:morning|afternoon|evening|today|tomorrow))\b|\b(?:nahi|nahin|mat|bahar|busy)\b|नहीं|व्यस्त|बाहर|இல்லை|முடியாது|வெளியே|ಇಲ್ಲ|ಆಗುವುದಿಲ್ಲ|ಹೊರಗೆ/i;
+
+function clauseAround(text: string, start: number, end: number): string {
+  const sep = /[,;.!?।]|\b(?:but|instead|however|lekin|magar)\b|लेकिन|ஆனால்|ಆದರೆ/gi;
+  let clauseStart = 0;
+  let clauseEnd = text.length;
+  for (const m of text.matchAll(sep)) {
+    const idx = m.index ?? 0;
+    const mEnd = idx + m[0].length;
+    if (mEnd <= start) {
+      clauseStart = mEnd;
+    } else if (idx >= end) {
+      clauseEnd = idx;
+      break;
+    }
+  }
+  return text.slice(clauseStart, clauseEnd);
+}
+
+function overlaps(spans: Array<{ start: number; end: number }>, start: number, end: number): boolean {
+  return spans.some((s) => start < s.end && end > s.start);
+}
+
+function pickLastWanted<T>(text: string, matches: Array<SpanMatch<T>>): T | undefined {
+  if (matches.length === 0) return undefined;
+  const sorted = [...matches].sort((a, b) => a.start - b.start);
+  if (sorted.length === 1) return sorted[0].value;
+
+  const wanted = sorted.filter((m) => !UNAVAILABLE_CLAUSE_RE.test(clauseAround(text, m.start, m.end)));
+  const pool = wanted.length > 0 ? wanted : sorted;
+  return pool[pool.length - 1].value;
+}
+
+function collectPattern<T>(
+  text: string,
+  re: RegExp,
+  covered: Array<{ start: number; end: number }>,
+  out: Array<SpanMatch<T>>,
+  toValue: (m: RegExpExecArray) => T | undefined,
+): void {
+  const global = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
+  let m: RegExpExecArray | null;
+  while ((m = global.exec(text)) !== null) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (overlaps(covered, start, end)) continue;
+    const value = toValue(m);
+    if (value !== undefined) {
+      covered.push({ start, end });
+      out.push({ start, end, value });
+    }
+  }
+}
+
 const INDIC_WEEKDAYS: Array<[RegExp, string]> = [
-  [/रविवार|ஞாயிறு|ಭಾನುವಾರ/, "sunday"],
-  [/सोमवार|திங்கள்|ಸೋಮವಾರ/, "monday"],
-  [/मंगलवार|செவ்வாய்|ಮಂಗಳವಾರ/, "tuesday"],
-  [/बुधवार|புதன்|ಬುಧವಾರ/, "wednesday"],
-  [/गुरुवार|वीरवार|வியாழன்|ಗುರುವಾರ/, "thursday"],
-  [/शुक्रवार|வெள்ளி|ಶುಕ್ರವಾರ/, "friday"],
-  [/शनिवार|சனி|ಶನಿವಾರ/, "saturday"],
+  [/रविवार|इतवार|ஞாயிற்றுக்கிழமை|ஞாயிற்று|ஞாயிறு|ಭಾನುವಾರ/u, "sunday"],
+  [/सोमवार|திங்கட்கிழமை|திங்கள்|ಸೋಮವಾರ/u, "monday"],
+  [/मंगलवार|செவ்வாய்க்கிழமை|செவ்வாய்|ಮಂಗಳವಾರ/u, "tuesday"],
+  [/बुधवार|புதன்கிழமை|புதன்|ಬುಧವಾರ/u, "wednesday"],
+  [/गुरुवार|वीरवार|बृहस्पतिवार|வியாழக்கிழமை|வியாழன்|ಗುರುವಾರ/u, "thursday"],
+  [/शुक्रवार|வெள்ளிக்கிழமை|வெள்ளி|ಶುಕ್ರವಾರ/u, "friday"],
+  [/शनिवार|சனிக்கிழமை|சனி|ಶನಿವಾರ/u, "saturday"],
 ];
 
 /**
  * Parse day references in en, hinglish, hi, ta, kn to dayOffset / weekday / ISO date.
- * Note: In Hinglish/Hindi after a missed delivery, "kal" / "कल" always means tomorrow (+1).
+ * Handles multi-clause messages ("meetings today, come tomorrow") by picking the last wanted day.
+ * In Hinglish/Hindi after a missed delivery, "kal" / "कल" always means tomorrow (+1).
  */
 export function parseDayWord(text: string): ParsedDay {
-  const lower = text.toLowerCase();
+  const covered: Array<{ start: number; end: number }> = [];
+  const matches: Array<SpanMatch<ParsedDay>> = [];
 
-  // Explicit ISO YYYY-MM-DD
-  const isoMatch = /\b(20\d{2}-\d{2}-\d{2})\b/.exec(text);
-  if (isoMatch) {
-    return { date: isoMatch[1] };
-  }
+  // 1. Explicit ISO YYYY-MM-DD
+  collectPattern(text, /\b(20\d{2}-\d{2}-\d{2})\b/, covered, matches, (m) => ({
+    date: m[1],
+  }));
 
-  // Multi-word / longer phrases FIRST
-  if (/\b(?:day\s+after\s+tomorrow|after\s+tomorrow)\b/.test(lower)) {
-    return { dayOffset: 2 };
-  }
-  if (/நாளை\s*மறுநாள்/.test(text)) {
-    return { dayOffset: 2 };
-  }
-  if (/परसों|परसो/.test(text) || /ನಾಡಿದ್ದು/.test(text)) {
-    return { dayOffset: 2 };
-  }
-  if (/\b(?:parso|parson|parsu)\b/.test(lower)) {
-    return { dayOffset: 2 };
-  }
+  // 2. Multi-word / longer phrases FIRST so substrings like "tomorrow" / "நாளை" are not re-matched.
+  collectPattern(
+    text,
+    /\b(?:day\s+after\s+tomorrow|after\s+tomorrow)\b/i,
+    covered,
+    matches,
+    () => ({ dayOffset: 2 }),
+  );
+  collectPattern(text, /நாளை\s*மறுநாள்/u, covered, matches, () => ({ dayOffset: 2 }));
+  collectPattern(text, /परसों|परसो|ನಾಡಿದ್ದು/u, covered, matches, () => ({ dayOffset: 2 }));
+  collectPattern(text, /\b(?:parso|parson|parsu)\b/i, covered, matches, () => ({
+    dayOffset: 2,
+  }));
+  collectPattern(text, /\b(?:tarso|tarson)\b|तरसों/iu, covered, matches, () => ({
+    dayOffset: 3,
+  }));
 
-  if (/\b(?:tarso|tarson)\b/.test(lower) || /तरसों/.test(text)) {
-    return { dayOffset: 3 };
-  }
+  // 3. "in N days" / "after N days" / "next week"
+  collectPattern(text, /\b(?:in|after)\s+(\d{1,2})\s+days?\b/i, covered, matches, (m) => ({
+    dayOffset: Number(m[1]),
+  }));
+  collectPattern(
+    text,
+    /\b(?:next\s+week|agle\s+hafte)\b|अगले\s+(?:हफ्ते|सप्ताह)|அடுத்த\s+வாரம்|ಮುಂದಿನ\s+ವಾರ/iu,
+    covered,
+    matches,
+    () => ({ dayOffset: 7 }),
+  );
 
-  // "in N days" / "after N days"
-  const inDaysMatch = /\b(?:in|after)\s+(\d{1,2})\s+days?\b/.exec(lower);
-  if (inDaysMatch) {
-    return { dayOffset: Number(inDaysMatch[1]) };
-  }
-  if (
-    /\bnext\s+week\b/.test(lower) ||
-    /\bagle\s+hafte\b/.test(lower) ||
-    /अगले\s+(?:हफ्ते|सप्ताह)/.test(text) ||
-    /அடுத்த\s+வாரம்/.test(text) ||
-    /ಮುಂದಿನ\s+ವಾರ/.test(text)
-  ) {
-    return { dayOffset: 7 };
-  }
+  // 4. Tomorrow (+1)
+  collectPattern(
+    text,
+    /\b(?:tomorrow|tmrw|tmr|tommorow|tomorow|kal)\b|कल|நாளைக்கு|நாளை|ನಾಳೆ/iu,
+    covered,
+    matches,
+    () => ({ dayOffset: 1 }),
+  );
 
-  // Tomorrow (+1): "kal" in Hinglish / "कल" in Hindi means tomorrow after missed delivery.
-  if (
-    /\b(?:tomorrow|tmrw|tmr|tommorow|tomorow|kal)\b/.test(lower) ||
-    /कल/.test(text) ||
-    /நாளை/.test(text) ||
-    /ನಾಳೆ/.test(text)
-  ) {
-    return { dayOffset: 1 };
-  }
+  // 5. Today (0)
+  collectPattern(
+    text,
+    /\b(?:today|aaj|aj)\b|आज|இன்று|இன்னைக்கு|ಇಂದು|ಇವತ್ತು/iu,
+    covered,
+    matches,
+    () => ({ dayOffset: 0 }),
+  );
 
-  // Today (0)
-  if (
-    /\b(?:today|aaj|aj)\b/.test(lower) ||
-    /आज/.test(text) ||
-    /இன்று|இன்னைக்கு/.test(text) ||
-    /ಇಂದು|ಇವತ್ತು/.test(text)
-  ) {
-    return { dayOffset: 0 };
-  }
-
-  // Weekdays (Indic scripts)
+  // 6. Weekdays (Indic scripts, then English/Hinglish)
   for (const [re, name] of INDIC_WEEKDAYS) {
-    if (re.test(text)) {
-      return { weekday: name };
-    }
+    collectPattern(text, re, covered, matches, () => ({ weekday: name }));
   }
+  collectPattern(
+    text,
+    /\b(sunday|sun|ravivar|raviwar|itwar|itvaar|monday|mon|somwar|somvaar|tuesday|tues|tue|mangalwar|mangalvaar|wednesday|wed|budhwar|budhvaar|thursday|thurs|thur|thu|guruwar|guruvaar|veerwar|friday|fri|shukrawar|shukravaar|saturday|sat|shaniwar|shanivaar)\b/i,
+    covered,
+    matches,
+    (m) => {
+      const dow = normalizeWeekday(m[1]);
+      return dow !== null ? { weekday: WEEKDAY_NAMES[dow] } : undefined;
+    },
+  );
 
-  // Weekdays (English & Hinglish)
-  const asciiWeekday =
-    /\b(sunday|sun|ravivar|raviwar|itwar|itvaar|monday|mon|somwar|somvaar|tuesday|tues|tue|mangalwar|mangalvaar|wednesday|wed|budhwar|budhvaar|thursday|thurs|thur|thu|guruwar|guruvaar|veerwar|friday|fri|shukrawar|shukravaar|saturday|sat|shaniwar|shanivaar)\b/.exec(
-      lower,
-    );
-  if (asciiWeekday) {
-    const dow = normalizeWeekday(asciiWeekday[1]);
-    if (dow !== null) {
-      return { weekday: WEEKDAY_NAMES[dow] };
-    }
-  }
-
-  return {};
+  return pickLastWanted(text, matches) ?? {};
 }
 
 /** Hard policy: morning < 12, afternoon 12..16, evening > 16. */
@@ -333,71 +387,138 @@ export function mapHourToSlot(hour24: number, minutes = 0): Slot {
   return "evening";
 }
 
+function adjustClockMinutes(hour24: number, minutes: number, deltaMin: number): Slot {
+  const total = Math.max(0, Math.min(23 * 60 + 59, hour24 * 60 + minutes + deltaMin));
+  return mapHourToSlot(Math.floor(total / 60), total % 60);
+}
+
+function to24HourAmPm(hour12: number, isPm: boolean): number {
+  if (isPm && hour12 !== 12) return hour12 + 12;
+  if (!isPm && hour12 === 12) return 0;
+  return hour12;
+}
+
+// For Indian delivery windows without am/pm: 1..8 means 13..20 (pm), 9..11 means morning, 12 means noon.
+function deliveryHour(hour: number): number {
+  return hour >= 1 && hour <= 8 ? hour + 12 : hour;
+}
+
 /**
- * Parse time-of-day words or explicit clock times across en, hinglish, hi, ta, kn.
- * Hard rules: morning <12, afternoon 12-16, evening >16; shaam/sham/evening/சாயங்காலம்/மாலை/ಸಂಜೆ -> evening.
+ * Parse time-of-day words or clock expressions across all 5 languages.
+ * Rules: morning <12, afternoon 12..16, evening >16; "after 4 pm" = evening,
+ * "before noon" = morning; negated/replaced times pick the last wanted slot.
  */
 export function parseTimeSlot(text: string): Slot | undefined {
-  const lower = text.toLowerCase();
+  const covered: Array<{ start: number; end: number }> = [];
+  const matches: Array<SpanMatch<Slot>> = [];
 
-  // 1. Explicit AM/PM clock time (e.g. "10 am", "2:30pm", "5 p.m.")
-  const ampmMatch = /\b(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)\b/i.exec(text);
-  if (ampmMatch) {
-    let hour = Number(ampmMatch[1]);
-    const min = ampmMatch[2] ? Number(ampmMatch[2]) : 0;
-    const isPm = ampmMatch[3].toLowerCase().startsWith("p");
-    if (isPm && hour !== 12) hour += 12;
-    if (!isPm && hour === 12) hour = 0;
-    return mapHourToSlot(hour, min);
-  }
+  // 1. Relative clock boundaries ("strictly after 4 pm", "before 12 noon", "after 6")
+  collectPattern(
+    text,
+    /\b(?:strictly\s+)?(after|before)\s+(?:12(?::00)?\s*)?(?:noon|midday)\b/i,
+    covered,
+    matches,
+    (m) => (m[1].toLowerCase() === "before" ? "morning" : "afternoon"),
+  );
 
-  // 2. Explicit 24-hour HH:MM (e.g. "14:00", "17:30", "09:15")
-  const hhmmMatch = /\b([01]?\d|2[0-3]):([0-5]\d)\b/.exec(text);
-  if (hhmmMatch) {
-    const hour = Number(hhmmMatch[1]);
-    const min = Number(hhmmMatch[2]);
-    return mapHourToSlot(hour, min);
-  }
+  collectPattern(
+    text,
+    /\b(?:strictly\s+)?(after|before)\s+(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)\b/i,
+    covered,
+    matches,
+    (m) => {
+      const hour = to24HourAmPm(Number(m[2]), m[4].toLowerCase().startsWith("p"));
+      const min = m[3] ? Number(m[3]) : 0;
+      const delta = m[1].toLowerCase() === "after" ? 1 : -1;
+      return adjustClockMinutes(hour, min, delta);
+    },
+  );
 
-  // 3. Slot words across all 5 languages
-  if (
-    /\b(?:evening|eve|shaam|sham|shyam)\b/.test(lower) ||
-    /शाम|सायंकाल/.test(text) ||
-    /சாயங்காலம்|மாலை/.test(text) ||
-    /ಸಂಜೆ/.test(text)
-  ) {
-    return "evening";
-  }
+  collectPattern(
+    text,
+    /\b(?:strictly\s+)?(after|before)\s+([01]?\d|2[0-3]):([0-5]\d)\b/i,
+    covered,
+    matches,
+    (m) => {
+      const delta = m[1].toLowerCase() === "after" ? 1 : -1;
+      return adjustClockMinutes(Number(m[2]), Number(m[3]), delta);
+    },
+  );
 
-  if (
-    /\b(?:afternoon|noon|dopahar|dopaher|dophar)\b/.test(lower) ||
-    /दोपहर/.test(text) ||
-    /மதியம்|பிற்பகல்/.test(text) ||
-    /ಮಧ್ಯಾಹ್ನ/.test(text)
-  ) {
-    return "afternoon";
-  }
+  collectPattern(
+    text,
+    /\b(?:strictly\s+)?(after|before)\s+(1[0-9]|2[0-3]|0?[1-9])\b(?!\s*(?:days?|din|दिन|a\.?m\.?|p\.?m\.?|\d|:))/i,
+    covered,
+    matches,
+    (m) => {
+      const hour = deliveryHour(Number(m[2]));
+      const delta = m[1].toLowerCase() === "after" ? 1 : -1;
+      return adjustClockMinutes(hour, 0, delta);
+    },
+  );
 
-  if (
-    /\b(?:morning|subah|subha|savere)\b/.test(lower) ||
-    /सुबह|सवेरे/.test(text) ||
-    /காலை/.test(text) ||
-    /ಬೆಳಿಗ್ಗೆ/.test(text)
-  ) {
-    return "morning";
-  }
+  // 2. Explicit AM/PM clock time (e.g. "11:59 am", "2 pm", "7pm")
+  collectPattern(
+    text,
+    /\b(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)\b/i,
+    covered,
+    matches,
+    (m) => {
+      const hour = to24HourAmPm(Number(m[1]), m[3].toLowerCase().startsWith("p"));
+      const min = m[2] ? Number(m[2]) : 0;
+      return mapHourToSlot(hour, min);
+    },
+  );
+
+  // 3. Explicit 24-hour HH:MM (e.g. "16:00", "16:01", "09:15")
+  collectPattern(
+    text,
+    /\b([01]?\d|2[0-3]):([0-5]\d)\b/,
+    covered,
+    matches,
+    (m) => mapHourToSlot(Number(m[1]), Number(m[2])),
+  );
 
   // 4. Colloquial "<hour> baje / o'clock / बजे / மணி / ಗಂಟೆ" without am/pm
-  const bajeMatch =
-    /\b(1[0-9]|2[0-3]|0?[1-9])\s*(?:baje|o'?clock|hrs?|hours?|बजे|மணி|ಗಂಟೆ)/i.exec(text);
-  if (bajeMatch) {
-    let hour = Number(bajeMatch[1]);
-    // For Indian delivery hours, 1..4 without am/pm means 13..16 (afternoon), 5..8 means 17..20 (evening), 9..11 means morning.
-    if (hour >= 1 && hour <= 8) {
-      hour += 12;
-    }
-    return mapHourToSlot(hour, 0);
-  }
+  collectPattern(
+    text,
+    /\b(1[0-9]|2[0-3]|0?[1-9])\s*(?:baje|o'?clock|hrs?|hours?|बजे|மணி|ಗಂಟೆ)/iu,
+    covered,
+    matches,
+    (m) => mapHourToSlot(deliveryHour(Number(m[1])), 0),
+  );
 
-  return undefined;
+  // 5. Bare delivery hour with preposition ("Sunday at 2", "around 5")
+  collectPattern(
+    text,
+    /\b(?:at|around|by)\s+(1[0-9]|2[0-3]|0?[1-9])\b(?!\s*(?:days?|din|दिन|a\.?m\.?|p\.?m\.?|\d|:|noon|midday))/i,
+    covered,
+    matches,
+    (m) => mapHourToSlot(deliveryHour(Number(m[1])), 0),
+  );
+
+  // 6. Slot words across all 5 languages (position-aware so last wanted wins)
+  collectPattern(
+    text,
+    /\b(?:evening|eve|shaam|sham|shyam)\b|शाम|सायंकाल|சாயங்காலம்|மாலை|ಸಂಜೆ/iu,
+    covered,
+    matches,
+    () => "evening",
+  );
+  collectPattern(
+    text,
+    /\b(?:afternoon|12\s+noon|noon|midday|lunch\s*time|dopahar|dopaher|dophar)\b|दोपहर|மதியம்|பிற்பகல்|ಮಧ್ಯಾಹ್ನ/iu,
+    covered,
+    matches,
+    () => "afternoon",
+  );
+  collectPattern(
+    text,
+    /\b(?:morning|subah|subha|savere)\b|सुबह|सवेरे|காலை|ಬೆಳಿಗ್ಗೆ/iu,
+    covered,
+    matches,
+    () => "morning",
+  );
+
+  return pickLastWanted(text, matches);
 }
