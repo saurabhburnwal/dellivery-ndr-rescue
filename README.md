@@ -84,10 +84,11 @@ Each process skips the affected model on that provider for 10 minutes after HTTP
 | Twilio phone call | Built, trial-account call not yet verified | Outbound to `DEMO_CALL_TO` only. Switched off on the public site, because anyone could make that phone ring. |
 | M1 · Webhook ingestion, open NDR polling and TMS retries | Verified by automated tests | `tests/orchestrator/backend.test.ts`, `tests/tms/client.test.ts` |
 | M2 · Multilingual flows, slot and pincode checks | Verified by automated tests | `tests/agent/machine.test.ts`, `tests/agent/policy.test.ts`, `tests/agent/adversarial.test.ts` |
-| M3 · Write journal, lost responses and recovery | Verified by automated tests | `tests/tms/client.test.ts`, `tests/orchestrator/backend.test.ts` |
+| M3 · Write journal, lost responses and recovery | Verified locally against the real sandbox | A proxy dropped the first reply to every write and added random 500 and 429 errors. All 6 scripted customers ended correctly and each write was recorded once. Also `tests/tms/client.test.ts`, `tests/orchestrator/backend.test.ts`. |
 | M4 · Read-back checks, masking and opt-out | Verified by automated tests | `tests/agent/consent.test.ts`, `tests/agent/pii.test.ts`, `tests/agent/plan.test.ts` |
 | M5 · Chat controls, takeover and operator replies | Verified by automated tests | `tests/ui-chat/chat.test.ts`, `tests/orchestrator/backend.test.ts` |
-| Model order, timeouts and fallback | Verified by automated tests | `tests/agent/llm.test.ts` |
+| Model order, timeouts and fallback | Verified on the live site | 48 questions sent by six chats at once were all answered: 16 by Gemini, 13 by Groq and 19 by Nebius. Also `tests/agent/llm.test.ts`. |
+| Daily limit on Nebius calls | Verified by automated tests | `tests/orchestrator/daily-limit.test.ts` |
 | Polling and browser call lifecycle | Verified by automated tests | `tests/ui-chat/poll.test.ts`, `tests/voice/routes.test.ts` |
 | Speech budget and provider fallback | Verified by automated tests | `tests/voice/budget.test.ts`, `tests/voice/speech.test.ts` |
 | Twilio callback signatures, waits and replay | Verified by automated tests | `tests/voice/twilio.test.ts` |
@@ -117,11 +118,11 @@ Starting again with the same AWB and key returns the stored opening. Choose a da
 
 Results on 27 December 2026:
 
-| Chats | With Gemini 3.5 Flash-Lite | Keywords only |
-| --- | --- | --- |
-| 75 held-out chats in five languages, never used for fixes | 68 of 75 | 61 of 75 |
-| 48 practice chats, used to find and fix faults | 46 of 48 | 44 of 48 |
-| 300 pilot samples, used during the build | Not scored | 300 of 300 |
+| Chats | Gemini 3.5 Flash-Lite | Nebius Qwen3.8-27B | Keywords only |
+| --- | --- | --- | --- |
+| 75 held-out chats in five languages, never used for fixes | 68 of 75 | 70 of 75 | 61 of 75 |
+| 48 practice chats, used to find and fix faults | 46 of 48 | 46 of 48 | 44 of 48 |
+| 300 pilot samples, used during the build | Not scored | Not scored | 300 of 300 |
 
 No scored chat produced a wrong type of write or a repeated write. The held-out figure is the one to trust, because the agent was built on the other two sets. We looked only at its totals, not at the failed chats. Its weakest areas are opt-outs that do not use the word STOP (2 of 4) and addresses (13 of 15).
 
@@ -137,6 +138,7 @@ The 300 samples contain 123 distinct sequences of customer messages and no Kanna
 | --- | --- | --- |
 | Claude Code | Planning, shared contract, integration, review and live checks | The live eval and access checks are listed above. |
 | Codex (`gpt-6.3-astra`) | Backend, chat, console, voice, Twilio, evaluation harness and adversarial review | Backend, UI, voice and scoring tests listed above. |
+| Codex, Claude Code | Nebius fallback (Codex) and its daily limit (Claude Code) | `tests/agent/llm.test.ts`, `tests/orchestrator/daily-limit.test.ts` and the live check above. |
 | Codex | Gnani adapter in `src/lib/voice/gnani.ts` and speech fallback | `tests/voice/gnani.test.ts`, `tests/voice/speech.test.ts` and the local API checks above. |
 | Codex | Documentation check for README, architecture, contract and discovery | Checked source, migrations, test cases, example settings, package scripts and Git history. Parsed both Mermaid diagrams offline. |
 | agy (Gemini 4 Neon) | Conversation agent and backend review | Policy, consent, masking and replay tests under `tests/agent`. |
