@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fromSarvamLanguage } from "@/lib/voice/languages";
+import { fromLanguageCode } from "@/lib/voice/languages";
 import { synthesize, transcribe, VoiceUnavailableError } from "@/lib/voice/sarvam";
 
 const fetchMock = vi.fn<typeof fetch>();
 
 beforeEach(() => {
   vi.stubEnv("SARVAM_API_KEY", "test-key");
+  vi.stubEnv("GNANI_API_KEY", undefined);
   vi.stubGlobal("fetch", fetchMock.mockReset());
 });
 
@@ -27,7 +28,7 @@ describe("language detection", () => {
     ["unknown", "OK", "en"],
     [null, "", "en"],
   ] as const)("maps %s with %s to %s", (code, text, expected) => {
-    expect(fromSarvamLanguage(code, text)).toBe(expected);
+    expect(fromLanguageCode(code, text)).toBe(expected);
   });
 });
 
@@ -101,17 +102,26 @@ describe("Sarvam errors and timeouts", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("retries a 5xx once with the same multipart data and a fresh 15s timeout", async () => {
-    const timeout = vi.spyOn(AbortSignal, "timeout");
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }))
-      .mockResolvedValueOnce(Response.json({ transcript: "ನಾಳೆ", language_code: "kn-IN" }));
-    await expect(transcribe(Buffer.from("test"), { lang: "kn" })).resolves.toMatchObject({ lang: "kn" });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    const [first, second] = fetchMock.mock.calls.map(([, init]) => init);
-    expect((first?.body as FormData).get("language_code")).toBe("kn-IN");
-    expect(second?.body).toBe(first?.body);
-    expect(second?.signal).not.toBe(first?.signal);
-    expect(timeout.mock.calls).toEqual([[15_000], [15_000]]);
+  it("retries a 5xx once with the same multipart data and a fresh 8s timeout without a backup", async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementationOnce(() => new Promise(resolve => {
+        setTimeout(() => resolve(new Response(null, { status: 503 })), 7500);
+      })).mockImplementationOnce(() => new Promise(() => {}));
+      const failure = expect(transcribe(Buffer.from("test"), { lang: "kn" })).rejects.toBeInstanceOf(VoiceUnavailableError);
+      await vi.advanceTimersByTimeAsync(15_499);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const [first, second] = fetchMock.mock.calls.map(([, init]) => init);
+      expect((first?.body as FormData).get("language_code")).toBe("kn-IN");
+      expect(second?.body).toBe(first?.body);
+      expect(second?.signal).not.toBe(first?.signal);
+      expect(second?.signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await failure;
+      expect(second?.signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([[500, 2], [400, 1]])("limits HTTP %i to %i attempts", async (status, attempts) => {

@@ -10,7 +10,7 @@ flowchart TB
   Ingest -->|"GET /v1/ndr"| TMS
 
   Chat["Customer Chat (/c/[token])"] -->|"GET & POST /api/chat/[token]"| Orch["Orchestrator (src/lib/orchestrator.ts)"]
-  Voice["Browser Call & Twilio (/api/voice/*)"] -->|"Sarvam Saaras STT / Bulbul TTS"| Orch
+  Voice["Browser Call & Twilio (/api/voice/*)"] -->|"STT / TTS via Sarvam with Gnani backup"| Orch
   Ops["Ops Console (/console & /api/ops/*)"] -->|"Takeover, Manual Reply, Demo, Metrics"| Orch
   EvalAPI --> Orch
   Ingest --> Orch
@@ -67,7 +67,7 @@ PostgreSQL is accessed through Drizzle ORM (`prepare: false` in `src/lib/db/inde
 | `tms_writes` | Write-ahead journal for idempotent TMS mutations | `idempotency_key` (`${ndrId}:${action}` PK), `conversation_id`, `awb`, `action`, `payload` (JSONB), `status` (`pending \| ok \| unknown \| failed`), `attempts`, `replays`, `last_error`, `updated_at` |
 | `tms_buckets` | Cross-instance token bucket per TMS API key | `key_hash` (SHA-256 PK), `tokens`, `updated_at`, `paused_until` |
 | `brand_configs` | Per-brand tone, action, and language policy (G2) | `brand` (PK), `tone` (`friendly \| formal`), `allowed_actions` (`text[]`), `languages` (`text[]`), `updated_at` |
-| `llm_usage` | INR cost ledger for LLM tokens and Sarvam speech | `id`, `conversation_id`, `provider`, `model`, `input_tokens`, `output_tokens`, `cost_inr`, `created_at` |
+| `llm_usage` | INR cost ledger for LLM tokens and speech from Sarvam or Gnani | `id`, `conversation_id`, `provider`, `model`, `input_tokens`, `output_tokens`, `cost_inr`, `created_at` |
 | `voice_calls` | Browser and Twilio call state tracking | `id`, `conversation_id`, `kind` (`browser \| twilio`), `status`, `twilio_sid`, `follow_up`, `started_at`, `ended_at` |
 | `login_failures` | Brute-force throttle for operator login | `email_hash` (SHA-256 PK), `failures`, `window_start` |
 | `job_claims` | Distributed lock throttling background ticks to 20s | `name` (PK), `claimed_at` |
@@ -109,7 +109,7 @@ PostgreSQL is accessed through Drizzle ORM (`prepare: false` in `src/lib/db/inde
 - **Polling instead of WebSockets:** *Decision:* Poll `/api/chat/[token]` and `/api/ops/*` every 3 seconds (piggybacking `after()` ticks). *Why:* Stateless serverless compatibility without a sticky socket tier. *Gave up:* Sub-second push updates and lower idle database read volume.
 - **LLM only for understanding, templates for replies:** *Decision:* Restrict LLMs to Zod-validated `Extraction` JSON and render all customer text from `src/lib/agent/templates.ts`. *Why:* Guarantees policy compliance, zero false promises, and accurate Tamil/Hindi/Kannada scripts. *Gave up:* Open-ended conversational nuance on unusual questions.
 - **Gemini then Groq then keywords:** *Decision:* Try `gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite` -> `qwen/qwen3.8-27b` -> `openai/gpt-oss-20b` -> deterministic `extractKeywords` (4s per model, 10s total). *Why:* Keeps low cost/latency on Gemini, survives single-provider outages via Groq, and keeps `STOP`/slots/pincodes working with zero keys. *Gave up:* Consistent extraction quality when degraded to regex rules on complex prose.
-- **Sarvam for speech:** *Decision:* Use Sarvam Saaras (`saaras:v4`) and Bulbul (`bulbul:v4-flash`) over REST (with per-conversation budgets and browser Web Speech fallback) plus Twilio `<Play>`/`<Gather>`. *Why:* Strong Indian-language recognition and native Indic voices without custom streaming infra. *Gave up:* Sub-second full-duplex voice latency with barge-in.
+- **Speech failover.** Browser calls and Twilio playback use Sarvam (`saaras:v4`, `bulbul:v4-flash`) first and Gnani Vachana (`prisma-v3.0`, `timbre-v3.0`) as backup. Each request reserves conversation budget once and logs the answering provider's cost. Both providers share a 20-second deadline. Sarvam gets 8 seconds per attempt. The process skips Sarvam for 10 minutes after HTTP 401, 402 or 403 and 30 seconds after 429. Gnani retries a 429 once after 1.1 seconds. Browser calls can fall back to Web Speech.
 - **One reschedule per NDR, changes go to a human:** *Decision:* Key `tms_writes` by `${ndrId}:${actionType}` and hand off `PAYLOAD_CONFLICT`. *Why:* Eliminates duplicate courier re-attempts and conflicting retries. *Gave up:* Self-service rescheduling if a customer changes their mind after confirming.
 
 ## 7. Production Changes at 2,000 Brands

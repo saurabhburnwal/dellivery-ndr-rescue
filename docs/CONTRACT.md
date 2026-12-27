@@ -7,13 +7,13 @@ This file is the shared contract for everyone working on the repo. Change it bef
 - Next.js 15 App Router, TypeScript strict, Tailwind v4, Node runtime (never edge) for every API route.
 - Postgres through Drizzle ORM with the `postgres` driver (`prepare: false`, so the Neon pooler works). Use local Docker Postgres for development and Neon in production. Read the connection string from `DATABASE_URL`.
 - `zod` for validation and `vitest` for tests.
-- LLM: Gemini through `@google/genai` is primary. Groq through `groq-sdk` is the fallback. Sarvam handles all voice (Saaras STT, Bulbul TTS) through REST calls with `fetch`.
+- LLM: Gemini through `@google/genai` is primary. Groq through `groq-sdk` is the fallback. Speech uses Sarvam (Saaras STT, Bulbul TTS) first and Gnani Vachana (Prisma STT, Timbre TTS) as backup over REST.
 - Twilio (`twilio` SDK) places real phone calls.
 - Hosting is Vercel. Long API routes set `export const maxDuration = 120`.
 
 ## Environment (src/lib/env.ts parses these with zod; every value except TMS_BASE_URL is optional at build time)
 
-TMS_BASE_URL, TMS_API_KEY, TMS_TENANT_ID, DATABASE_URL, GEMINI_API_KEY, GROQ_API_KEY, SARVAM_API_KEY, TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER, EVAL_HOOKS_ENABLED, OPS_USERS (`email:password,email:password`), SESSION_SECRET, CRON_SECRET, PUBLIC_BASE_URL, REMINDER_AFTER_MINUTES, VOICE_AFTER_MINUTES.
+TMS_BASE_URL, TMS_API_KEY, TMS_TENANT_ID, DATABASE_URL, GEMINI_API_KEY, GROQ_API_KEY, SARVAM_API_KEY, GNANI_API_KEY, TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER, EVAL_HOOKS_ENABLED, OPS_USERS (`email:password,email:password`), SESSION_SECRET, CRON_SECRET, PUBLIC_BASE_URL, REMINDER_AFTER_MINUTES, VOICE_AFTER_MINUTES.
 
 ## TMS sandbox (facts from its docs page)
 
@@ -172,11 +172,11 @@ Files: `src/app/(ops)/**`, `src/app/c/**`, `src/app/login/**`, `src/components/*
 
 ## Area D: voice and extras (after the core is live)
 
-- `POST /api/voice/stt` (audio to text with Sarvam Saaras, language auto-detected) and `POST /api/voice/tts` `{text, lang}` (Sarvam Bulbul audio).
+- `POST /api/voice/stt` uses the conversation language when known and detects it otherwise. Hinglish transcripts stay in Latin script. Gnani accepts WAV, MP3, OGG, FLAC, AAC and M4A. WebM requires Sarvam. `POST /api/voice/tts` returns WAV audio from the selected provider.
 - A browser call screen `/c/{token}/call` that runs the same orchestrator with channel `voice`.
 - Twilio:
   - `POST /api/voice/twilio/start {conversationId}` places the call.
-  - `/api/voice/twilio/twiml` uses `<Play>` with Sarvam TTS and `<Gather input="speech">`.
+  - `/api/voice/twilio/twiml` uses `<Play>` with a signed TTS URL backed by Sarvam or Gnani and `<Gather input="speech">`.
 - G1: `scripts/eval-harness.ts` replays `sample_conversations.jsonl` from a path passed as an argument and reports outcome accuracy and ₹ per rescued shipment.
 
 ## Tool names

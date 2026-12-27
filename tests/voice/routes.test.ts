@@ -18,10 +18,13 @@ const db = voiceDatabase(input.conversationId, "auth", "retry", "missing-key", "
 beforeEach(() => {
   vi.stubEnv("SESSION_SECRET", "test-secret");
   vi.stubEnv("SARVAM_API_KEY", "test-key");
+  vi.stubEnv("GNANI_API_KEY", undefined);
+  vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.stubGlobal("fetch", fetchMock.mockReset());
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -136,18 +139,93 @@ describe("voice routes", () => {
     expect((await postJson({ ...input, text: "hello" })).status).toBe(200);
     const costs = await db.select().from(llmUsage).orderBy(llmUsage.id);
     expect(costs).toMatchObject([
-      { provider: "sarvam", costInr: "0.245" }, { provider: "sarvam", costInr: "0.01" },
+      { provider: "sarvam", model: "saaras:v4", costInr: "0.245" },
+      { provider: "sarvam", model: "bulbul:v4-flash", costInr: "0.01" },
     ]);
     expect((await computeMetrics()).costPerRescueInr).toBeNull();
     await db.update(conversations).set({ status: "resolved" }).where(eq(conversations.id, input.conversationId));
     expect((await computeMetrics()).costPerRescueInr).toBeCloseTo(0.255);
   });
 
-  it("checks the remaining character allowance again before a 5xx retry", async () => {
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 500 }));
-    const response = await postJson({ ...input, conversationId: "retry", text: "x".repeat(1001) });
-    expect(response.status).toBe(429);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+  it("reserves characters once across a 5xx retry and enforces the remaining allowance", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 500 }))
+      .mockResolvedValueOnce(Response.json({ audios: ["YQ=="] }));
+    const data = { ...input, conversationId: "retry", text: "x".repeat(1001) };
+    expect((await postJson(data)).status).toBe(200);
+    expect((await postJson(data)).status).toBe(429);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(await db.select().from(llmUsage)).toHaveLength(1);
+  });
+
+  it("uses the last STT and signed TTS allowances on failover and bills only Gnani", async () => {
+    vi.stubEnv("GNANI_API_KEY", "backup-key");
+    const conversationId = "retry";
+    const where = eq(conversations.id, conversationId);
+    await db.update(conversations).set({
+      lang: "hinglish", ttsCalls: 11, ttsCharacters: 1995, sttSeconds: 162,
+    }).where(where);
+    const audio = wav(1);
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ transcript: "Kal morning", request_id: "private" }))
+      .mockRejectedValueOnce(new TypeError("Connection lost"))
+      .mockResolvedValueOnce(new Response(audio));
+
+    const transcript = await postAudio(conversationId, wav(18));
+    expect(await transcript.json()).toEqual({ text: "Kal morning", lang: "hinglish" });
+    const forms = fetchMock.mock.calls.slice(0, 2).map(([, init]) => init?.body as FormData);
+    expect(forms.map(form => form.get("language_code"))).toEqual(["hi-IN", "hi-IN"]);
+    expect(forms[0].get("mode")).toBe("translit");
+    expect(forms[1].get("format")).toBe("transliterate");
+
+    const data = { conversationId, text: "Hi 👋!", lang: "hinglish" } as const;
+    const reply = await GET(new Request(signedTtsUrl(origin, data)));
+    expect(reply.headers.get("content-type")).toBe("audio/wav");
+    expect(Buffer.from(await reply.arrayBuffer())).toEqual(Buffer.from(await audio.arrayBuffer()));
+    expect((await postJson(data)).status).toBe(429);
+    expect((await postAudio(conversationId, wav(1))).status).toBe(429);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    const [row] = await db.select().from(conversations).where(where);
+    expect(row).toMatchObject({ ttsCalls: 12, ttsCharacters: 2000, sttSeconds: 180 });
+    expect(await db.select().from(llmUsage).orderBy(llmUsage.id)).toMatchObject([
+      { provider: "gnani", model: "prisma-v3.0", costInr: "0.1" },
+      { provider: "gnani", model: "timbre-v3.0", costInr: "0.009" },
+    ]);
+  });
+
+  it("shares a conversation budget across providers and skips unsupported clips before reservation", async () => {
+    vi.stubEnv("GNANI_API_KEY", "backup-key");
+    const conversationId = "pcm";
+    const where = eq(conversations.id, conversationId);
+    await db.update(conversations).set({ lang: "ta", sttSeconds: 120 }).where(where);
+    fetchMock.mockResolvedValueOnce(Response.json({ transcript: "இன்று", language_code: "ta-IN" }))
+      .mockResolvedValueOnce(Response.json({ transcript: "நாளை", detected_language_code: "ta-IN" }));
+    expect((await postAudio(conversationId, wav(30))).status).toBe(200);
+    vi.stubEnv("SARVAM_API_KEY", undefined);
+    const unsupported = await postAudio(conversationId, new Blob(["clip"], { type: "audio/webm" }));
+    expect(unsupported.status).toBe(503);
+    expect(await unsupported.json()).toEqual({ fallback: "browser" });
+    expect((await postAudio(conversationId, wav(30))).status).toBe(200);
+    expect((await postAudio(conversationId, wav(1))).status).toBe(429);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // A customer may answer in another language, so neither provider gets a fixed one.
+    const codes = fetchMock.mock.calls.map(([, init]) => (init?.body as FormData).get("language_code"));
+    expect(codes).toEqual([null, "indic-auto"]);
+    expect(await db.select().from(llmUsage).orderBy(llmUsage.id)).toMatchObject([
+      { provider: "sarvam", model: "saaras:v4" }, { provider: "gnani", model: "prisma-v3.0" },
+    ]);
+  });
+
+  it("returns browser fallback without billing when both providers fail", async () => {
+    vi.stubEnv("GNANI_API_KEY", "backup-key");
+    fetchMock.mockImplementation(async () => new Response(null, { status: 503 }));
+    for (const result of [await postAudio(input.conversationId, wav(2)), await postJson(input)]) {
+      expect(result.status).toBe(503);
+      expect(await result.json()).toEqual({ fallback: "browser" });
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(await db.select().from(llmUsage)).toEqual([]);
+    const [row] = await db.select().from(conversations).where(eq(conversations.id, input.conversationId));
+    expect(row).toMatchObject({ ttsCalls: 1, ttsCharacters: [...input.text].length, sttSeconds: 2 });
   });
 
   it("does not spend budget without an API key", async () => {
@@ -183,6 +261,8 @@ describe("voice routes", () => {
   });
 
   it("returns 503 browser fallback on both routes", async () => {
+    // Keep this test's process-wide cooldown in the past.
+    vi.spyOn(Date, "now").mockReturnValue(0);
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 402 }));
     const speech = await postAudio("unavailable", wav(1));
     vi.stubEnv("SARVAM_API_KEY", undefined);
