@@ -1,7 +1,7 @@
 import type { useResource } from "./api";
 import { label, maskContact, type ShipmentEvent, type ShipmentHistory, time } from "./data";
 import { mergeEvents, shipmentLabel } from "./events";
-import { Feedback, Notice, tag } from "./ui";
+import { Feedback, Notice } from "./ui";
 
 function ShipmentSummary({ data, phone }: { data: ShipmentHistory; phone: string }) {
   const { status, nextAttempt, paymentMode } = data.shipment;
@@ -23,29 +23,29 @@ export function Timeline({ events, shipment, phone }: {
   const { data, error, refresh } = shipment;
   const merged = mergeEvents(events, data?.timeline);
   return (
-    <aside aria-label="Shipment timeline" tabIndex={0} className="h-full overflow-y-auto bg-card p-4 xl:border-l xl:border-line">
-      <section className="mb-4 rounded-lg border border-line bg-surface p-2 [&_button]:min-h-11 [&_button]:min-w-11">
+    <aside aria-label="Shipment timeline" className="border-t border-line p-5">
+      <section className="mb-5 rounded-xl bg-surface p-3 [&_button]:min-h-11 [&_button]:min-w-11">
         <h2 className="font-semibold">Shipment (from the TMS)</h2>
         <Feedback error={error && "Could not load the shipment. " + error} retry={refresh} />
         {!data && !error && <Notice>Loading shipment…</Notice>}
         {data && <ShipmentSummary data={data} phone={phone} />}
       </section>
-      <header className="mb-3 flex items-center justify-between gap-1">
+      <header className="mb-5 flex items-center justify-between gap-1">
         <h2 className="font-semibold">Shipment timeline</h2>
         <span className="text-xs font-medium text-ink-muted">{merged.length} {merged.length === 1 ? "event" : "events"}</span>
       </header>
       {!merged.length && <Notice>No events yet.</Notice>}
-      <ol className="grid gap-3">
+      <ol className="grid gap-5">
         {merged.map(({ id, createdAt, tms, problem, icon: Icon, title, detail, color }) => (
-          <li key={id} className={`flex gap-2 text-xs ${problem ? "rounded-lg border border-danger bg-danger-soft p-2 text-on-danger-soft" : ""}`}>
-            <span className={`grid size-6 shrink-0 place-items-center rounded-full ${color}`}>
-              <Icon size={14} aria-hidden />
+          <li key={id} className={`relative flex gap-3 text-[13px] before:absolute before:top-8 before:bottom-[-20px] before:left-4 before:w-px before:bg-line last:before:hidden ${problem ? "rounded-lg border border-danger bg-danger-soft p-2 text-on-danger-soft" : ""}`}>
+            <span className={`grid size-8 shrink-0 place-items-center rounded-full ${color}`}>
+              <Icon size={16} aria-hidden />
             </span>
             <div className="min-w-0">
               <h3 className={problem ? "font-bold text-danger" : "font-medium"}>
-                {tms && <span className={tag + " mr-1 inline-block"}>TMS</span>}{title}
+                {tms && <span className="mr-1 rounded bg-surface-low px-1.5 py-0.5 text-xs text-on-primary-soft">TMS</span>}{title}
               </h3>
-              <p className={`font-mono ${problem ? "" : "text-ink-muted"}`}>
+              <p className={`mt-0.5 text-xs leading-relaxed tabular-nums ${problem ? "" : "text-ink-muted"}`}>
                 <time dateTime={createdAt} title={new Date(createdAt).toLocaleString()}>{time(createdAt)} IST</time>
                 {detail && " · " + maskContact(detail, phone)}
               </p>

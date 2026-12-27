@@ -2,7 +2,7 @@ import { createElement, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import MetricsPage from "@/app/(ops)/console/metrics/page";
-import { MetricsProvider } from "@/components/ops/Metrics";
+import { MetricsProvider } from "@/components/ops/MetricsProvider";
 import { Workspace } from "@/components/ops/Workspace";
 import { useReplyDraft } from "@/components/ops/drafts";
 import { Thread } from "@/components/ops/Thread";
@@ -10,14 +10,15 @@ import { Thread } from "@/components/ops/Thread";
 let total = 1;
 let query = "";
 const metrics = {
-  contacted: 20, replied: 10, resolved: 8, rescuedPct: 40, rescuedOfRepliedPct: 80,
+  contacted: 20, replied: 10, resolved: 8, rescuedReplies: 8, rescuedPct: 40, rescuedOfRepliedPct: 80,
   medianMinutesToResolve: 1, costPerRescueInr: 0.5,
   bySource: {
-    feed: { contacted: 12, replied: 3, resolved: 2 },
-    demo: { contacted: 5, replied: 4, resolved: 3 },
-    eval: { contacted: 3, replied: 3, resolved: 3 },
+    feed: { contacted: 12, replied: 3, resolved: 2, rescuedReplies: 2 },
+    demo: { contacted: 5, replied: 4, resolved: 3, rescuedReplies: 3 },
+    eval: { contacted: 3, replied: 3, resolved: 3, rescuedReplies: 3 },
   },
-  byReason: {}, byStatus: {}, byLanguage: { ta: 13, hi: 7 },
+  byReason: { COD_NOT_READY: 20 }, reasonsByLanguage: { ta: { COD_NOT_READY: 13 }, hi: { COD_NOT_READY: 7 } },
+  byStatus: { active: 6, resolved: 3, handed_off: 4, no_reply: 5, opted_out: 2 }, byLanguage: { ta: 13, hi: 7 },
   optedOut: 2, handedOff: 4, noReply: 5, awaitingReply: 6, repeatedWritesPrevented: 3,
 };
 let noReplies = false;
@@ -25,9 +26,9 @@ vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(q
 vi.mock("@/components/ops/api", () => ({
   useResource(path: string) {
     if (path === "/api/ops/metrics") {
-      const empty = { contacted: 0, replied: 0, resolved: 0 };
+      const empty = { contacted: 0, replied: 0, resolved: 0, rescuedReplies: 0 };
       return { data: noReplies ? {
-        ...metrics, replied: 0, resolved: 0, rescuedPct: 0, rescuedOfRepliedPct: 0, costPerRescueInr: null,
+        ...metrics, replied: 0, resolved: 0, rescuedReplies: 0, rescuedPct: 0, rescuedOfRepliedPct: 0, costPerRescueInr: null,
         bySource: { feed: { ...empty, contacted: 20 }, demo: empty, eval: empty },
       } : metrics };
     }
@@ -48,6 +49,7 @@ vi.mock("@/components/ops/api", () => ({
 it("shows the latest message and its time in place of the customer's name", () => {
   const html = renderToStaticMarkup(createElement(MetricsProvider, null, createElement(Workspace)));
   expect(html).toContain("Customer · कल सुबह");
+  expect(html).toContain("Hindi / हिन्दी");
   expect(html).toContain("2026-12-27T10:05:00Z");
   expect(html).not.toContain("Private Name");
   expect(html).toMatch(/aria-label="Live conversations"[^>]*tabindex="0"/i);
@@ -92,17 +94,33 @@ function metricsText() {
 
 it("distinguishes the two rescue rates and shows the source breakdown", () => {
   const text = metricsText();
-  expect(text).toContain("Rescued, of customers who replied 80% 8 of 10 who replied Median time to resolve 1 min Cost per rescue ₹0.50 Repeated writes prevented 3");
+  expect(text).toContain("Rescue rate 80% 8 of 10 who replied Median time to resolve 1 min Cost per rescue ₹0.50 Repeated writes prevented 3");
   expect(text).toContain("20 contacted · 10 not answered yet · 8 rescued, 40% of contacted");
   expect(text).toContain("Live feed 12 3 2 66.7% Demo 5 4 3 75% Judge API 3 3 3 100%");
   expect(text).toContain("does not send the link by SMS or WhatsApp");
+});
+
+it("counts only rescues with a reply in the headline and source rates", () => {
+  const original = { ...metrics };
+  try {
+    Object.assign(metrics, {
+      contacted: 100, replied: 61, resolved: 57, rescuedReplies: 54, rescuedPct: 57, rescuedOfRepliedPct: 5400 / 61,
+      bySource: { ...metrics.bySource, feed: { contacted: 92, replied: 54, resolved: 51, rescuedReplies: 48 } },
+    });
+    const text = metricsText();
+    expect(text).toContain("Rescue rate 88.5% 54 of 61 who replied");
+    expect(text).toContain("100 contacted · 39 not answered yet · 57 rescued, 57% of contacted");
+    expect(text).toContain("Live feed 92 54 51 88.9%");
+  } finally {
+    Object.assign(metrics, original);
+  }
 });
 
 it("shows no rescue rate for a zero reply count, including empty sources", () => {
   noReplies = true;
   try {
     const text = metricsText();
-    expect(text).toContain("Rescued, of customers who replied — No replies yet");
+    expect(text).toContain("Rescue rate — No replies yet");
     expect(text).toContain("Live feed 20 0 0 — Demo 0 0 0 — Judge API 0 0 0 —");
     expect(text).not.toMatch(/NaN|Infinity/);
   } finally {
@@ -131,8 +149,13 @@ it("keeps a separate draft for each conversation and clears only the sent one", 
 });
 
 it("renders language and follow-up totals directly from the metrics response", () => {
-  const text = metricsText();
-  for (const pair of ["Tamil 13", "Hindi 7", "Opted out 2", "Handed off 4", "No reply 5", "Awaiting reply 6", "Repeated writes prevented 3"]) {
-    expect(text).toContain(pair);
+  const html = renderToStaticMarkup(createElement(MetricsProvider, null, createElement(MetricsPage)));
+  expect(html).toContain('href="/console?lang=ta"');
+  expect(html).toContain('href="/console?reason=COD_NOT_READY"');
+  expect(html).toContain('aria-label="Delivery issues by language"');
+  expect(html).not.toContain("Includes no reply");
+  const text = html.replace(/<[^>]+>/g, " ");
+  for (const pair of ["Tamil / தமிழ் 13 65%", "Hindi / हिन्दी 7 35%", "Kannada / ಕನ್ನಡ 0 0%", "Opted out 2", "Handed off 4", "No reply 5", "Awaiting reply 6", "Repeated writes prevented 3"]) {
+    expect(text.replace(/\s+/g, " ")).toContain(pair);
   }
 });

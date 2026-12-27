@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { brandTone } from "@/lib/db/schema";
-import { listBrands, saveBrand } from "@/lib/orchestrator";
+import { listBrands, listShipmentBrands, saveBrand } from "@/lib/orchestrator";
 import { languageSchema } from "@/lib/tms/types";
 import { ops, readBody } from "../../_route";
 
@@ -15,7 +15,10 @@ const brandConfig = z.object({
 });
 
 export async function GET(request: NextRequest) {
-  return ops(request, async () => ({ brands: await listBrands() }));
+  return ops(request, async () => {
+    const [brands, shipmentBrands] = await Promise.all([listBrands(), listShipmentBrands()]);
+    return { brands, shipmentBrands };
+  });
 }
 
 export async function PUT(request: NextRequest) {

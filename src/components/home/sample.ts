@@ -1,6 +1,7 @@
 import {
   addressDoneText, confirmAddressText, confirmReattemptText, reattemptDoneText,
 } from "@/lib/agent/templates";
+import { languageCodes, nativeNames } from "../languages";
 import type { Lang, ReasonCode } from "@/lib/agent/types";
 
 const scenarios = [
@@ -8,10 +9,6 @@ const scenarios = [
   ["ADDRESS_ISSUE", "Wrong address"],
   ["CUSTOMER_REFUSED", "Refused"],
 ] as const satisfies readonly [ReasonCode, string][];
-
-const languages = [
-  ["en", "English"], ["hinglish", "Hinglish"], ["hi", "हिन्दी"], ["ta", "தமிழ்"], ["kn", "ಕನ್ನಡ"],
-] as const satisfies readonly [Lang, string][];
 
 type Scenario = typeof scenarios[number][0];
 
@@ -88,8 +85,8 @@ function conversation(reason: Scenario, lang: Lang) {
 // Build the scripts on the server so the agent's policy code stays out of the browser.
 export const samples = scenarios.map(([reason, label]) => ({
   reason, label,
-  conversations: languages.map(([language, name]) => ({
-    language, name, messages: conversation(reason, language),
+  conversations: languageCodes.map(language => ({
+    language, name: nativeNames[language], messages: conversation(reason, language),
   })),
 }));
 

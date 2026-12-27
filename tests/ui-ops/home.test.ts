@@ -5,7 +5,7 @@ import DemoPage from "@/app/(ops)/console/demo/page";
 import Home from "@/app/page";
 import { samples } from "@/components/home/sample";
 import { languages } from "@/components/ops/data";
-import { MetricsProvider } from "@/components/ops/Metrics";
+import { MetricsProvider } from "@/components/ops/MetricsProvider";
 
 let query = "";
 let signedIn = true;
@@ -88,12 +88,11 @@ it("preselects valid demo options independently and leaves unknown options at th
   function selected(search: string) {
     query = search;
     const html = renderToStaticMarkup(createElement(MetricsProvider, null, createElement(DemoPage)));
-    return Array.from(html.matchAll(/<option value="([^"]+)" selected=""/g), match => match[1]);
+    return Array.from(html.matchAll(/<input type="radio"[^>]*checked=""[^>]*value="([^"]+)"/g), match => match[1]);
   }
-  // With no reason specified, the browser selects the first option as before.
-  expect(selected("")).toEqual(["hi"]);
+  expect(selected("")).toEqual(["ADDRESS_ISSUE", "hi"]);
   expect(selected("reason=CUSTOMER_REFUSED&language=kn")).toEqual(["CUSTOMER_REFUSED", "kn"]);
   expect(selected("reason=COD_NOT_READY&language=unknown")).toEqual(["COD_NOT_READY", "hi"]);
-  expect(selected("reason=unknown&language=ta")).toEqual(["ta"]);
+  expect(selected("reason=unknown&language=ta")).toEqual(["ADDRESS_ISSUE", "ta"]);
   expect(selected("reason=constructor&language=toString")).toEqual(selected(""));
 });

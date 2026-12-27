@@ -82,13 +82,15 @@ The browser reuses the same `clientId` UUID on retries. The server returns linke
 | `POST /api/ops/conversations/{id}/remind` | Requests the single reminder without waiting for the timer. Returns `{sent}`. |
 | `POST /api/ops/demo-ndr` | Takes `{reason_code, language}` and returns `{conversationId, chatUrl}`. |
 | `POST /api/ops/ingest` | Requests at most 3 pages of 50 open NDRs and starts at most 10 new chats. It reads page 1, then continues older pages from a saved cursor. Returns `{started}`. |
-| `GET /api/ops/brands` | Returns `{brands}`. |
+| `GET /api/ops/brands` | Returns saved settings in `brands` and distinct brand names from conversations in `shipmentBrands`. |
 | `PUT /api/ops/brands` | Takes `{brand, tone, allowedActions, languages}` and returns `{brand}` containing the saved configuration. |
-| `GET /api/ops/metrics` | Returns `contacted`, `replied`, `resolved`, `rescuedPct` (of contacted), `rescuedOfRepliedPct`, `bySource`, `medianMinutesToResolve`, `costPerRescueInr`, `byStatus`, `byReason`, `byLanguage`, `optedOut`, `handedOff`, `noReply`, `awaitingReply` and `repeatedWritesPrevented`. |
+| `GET /api/ops/metrics` | Returns `contacted`, `replied`, `resolved`, `rescuedReplies`, `rescuedPct` (of contacted), `rescuedOfRepliedPct`, `bySource`, `medianMinutesToResolve`, `costPerRescueInr`, `byStatus`, `byReason`, `byLanguage`, `reasonsByLanguage`, `optedOut`, `handedOff`, `noReply`, `awaitingReply` and `repeatedWritesPrevented`. |
 
 `handedOff` counts only the current status `handed_off`. `noReply` counts only `no_reply`, including chats that went quiet mid-conversation. Neither figure counts takeover events. `awaitingReply` counts active chats and those awaiting confirmation.
 
-`replied` counts conversations with at least one customer message. `bySource` holds `feed`, `demo` and `eval`, each with `{contacted, replied, resolved}`.
+`replied` counts conversations with at least one customer message. `rescuedReplies` counts rescues in those conversations. The headline shows this count over `replied` and the corresponding `rescuedOfRepliedPct`. With zero replies the API returns 0 for the percentage and the console shows a dash. The smaller figures use `contacted - replied` for unanswered chats and all rescues (`resolved`) for `rescuedPct`.
+
+`bySource` holds `feed` (live feed), `demo` and `eval` (judge API), each with `{contacted, replied, resolved, rescuedReplies}`. The eval channel takes precedence over the demo customer name. `reasonsByLanguage` groups delivery issue counts by current conversation language and reason code. Selecting a language changes only the delivery issue chart and its queue links.
 
 `POST /api/webhooks/tms?sig={signature}` checks a shared signature derived from `SESSION_SECRET`. It accepts `ndr.created` in `event` or `type` and looks for the AWB in `data.awb`, `data.ndr.awb`, `ndr.awb` or `awb`. Other event names return `{ignored:true}`.
 
@@ -117,7 +119,7 @@ The remaining pilot requirements are to require a unit number or named building,
 
 ## UI and voice
 
-`/c/{token}` opens chat and `/c/{token}/call` opens the call flow. `/console` shows the queue, thread and local timeline. `/console/demo`, `/console/metrics` and `/console/brands` provide the demo, reports and configuration. The web app has a manifest in `src/app/manifest.ts` and icons under `public/icons`. It has no service worker.
+`/c/{token}` opens chat and `/c/{token}/call` opens the call flow. `/console` shows the paged queue, thread and shipment timeline. Each chat has a separate draft in the workspace. Only the open chat fetches TMS history, on open, on retry and when its status, outcome or latest write result changes. The timeline merges local and TMS events by time and labels remote entries **TMS**. A failed read leaves the chat and local events available. A later successful write clears the current chat’s warning. `/console/demo`, `/console/metrics` and `/console/brands` provide the demo, reports and configuration. The web app has a manifest in `src/app/manifest.ts` and icons under `public/icons`. It has no service worker.
 
 Chat, queue, thread and demo preview poll every 3 seconds. Metrics poll every 15 seconds. Hidden tabs and tabs idle for 10 minutes pause until the user returns, except chat with a ringing or active browser call.
 

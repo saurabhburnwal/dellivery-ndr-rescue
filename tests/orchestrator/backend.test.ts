@@ -33,7 +33,7 @@ import { setDbForTests } from "@/lib/db";
 import { withLease } from "@/lib/db/lease";
 import * as schema from "@/lib/db/schema";
 import {
-  computeMetrics, getConversationDetail, handleCustomerMessage, ingestOpenNdrs,
+  computeMetrics, getConversationDetail, handleCustomerMessage, ingestOpenNdrs, listConversations,
   sendReminderIfDue, setTakeover, startConversation, runTick, tickIfDue,
 } from "@/lib/orchestrator";
 import { listTimeline } from "@/lib/timeline";
@@ -558,13 +558,36 @@ describe("reminders and reporting", () => {
       { ...row, id: "silent", token: "silent", channel: "web" },
     ]);
     expect(await computeMetrics()).toMatchObject({
-      contacted: 5, replied: 2, resolved: 2, rescuedPct: 40, rescuedOfRepliedPct: 50,
+      contacted: 5, replied: 2, resolved: 2, rescuedPct: 40, rescuedReplies: 1, rescuedOfRepliedPct: 50,
       bySource: {
-        eval: { contacted: 1, replied: 1, resolved: 1 },
-        demo: { contacted: 1, replied: 1, resolved: 0 },
-        feed: { contacted: 3, replied: 0, resolved: 1 },
+        eval: { contacted: 1, replied: 1, resolved: 1, rescuedReplies: 1 },
+        demo: { contacted: 1, replied: 1, resolved: 0, rescuedReplies: 0 },
+        feed: { contacted: 3, replied: 0, resolved: 1, rescuedReplies: 0 },
       },
     });
+  });
+
+  it("groups issues by the language in the queue, across statuses and repeated brands", async () => {
+    const entries = [
+      ["hi", "ADDRESS_ISSUE", "active"],
+      ["hi", "ADDRESS_ISSUE", "resolved"],
+      ["hi", "CUSTOMER_REFUSED", "rto"],
+      ["kn", "ADDRESS_ISSUE", "active"],
+    ] as const;
+    for (const [lang, reasonCode, status] of entries) {
+      const { conversationId } = await startConversation({ awb, tmsApiKey: randomUUID(), channel: "web" });
+      await db.update(conversations).set({ lang, reasonCode, status }).where(eq(conversations.id, conversationId));
+    }
+    const { reasonsByLanguage, byLanguage } = await computeMetrics();
+    expect(byLanguage).toEqual({ hi: 3, kn: 1 });
+    expect(reasonsByLanguage).toEqual({
+      hi: { ADDRESS_ISSUE: 2, CUSTOMER_REFUSED: 1 },
+      kn: { ADDRESS_ISSUE: 1 },
+    });
+    expect((await listConversations({ lang: "hi", reason: "ADDRESS_ISSUE" })).total).toBe(reasonsByLanguage.hi.ADDRESS_ISSUE);
+    const cookie = await opsCookie();
+    expect(await (await brands(new NextRequest("https://app.test", { headers: { cookie } }))).json())
+      .toEqual({ brands: [], shipmentBrands: [ndr.brand] });
   });
 
   it("uses the median from first contact and all usage cost per rescue, including unsuccessful turns", async () => {
@@ -582,13 +605,14 @@ describe("reminders and reporting", () => {
     }
     expect(await computeMetrics()).toEqual({
       contacted: 5, resolved: 4, rescuedPct: 80, medianMinutesToResolve: 5.5, costPerRescueInr: 0.05,
-      replied: 0, rescuedOfRepliedPct: 0,
+      replied: 0, rescuedReplies: 0, rescuedOfRepliedPct: 0,
       bySource: {
-        feed: { contacted: 5, replied: 0, resolved: 4 },
-        demo: { contacted: 0, replied: 0, resolved: 0 },
-        eval: { contacted: 0, replied: 0, resolved: 0 },
+        feed: { contacted: 5, replied: 0, resolved: 4, rescuedReplies: 0 },
+        demo: { contacted: 0, replied: 0, resolved: 0, rescuedReplies: 0 },
+        eval: { contacted: 0, replied: 0, resolved: 0, rescuedReplies: 0 },
       },
       byStatus: { resolved: 4, rto: 1 }, byReason: { [ndr.reason_code]: 5 }, byLanguage: { en: 5 },
+      reasonsByLanguage: { en: { [ndr.reason_code]: 5 } },
       optedOut: 0, handedOff: 0, noReply: 0, awaitingReply: 0, repeatedWritesPrevented: 0,
     });
   });

@@ -6,7 +6,7 @@ import { Detail } from "@/components/ops/Detail";
 
 const conversation = {
   id: "order", awb: "ORDER-42", brand: "Store", status: "resolved", outcome: "reattempt",
-  optedOut: false, humanTakeover: true,
+  optedOut: false, humanTakeover: true, lang: "ta", reasonCode: "CUSTOMER_NOT_REACHABLE",
   ndr: {
     cod_amount: 399, customer: { name: "Test", phone: "0000000042" },
     address: { city: "Chennai", pincode: "600001" },
@@ -55,13 +55,21 @@ it("merges shipment history by time and labels only the remote events as TMS", (
   const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   expect(text).toContain("Shipment (from the TMS) Status Delivery rescheduled Next attempt 2026-12-28 · Evening");
   expect(text).toContain("Payment Cash on delivery Attempt 2 Courier remark Gate locked");
-  expect(text).toContain("Timeline (4)");
+  expect(text).toContain("Shipment &amp; timeline (4)");
   const events = html.split("<aside")[1];
   const headings = Array.from(events.matchAll(/<h3[^>]*>(.*?)<\/h3>/g), match =>
     match[1].replace(/<[^>]+>/g, " ").trim());
   expect(headings).toEqual(["TMS Delivery failed", "Customer replied", "TMS Delivery rescheduled", "TMS write OK"]);
   expect(events).toContain("Evening slot");
   expect(events).toContain("Customer not reachable");
+});
+
+it("uses the confirmed return label for both shipment state and history", () => {
+  const html = render(detail, { data: {
+    ...shipment, shipment: { ...shipment.shipment, status: "RTO_CONFIRMED", nextAttempt: null },
+    timeline: [{ ...shipment.timeline[0], event: "RTO_CONFIRMED", detail: "" }],
+  } });
+  expect(html.match(/Return to sender confirmed/g)).toHaveLength(2);
 });
 
 it("describes a failed delivery without inventing an attempt date or a courier remark", () => {
@@ -83,7 +91,7 @@ it("keeps the chat and local timeline available while loading or retrying a fail
   for (const html of [loading, failed]) {
     expect(html).toContain("Tomorrow evening");
     expect(html).toContain("Customer replied");
-    expect(html).toContain("Timeline (2)");
+    expect(html).toContain("Shipment &amp; timeline (2)");
   }
 });
 
@@ -130,11 +138,16 @@ it("shows Close chat only for eligible takeovers and distinguishes unanswered fo
 
 it("blocks contact after a booked customer opts out, even during takeover", () => {
   const html = render({ ...detail, conversation: { ...conversation, optedOut: true } });
-  expect(html).toContain("Customer opted out. Messages and calls are disabled.");
-  expect(html).not.toContain("You are replying");
-  expect(html).toMatch(/<input[^>]*disabled=""[^>]*placeholder="Customer opted out"/);
-  expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Send reply/);
-  expect(html).toMatch(/<button[^>]*role="switch"[^>]*disabled=""/);
-  expect(html.replace(/<svg.*?<\/svg>/g, "")).toMatch(/<button[^>]*disabled=""[^>]*> Call customer/);
-  expect(render()).not.toMatch(/<button[^>]*disabled=""[^>]*>Send reply/);
+  expect(html).toContain("Customer opted out");
+  expect(html).not.toContain("Bot paused");
+  // The redesigned footer removes reply and takeover controls entirely on opt-out.
+  expect(html).not.toContain("<input");
+  expect(html).not.toContain("Send reply");
+  expect(html).not.toMatch(/Take over|End takeover|Close chat/);
+  expect(html).toMatch(/<button[^>]*disabled=""[^>]*title="Call customer"/);
+  const enabled = render();
+  expect(enabled).toContain("End takeover");
+  expect(enabled).toContain('value="Draft reply"');
+  expect(enabled).toContain("Send reply");
+  expect(enabled.replace(/<svg.*?<\/svg>/g, "")).not.toMatch(/<button[^>]*disabled=""[^>]*>Send reply/);
 });

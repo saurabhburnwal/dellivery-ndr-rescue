@@ -30,17 +30,85 @@
   }
 }
 
-.nav-current {
-  position: relative;
+.desk {
+  --chart-indigo: var(--color-indigo-500);
+  --chart-teal: var(--color-teal-500);
+  --chart-gold: var(--color-amber-400);
+  --chart-pink: var(--color-pink-400);
+  --chart-sky: var(--color-sky-400);
+  --chart-purple: var(--color-violet-500);
+  --chart-slate: var(--color-slate-400);
+  --panel-shadow: 0 2px 5px color-mix(in srgb, var(--color-ink) 3%, transparent);
+  --preview-shadow: 0 8px 30px color-mix(in srgb, var(--color-indigo-800) 13%, transparent);
+  --rescue-rings:
+    0 0 0 20px color-mix(in srgb, var(--color-on-primary) 5.5%, transparent),
+    0 0 0 43px color-mix(in srgb, var(--color-on-primary) 4.7%, transparent),
+    0 0 0 68px color-mix(in srgb, var(--color-on-primary) 4%, transparent);
 }
 
-.nav-current::before {
+[data-theme="light"] .desk {
+  --color-line: var(--color-slate-200);
+  --color-surface: color-mix(in srgb, var(--color-slate-50) 75%, var(--color-indigo-50));
+  --color-surface-low: var(--color-indigo-50);
+  --color-ink-muted: var(--color-slate-600);
+  --color-ink: var(--color-slate-900);
+  --color-primary: var(--color-indigo-600);
+  --text-color-primary: var(--color-indigo-600);
+  --color-on-primary-soft: var(--color-indigo-700);
+  --color-primary-soft: var(--color-indigo-100);
+  --background-color-on-primary-soft: var(--color-indigo-700);
+  --color-success-soft: var(--color-emerald-100);
+  --color-success: var(--color-emerald-700);
+  --color-warning-soft: var(--color-amber-100);
+  --color-on-warning-soft: var(--color-amber-800);
+}
+
+.desk-nav [aria-current]::after {
   content: "";
   position: absolute;
-  inset: 22% auto 22% 0;
-  width: 3px;
-  border-radius: 3px;
-  background: var(--text-color-primary);
+  inset: 0 15% auto;
+  height: 3px;
+  border-radius: 0 0 4px 4px;
+  background: currentColor;
+}
+
+@media (width < 48rem) {
+  .desk :is(input[type="text"], input[type="search"], input:not([type])) {
+    font-size: 16px;
+  }
+}
+
+@media (width >= 48rem) {
+  .desk-nav {
+    background-image: none !important;
+  }
+
+  .desk-nav [aria-current]::after {
+    inset: auto 8px 0;
+    border-radius: 4px 4px 0 0;
+  }
+}
+
+.desk-panel {
+  background-color: var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: 1rem;
+  box-shadow: var(--panel-shadow);
+}
+
+.desk-title {
+  font-size: clamp(1.55rem, 3vw, 2rem);
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -.04em;
+}
+
+.desk :is(button, a) {
+  transition: color 150ms, background-color 150ms, border-color 150ms, box-shadow 150ms;
+}
+
+.desk svg {
+  flex-shrink: 0;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -48,7 +116,7 @@
     animation: page-in 240ms ease-out;
   }
 
-  .nav-current::before {
+  .desk-nav [aria-current]::after {
     animation: nav-in 240ms ease-out;
   }
 
@@ -66,7 +134,7 @@
 }
 
 @keyframes nav-in {
-  from { transform: scaleY(0); }
+  from { transform: scaleX(0); }
 }
 
 /* A ring spreads from the pill, so a rescue is noticed across the room. */
