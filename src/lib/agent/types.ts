@@ -95,6 +95,10 @@ export interface AgentState {
   optedOut: boolean;
   outcome?: Outcome;
   turns: number;
+  /** Partial delivery choices are never actions awaiting consent. */
+  slotDraft?: { date?: string; slot?: Slot };
+  blockedConfirmations?: number;
+  lastAgentMessage?: string;
 }
 
 export interface LlmUsage {
@@ -118,6 +122,10 @@ export interface ExtractContext {
   reasonCode: ReasonCode;
   /** IST date, YYYY-MM-DD */
   today: string;
+  /** Masked dialogue only. No customer or shipment identifiers. */
+  lastAgentMessage?: string;
+  pendingRequest?: string;
+  missingAddressFields?: string[];
 }
 
 export interface AgentDeps {

@@ -13,7 +13,7 @@ function normalize(text: string) {
 
 const fixtureDir = join(process.cwd(), "tests/fixtures/samples");
 const sampleTurns = new Set<string>();
-for (const file of readdirSync(fixtureDir).filter(name => name.endsWith(".jsonl"))) {
+for (const file of readdirSync(fixtureDir).filter(name => name.startsWith("sample_") && name.endsWith(".jsonl"))) {
   for (const row of readFileSync(join(fixtureDir, file), "utf8").trim().split(/\r?\n/)) {
     const { customer_turns } = JSON.parse(row) as { customer_turns: string[] };
     for (const text of customer_turns) sampleTurns.add(normalize(text));

@@ -373,7 +373,7 @@ export function reattemptDoneText(
     case "en":
       return `All set! Your delivery is booked for ${when}. Thank you!`;
     case "hinglish":
-      return `Ho gaya! Aapki delivery ${when} ke liye book ho gayi hai. Dhanyavaad!`;
+      return `Ho gaya! Aapki delivery ${when} book ho gayi hai. Dhanyavaad!`;
     case "hi":
       return `हो गया! आपकी डिलीवरी ${when} के लिए बुक हो गई है। धन्यवाद!`;
     case "ta":
@@ -472,15 +472,15 @@ export function addressDoneText(
   const formatted = `${addr.line1}, ${addr.landmark}, ${addr.city} - ${addr.pincode}`;
   switch (lang) {
     case "en":
-      return `All set! Address updated to ${formatted}. We'll deliver your order soon.`;
+      return `All set! Address updated to ${formatted}. Your courier has the new address.`;
     case "hinglish":
-      return `Ho gaya! Address update ho gaya hai: ${formatted}. Hum jaldi delivery karenge.`;
+      return `Ho gaya! Address update ho gaya hai: ${formatted}. Courier ko naya address mil gaya hai.`;
     case "hi":
-      return `हो गया! पता अपडेट हो गया है: ${formatted}। हम जल्द ही डिलीवरी करेंगे।`;
+      return `हो गया! पता अपडेट हो गया है: ${formatted}। डिलीवरी करने वाले को नया पता मिल गया है।`;
     case "ta":
-      return `முடிந்தது! முகவரி புதுப்பிக்கப்பட்டது: ${formatted}. விரைவில் டெலிவரி செய்வோம்.`;
+      return `முடிந்தது! முகவரி புதுப்பிக்கப்பட்டது: ${formatted}. டெலிவரி செய்பவருக்குப் புதிய முகவரி கிடைத்துவிட்டது.`;
     case "kn":
-      return `ಆಯಿತು! ವಿಳಾಸ ನವೀಕರಿಸಲಾಗಿದೆ: ${formatted}. ಶೀಘ್ರದಲ್ಲೇ ಡೆಲಿವರಿ ಮಾಡುತ್ತೇವೆ.`;
+      return `ಆಯಿತು! ವಿಳಾಸ ನವೀಕರಿಸಲಾಗಿದೆ: ${formatted}. ಡೆಲಿವರಿ ಮಾಡುವವರಿಗೆ ಹೊಸ ವಿಳಾಸ ಸಿಕ್ಕಿದೆ.`;
   }
 }
 
@@ -653,6 +653,16 @@ export function noPromiseText(lang: Lang, _tone: Tone): string {
     case "kn":
       return `ಮರುಪಾವತಿ, ರಿಯಾಯಿತಿ ಅಥವಾ ಉಚಿತ ಡೆಲಿವರಿ ನೀಡಲು ನನಗೆ ಸಾಧ್ಯವಿಲ್ಲ. ಮತ್ತೆ ಡೆಲಿವರಿ ನಿಗದಿಪಡಿಸಲೇ ಅಥವಾ ಆರ್ಡರ್ ವಾಪಸ್ ಕಳುಹಿಸಲೇ?`;
   }
+}
+
+export function simpleConfirmationText(lang: Lang): string {
+  return {
+    en: "Should I go ahead, yes or no?",
+    hinglish: "Aage badhun, haan ya nahi?",
+    hi: "आगे बढ़ूँ, हाँ या नहीं?",
+    ta: "தொடரலாமா, ஆம் அல்லது இல்லை?",
+    kn: "ಮುಂದುವರಿಸಲೇ, ಹೌದು ಅಥವಾ ಇಲ್ಲ?",
+  }[lang];
 }
 
 export function unclearReaskText(lang: Lang, phase: Phase, _tone: Tone): string {
