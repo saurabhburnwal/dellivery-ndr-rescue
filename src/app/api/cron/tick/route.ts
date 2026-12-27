@@ -1,6 +1,7 @@
+import { toIstDateParts } from "@/lib/agent/policy";
 import { getEnv } from "@/lib/env";
 import { secretMatches } from "@/lib/crypto";
-import { runTick } from "@/lib/orchestrator";
+import { runMaintenanceTick, runTick } from "@/lib/orchestrator";
 import { api, errorResponse } from "../../_route";
 
 export const runtime = "nodejs";
@@ -11,5 +12,7 @@ export async function GET(request: Request) {
   if (!secret || !secretMatches(request.headers.get("authorization"), `Bearer ${secret}`)) {
     return errorResponse(401, "Unauthorized");
   }
-  return api(() => runTick());
+  const now = new Date();
+  const { hours } = toIstDateParts(now);
+  return api(() => hours >= 9 && hours < 21 ? runTick(now) : runMaintenanceTick(now));
 }

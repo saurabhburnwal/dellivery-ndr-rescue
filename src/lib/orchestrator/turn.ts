@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, lt } from "drizzle-orm";
+import { and, desc, eq, exists, gt, inArray, lt, sql } from "drizzle-orm";
 import {
   agentStep, createLlmExtractor, maskPII, writeFailedMessage,
   type AgentStepResult, type BrandConfig, type LlmUsage,
@@ -15,7 +15,7 @@ import { conversations, llmUsage, messages, type Conversation, type QueuedTurn }
 import { getEnv } from "../env";
 import { hasAddressDetails } from "../privacy";
 import { appendTimeline } from "../timeline";
-import type { TmsClient } from "../tms/client";
+import { TmsDeferred, type TmsClient } from "../tms/client";
 import { writeAction } from "../tms/journal";
 import { closeOpenCall, finished } from "../voice/calls";
 import { lockShipment, optOutOtherAttempts } from "./attempts";
@@ -103,6 +103,16 @@ async function runAgent(
     return result;
   } catch (error) {
     if (error instanceof Interrupted) return;
+    if (error instanceof TmsDeferred) {
+      // Persist two retries on this turn so another worker can resume it.
+      const db = getDb();
+      const retries = sql<number>`coalesce((${messages.queuedTurn}->>'pincodeRetries')::int, 0)`;
+      const [queued] = await db.update(messages).set({
+        queuedTurn: sql`jsonb_set(${messages.queuedTurn}, '{pincodeRetries}', to_jsonb(${retries} + 1))`,
+      }).where(and(eq(messages.id, message.id), lt(retries, 2),
+        exists(db.select().from(conversations).where(canAutomate(row))))).returning({ id: messages.id });
+      if (queued) return "deferred" as const;
+    }
     return {
       state: { ...row.agentState, phase: "handed_off", outcome: "handoff", pending: undefined },
       replies: [writeFailedMessage(row.lang)], actions: [],
@@ -132,6 +142,7 @@ export async function processTurn(row: Conversation, message: Message, deadline:
 
   const client = clientFor(decrypt(row.tmsKeyEnc), deadline);
   const result = await runAgent(row, message, client, brand, deadline);
+  if (result === "deferred") return;
   if (!result) return complete(row, message);
   await appendTimeline({ ...eventRef(row), type: "outcome_extracted", data: {
     phase: result.state.phase, outcome: result.state.outcome, actions: result.actions.map(a => a.type),

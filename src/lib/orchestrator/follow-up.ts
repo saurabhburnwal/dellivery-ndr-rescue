@@ -56,15 +56,21 @@ export async function sendReminderIfDue(conversationId: string, now: Date, manua
 }
 
 function handoffDue(now: Date) {
+  const { REMINDER_AFTER_MINUTES, VOICE_AFTER_MINUTES } = getEnv();
   // A late tick still gives the customer the full interval after the reminder.
-  const cutoff = new Date(+now - getEnv().VOICE_AFTER_MINUTES * 60_000);
+  const cutoff = new Date(+now - VOICE_AFTER_MINUTES * 60_000);
+  // A reply restarts both waits, but the single reminder has already been sent.
+  const quietCutoff = new Date(+cutoff - REMINDER_AFTER_MINUTES * 60_000);
   // Only the opening and reminder are unlinked agent messages. Compare their
   // IDs with customer messages so even a reply in the same millisecond counts.
-  return and(available, quietChat, lte(conversations.reminderSentAt, cutoff),
+  const unanswered = and(
     lte(conversations.lastCustomerAt, conversations.reminderSentAt),
     sql`(select ${messages.role} from ${messages} where ${messages.conversationId} = ${conversations.id}
          and ${messages.replyToId} is null and ${messages.role} in ('customer', 'agent')
          order by ${messages.id} desc limit 1) = 'agent'`);
+  const answered = and(lte(conversations.reminderSentAt, conversations.lastCustomerAt),
+    lte(conversations.lastCustomerAt, quietCutoff));
+  return and(available, quietChat, lte(conversations.reminderSentAt, cutoff), or(unanswered, answered));
 }
 
 async function handoffIfDue(id: string, now: Date) {

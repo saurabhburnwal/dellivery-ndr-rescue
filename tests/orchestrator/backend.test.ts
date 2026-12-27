@@ -606,8 +606,41 @@ describe("agent turns", () => {
 });
 
 describe("reminders and reporting", () => {
-  it("claims one reminder across ticks, starts one due browser call and polls ingest", async () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("schedules a tick every fifteen minutes around the clock", () => {
+    const config = JSON.parse(readFileSync("vercel.json", "utf8"));
+    expect(config.schedules["follow-up"].schedule).toBe("*/15 * * * *");
+  });
+
+  it("recovers queued messages and reconciles pending writes on an overnight cron tick", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-27T23:00:00+05:30") });
+    vi.stubEnv("CRON_SECRET", "cron");
+    vi.stubEnv("TMS_API_KEY", undefined);
+    const queued = await start();
+    const write = await startConversation({ awb, channel: "eval", tmsApiKey: randomUUID() });
+    await db.insert(messages).values({
+      conversationId: queued.conversationId, role: "customer", channel: "eval", text: "Evening",
+      queuedTurn: { takeoverVersion: 0, stop: false },
+    });
+    vi.mocked(agentStep).mockResolvedValueOnce({ state: initial, actions: [], replies: ["Which day?"] });
+    await db.insert(tmsWrites).values({
+      conversationId: write.conversationId, awb, action: "reattempt", payload: scheduled.body.next_attempt,
+      idempotencyKey: ndr.ndr_id + ":reattempt", attempts: 1, updatedAt: new Date(Date.now() - 121_000),
+    });
+    fetchMock.mockResolvedValueOnce(Response.json({ ...scheduled.body, awb }));
+    const response = await tick(new Request("https://app.test", { headers: { Authorization: "Bearer cron" } }));
+    expect(await response.json()).toEqual({ reminders: 0, voiceDue: [], ingested: 0 });
+    expect((await getConversationDetail(queued.conversationId)).messages.at(-1)?.text).toBe("Which day?");
+    expect(await db.select().from(tmsWrites)).toMatchObject([{ status: "ok", attempts: 2 }]);
+  });
+
+  it.each([
+    ["08:59", false], ["09:00", true], ["20:59", true], ["21:00", false],
+  ] as const)("polls at %s IST and limits only scheduled outreach to daytime", async (time, daytime) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(`2026-12-27T${time}:00+05:30`) });
     const { conversationId } = await startConversation({ awb, tmsApiKey, channel: "web" });
+    const waiting = await startConversation({ awb, tmsApiKey: randomUUID(), channel: "web" });
     const now = new Date();
     const contact = new Date(now.getTime() - 5 * 60_000);
     await db.update(conversations).set({ firstContactAt: contact });
@@ -616,10 +649,19 @@ describe("reminders and reporting", () => {
     expect((await Promise.all([reminder(), reminder()])).sort()).toEqual([false, true]);
     vi.stubEnv("CRON_SECRET", "cron");
     expect((await tick(new Request("https://app.test"))).status).toBe(401);
-    fetchMock.mockResolvedValueOnce(Response.json({ data: [], next_page: null }));
+    fetchMock.mockResolvedValueOnce(Response.json({ data: [ndrList.body.data[0]], next_page: null }));
     const response = await tick(new Request("https://app.test", { headers: { Authorization: "Bearer cron" } }));
-    expect(await response.json()).toEqual({ reminders: 0, voiceDue: [conversationId], ingested: 0 });
-    expect(fetchMock.mock.calls[1][0]).toContain("status=open");
+    expect(await response.json()).toEqual({
+      reminders: daytime ? 1 : 0, voiceDue: daytime ? [conversationId] : [], ingested: 1,
+    });
+    expect(fetchMock.mock.calls[2][0]).toContain("status=open");
+    if (!daytime) {
+      expect(await db.select().from(schema.voiceCalls)).toEqual([]);
+      expect((await getConversationDetail(waiting.conversationId)).conversation.reminderSentAt).toBeNull();
+      vi.stubEnv("TMS_API_KEY", undefined);
+      await tickIfDue();
+    }
+    expect((await getConversationDetail(waiting.conversationId)).conversation.reminderSentAt).toEqual(now);
     const detail = await getConversationDetail(conversationId);
     expect(detail.conversation.voiceCallAt).toBeInstanceOf(Date);
     expect(detail.conversation.agentState.reminderSent).toBe(true);
@@ -1113,6 +1155,48 @@ describe("turn leases and recovery", () => {
     expect(await db.select().from(tmsWrites)).toMatchObject([{ attempts: 2, status: "ok" }]);
   });
 
+  it("only looks up an uncertain booking after withdrawal, even across later ticks", async () => {
+    vi.stubEnv("TMS_API_KEY", undefined);
+    const { conversationId } = await start();
+    const booked = { ...shipment.body, awb };
+    const stale = { ...booked, status: "NDR" };
+    fetchMock.mockImplementation(async () => Response.json(stale));
+    expect((await send(conversationId)).status).toBe("handed_off");
+    expect((await send(conversationId, "Don't reschedule")).messages).toEqual([]);
+    await send(conversationId, "Thanks");
+    fetchMock.mockClear();
+
+    await runTick(new Date(Date.now() + 121_000));
+    expect(await db.select().from(tmsWrites)).toMatchObject([{ status: "unknown", attempts: 1 }]);
+    expect((await getConversationDetail(conversationId)).conversation.status).toBe("handed_off");
+    fetchMock.mockResolvedValueOnce(Response.json(booked));
+    await runTick(new Date(Date.now() + 242_000));
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      [`https://tms.test/v1/shipments/${awb}`, "GET"], [`https://tms.test/v1/shipments/${awb}`, "GET"],
+    ]);
+    expect(await db.select().from(tmsWrites)).toMatchObject([{ status: "ok", attempts: 1 }]);
+    expect(agentStep).toHaveBeenCalledOnce();
+  });
+
+  it("blocks a recovery POST if withdrawal arrives while waiting to send", async () => {
+    vi.stubEnv("TMS_API_KEY", undefined);
+    const { conversationId } = await start();
+    const write = TmsClient.prototype.write;
+    vi.spyOn(TmsClient.prototype, "write").mockResolvedValueOnce({ status: "unknown" })
+      .mockImplementationOnce(async function (this: TmsClient, ...args) {
+        const input = { conversationId, text: "Do not reschedule", channel: "eval" } as const;
+        await expect(handleCustomerMessage(input, Date.now())).rejects.toThrow("Conversation busy");
+        return write.apply(this, args);
+      });
+    await send(conversationId);
+    fetchMock.mockClear();
+    await runTick(new Date(Date.now() + 121_000));
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockResolvedValueOnce(Response.json({ ...shipment.body, awb }));
+    await runTick(new Date(Date.now() + 242_000));
+    expect(fetchMock.mock.calls.map(([, init]) => init?.method)).toEqual(["GET"]);
+  });
+
   it("blocks manual outreach before an opt-out POST returns, even when recovery must finish the write", async () => {
     vi.stubEnv("TMS_API_KEY", undefined);
     const { conversationId } = await start();
@@ -1261,7 +1345,7 @@ describe("browser calls and follow-up", () => {
     expect(await runTick(new Date(Date.now() + 600_000))).toMatchObject({ reminders: 0, voiceDue: [] });
   });
 
-  it("stops a ringing follow-up when the customer replies in chat and leaves the conversation open", async () => {
+  it("stops a ringing follow-up on reply and waits for silence before handing off", async () => {
     const { token, conversationId } = await startConversation({ awb, tmsApiKey, channel: "web" });
     await db.update(conversations).set({ firstContactAt: new Date(Date.now() - 300_000) });
     // Both are overdue, but the call must wait for a reply to the reminder.
@@ -1275,11 +1359,14 @@ describe("browser calls and follow-up", () => {
     });
     const context = { params: Promise.resolve({ token }) };
     await messageChat(request({ text: "Tomorrow evening" }), context);
-    await runTick(new Date(Date.now() + 600_000));
+    await runTick(new Date(Date.now() + 180_000));
     expect(await db.select().from(schema.voiceCalls)).toMatchObject([{ status: "ended" }]);
     const detail = await getConversationDetail(conversationId);
     expect(detail.conversation.status).toBe("awaiting_confirmation");
     expect(detail.timeline.filter(event => event.type === "handoff")).toHaveLength(0);
+    await runTick(new Date(Date.now() + 600_000));
+    expect((await getConversationDetail(conversationId)).conversation.status).toBe("no_reply");
+    expect(await db.select().from(schema.voiceCalls)).toHaveLength(1);
   });
 
   it("handles start, end, decline, ringing and accept and stores spoken messages with their channel", async () => {

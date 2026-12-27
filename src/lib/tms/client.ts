@@ -52,7 +52,8 @@ const pinSchema = z.looseObject({ serviceable: z.boolean() });
 function matches(shipment: z.infer<typeof writeResponseSchema>, action: WriteAction) {
   switch (action.type) {
     case "reattempt":
-      return shipment.next_attempt?.date === action.date && shipment.next_attempt.slot === action.slot;
+      return shipment.status === "REATTEMPT_SCHEDULED"
+        && shipment.next_attempt?.date === action.date && shipment.next_attempt.slot === action.slot;
     case "address":
       return shipment.address.line1 === action.line1 && shipment.address.city === action.city
         && shipment.address.pincode === action.pincode && shipment.address.landmark === action.landmark;
@@ -199,7 +200,10 @@ export class TmsClient {
     } catch (error) {
       if (!(error instanceof TmsError) || !error.retryable) throw error;
     }
+    return this.verifyWrite(awb, action);
+  }
 
+  async verifyWrite(awb: string, action: WriteAction): Promise<WriteResult> {
     // A lost reply does not mean the write failed. Require evidence of the
     // requested change on this shipment before confirming it to the customer.
     if (Date.now() >= this.deadline) return { status: "unknown" };

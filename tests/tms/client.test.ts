@@ -157,6 +157,14 @@ describe("TMS writes", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["NDR", "RTO_CONFIRMED"])("rejects a matching slot with status %s on both POST and GET", async status => {
+    const { client, fetchImpl } = setup();
+    fetchImpl.mockResolvedValueOnce(Response.json({ ...scheduled.body, status }))
+      .mockResolvedValueOnce(Response.json({ ...afterReattempt.body, status }));
+    expect(await client.write(awb, action, key)).toEqual({ status: "unknown" });
+    expect(fetchImpl.mock.calls.map(([, init]) => init?.method)).toEqual(["POST", "GET"]);
+  });
+
   it("accepts a replayed RTO_CONFIRMED without a shipment lookup", async () => {
     const { client, fetchImpl } = setup();
     fetchImpl.mockResolvedValueOnce(response({ ...returned, headers: { "idempotent-replay": "true" } }));
