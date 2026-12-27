@@ -50,7 +50,8 @@ All variables are optional at `next build` time (`src/lib/env.ts`); required key
 | `DATABASE_URL` | PostgreSQL connection string (`prepare: false` supports Neon poolers) | Required at runtime |
 | `GEMINI_API_KEY` | Google Gemini key for primary structured intent extraction | Optional (falls back to Groq, then keywords) |
 | `GROQ_API_KEY` | Groq key for secondary LLM fallback extraction | Optional (falls back to keywords) |
-| `SARVAM_API_KEY` | Sarvam AI key for Saaras speech-to-text and Bulbul text-to-speech | Optional (falls back to browser Web Speech APIs) |
+| `SARVAM_API_KEY` | Primary speech provider for Saaras transcription and Bulbul synthesis | Optional. Falls back to Gnani when available. |
+| `GNANI_API_KEY` | Gnani Vachana key for Prisma transcription and Timbre synthesis | Optional. Either key enables server speech. Browser calls fall back to Web Speech if neither provider is available. |
 | `TWILIO_ACCOUNT_SID` | Twilio account SID for outbound phone calls | Optional (needed only for Twilio calls) |
 | `TWILIO_AUTH_TOKEN` | Twilio auth token for placing calls and verifying webhook signatures | Optional (needed only for Twilio calls) |
 | `TWILIO_FROM_NUMBER` | Twilio caller number for outbound calls | Optional (needed only for Twilio calls) |
@@ -97,7 +98,7 @@ Before sending any TMS write, `src/lib/tms/journal.ts` commits `${ndrId}:${actio
 | M6: Judge evaluation HTTP hooks | Built, not yet verified live | `src/app/api/eval/conversations/route.ts`, `src/app/api/eval/conversations/[id]/messages/route.ts` | Run the two `curl` commands above with `EVAL_HOOKS_ENABLED=true` |
 | G1: Evaluation harness & ₹/rescue report | Verified offline (`--llm`: Built, not yet verified live) | `scripts/eval-harness.ts`, `src/lib/evaluation/replay.ts`, `src/lib/evaluation/score.ts` | Run `npm run eval` (offline) or `npm run eval -- --llm` |
 | G2: Per-brand configuration | Built, not yet verified live | `src/app/(ops)/console/brands/page.tsx`, `src/app/api/ops/brands/route.ts` | Edit tone, allowed actions, and languages on `/console/brands` |
-| Voice call (browser with Sarvam + Web Speech fallback) | Built, not yet verified live | `src/components/call/CallScreen.tsx`, `src/lib/voice/sarvam.ts`, `src/app/api/voice/stt/route.ts`, `src/app/api/voice/tts/route.ts` | Click **Ring the customer** on `/console/demo` or tap the phone icon in `/c/{token}` |
+| Voice call (Sarvam, then Gnani, then browser Web Speech) | Failover verified offline | `src/components/call/CallScreen.tsx`, `src/lib/voice/speech.ts`, `src/app/api/voice/stt/route.ts`, `src/app/api/voice/tts/route.ts` | Click **Ring the customer** on `/console/demo` or tap the phone icon in `/c/{token}` |
 | Voice call (Twilio outbound phone call) | Built, not yet verified live | `src/lib/voice/twilio.ts`, `src/lib/voice/twilio-flow.ts`, `src/app/api/voice/twilio/start/route.ts` | Configure Twilio + `DEMO_CALL_TO`, then click **Call my phone** on `/console/demo` |
 | Pincode check | Built, not yet verified live | `src/lib/agent/machine.ts`, `src/lib/tms/client.ts` | Create an `ADDRESS_ISSUE` demo, send a 5-digit or unserved pincode, watch `pincode_checked` |
 | Tamil / Hindi / Kannada script | Verified in local UI & tests | `src/lib/agent/templates.ts`, `src/lib/agent/keywords.ts`, `src/app/layout.tsx` | Pick Hindi, Tamil, or Kannada on `/console/demo` or switch script mid-chat |

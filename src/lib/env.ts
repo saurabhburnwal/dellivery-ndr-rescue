@@ -20,6 +20,7 @@ const schema = z.object({
   GEMINI_API_KEY: optional,
   GROQ_API_KEY: optional,
   SARVAM_API_KEY: optional,
+  GNANI_API_KEY: optional,
   TWILIO_ACCOUNT_SID: optional,
   TWILIO_AUTH_TOKEN: optional,
   TWILIO_FROM_NUMBER: optional,
@@ -40,6 +41,12 @@ export function getEnv() {
     Object.keys(schema.shape).map(key => [key, process.env[key] || undefined]),
   );
   return schema.parse(values);
+}
+
+export function speechKeys() {
+  const sarvam = process.env.SARVAM_API_KEY?.trim();
+  const gnani = process.env.GNANI_API_KEY?.trim();
+  return sarvam || gnani ? { sarvam, gnani } : undefined;
 }
 
 export function requireEnv(key: "TMS_BASE_URL" | "TMS_API_KEY" | "DATABASE_URL" | "SESSION_SECRET") {

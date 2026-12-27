@@ -1,10 +1,19 @@
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { getDb } from "../db";
 import { conversations as c, llmUsage } from "../db/schema";
+import { speechModels, type SpeechProvider } from "./provider";
 
 type Kind = "tts" | "stt";
-const sttPerMinute = 0.49;
-const ttsPerThousand = 2.00;
+const prices = {
+  sarvam: {
+    stt: (seconds: number) => seconds * 0.49 / 60,
+    tts: (characters: number) => characters * 2 / 1000,
+  },
+  gnani: {
+    stt: (seconds: number) => seconds * 20 / 3600,
+    tts: (characters: number) => characters * 18 / 10_000,
+  },
+};
 
 // The final spoken reply may be fetched after the turn closed the conversation.
 function eligible(id: string) {
@@ -14,12 +23,12 @@ function eligible(id: string) {
   ));
 }
 
-export async function voiceAvailable(conversationId: string) {
-  const [row] = await getDb().select({ id: c.id }).from(c).where(eligible(conversationId));
-  return !!row;
+export async function voiceConversation(conversationId: string) {
+  const [row] = await getDb().select({ lang: c.lang }).from(c).where(eligible(conversationId));
+  return row;
 }
 
-// Reserve every provider attempt, including a retry, in one conditional update.
+// One conditional update covers the request, including retries and failover.
 export async function checkBudget(id: string, kind: Kind, amount: number): Promise<boolean> {
   if (!Number.isFinite(amount) || amount <= 0 || !id.trim()) return false;
   if (kind === "tts" && (!Number.isInteger(amount) || amount > 2000)) return false;
@@ -32,10 +41,10 @@ export async function checkBudget(id: string, kind: Kind, amount: number): Promi
   return !!row;
 }
 
-export async function recordSpeechCost(conversationId: string, kind: Kind, amount: number) {
-  const cost = kind === "tts" ? amount * ttsPerThousand / 1000 : amount * sttPerMinute / 60;
+export async function recordSpeechCost(conversationId: string, kind: Kind, amount: number, provider: SpeechProvider) {
+  const cost = prices[provider][kind](amount);
   await getDb().insert(llmUsage).values({
-    conversationId, provider: "sarvam", model: kind === "tts" ? "bulbul:v4-flash" : "saaras:v4",
+    conversationId, provider, model: speechModels[provider][kind],
     inputTokens: 0, outputTokens: 0, costInr: String(cost),
   });
 }
