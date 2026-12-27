@@ -101,6 +101,15 @@ describe("address city", () => {
   );
 
   it.each([
+    ["Kaveri Nest near School, flat 4, 400013", "flat 4 Kaveri Nest", "School"],
+    ["MG Road near SBI, house 12, Mumbai 400013", "house 12 MG Road", "SBI"],
+    ["the rider went to the wrong lane, address is Kaveri Nest, near School, flat 4, 400013", "flat 4 Kaveri Nest", "School"],
+    ["12 MG Road near Shop 4, Block 3, 400013", "12 MG Road", "Shop 4, Block 3"],
+  ])("reads a house number given after the landmark — %s", async (text, line1, landmark) => {
+    expect(await pendingAfter(text)).toMatchObject({ line1, landmark, pincode: "400013" });
+  });
+
+  it.each([
     ["MG Road near SBI", "house", "MG Road"],
     ["MG Road SBI ke paas", "ghar", "MG Road"],
     ["एमजी रोड एसबीआई के पास", "मकान", "एमजी रोड"],

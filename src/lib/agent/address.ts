@@ -112,6 +112,7 @@ export function keepsOriginalAddress(raw: string, collecting: boolean) {
 }
 
 const unit = /\[HOUSE(?:_\d+)?\]|\b(?:flat|house|door|plot|office|room|kiosk|shop|unit|no\.?)\s*#?\s*[a-z]?\d/iu;
+const lateDoor = new RegExp("^(?:\\[HOUSE(?:_\\d+)?\\]|" + houseNumber.source + ")$", "iu");
 const pinLabel = /(?:\bpin(?:\s*code)?|पिन(?:\s*(?:कोड|नंबर))?|பின்(?:கோடு)?|ಪಿನ್(?:‌?\s*ಕೋಡ್)?)\s*(?:is|hai|है)?[\s:=-]*$/iu;
 
 export function pinDigits(value: string) {
@@ -164,7 +165,7 @@ function withoutIntroduction(value: string) {
   let body = clean(value);
   // Delivery history can itself mention a street. Start at the explicit
   // introduction to the new address, before looking for position markers.
-  body = body.replace(/^.*?[,;.!।]\s*(?=(?:(?:please|kindly|pls)\s+)?(?:update|change|use|new address|my address|building is|it is|it's|नया पता|सही पता|புதிய முகவரி|ಹೊಸ ವಿಳಾಸ)\s)/iu, "");
+  body = body.replace(/^.*?[,;.!।]\s*(?=(?:(?:please|kindly|pls)\s+)?(?:update|change|use|new address|my address|address is|building is|it is|it's|नया पता|सही पता|புதிய முகவரி|ಹೊಸ ವಿಳಾಸ)\s)/iu, "");
   while (openingYes.test(body)) body = clean(body.replace(openingYes, ""));
   body = body.replace(/^(?:(?:no|sorry|my bad|actually|wait|oops|forgot to add|maaf karna|माफ़ करना|सॉरी|மன்னிக்கவும்|ಕ್ಷಮಿಸಿ)[,.\s]+)+/iu, "")
     .replace(/^(?:(?:the|my) )?building(?: name)? is\s+/i, "")
@@ -356,6 +357,12 @@ export function parseAddress(text: string, { addressPhase, missing, scheduled }:
       line = body.slice(0, last);
       landmark = body.slice(last + 1);
     }
+  }
+  // "Kaveri Nest, near the school, flat 4" gives the door after the landmark.
+  const late = /^(.*\p{L}.*?),\s*([^,]*\p{Nd}[^,]*|\[HOUSE[^,]*)(,[\p{L}\p{M} ]+)?$/iu.exec(clean(landmark));
+  if (late && lateDoor.test(late[2]) && clean(line) && !unit.test(line) && !hasDestination(clean(line))) {
+    line = late[2] + " " + clean(withoutIntroduction(line));
+    landmark = late[1] + (late[3] ?? "");
   }
   if (landmark) {
     parts.landmark = cleanLandmark(landmark);
