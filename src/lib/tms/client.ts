@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { pauseBucket, takeToken } from "./bucket";
+import { defaultPriority, pauseBucket, takeToken, TmsDeferred, type Priority } from "./bucket";
 import {
   ndrSchema, shipmentSchema, writeResponseSchema,
   type NdrEvent, type Shipment, type WriteAction, type WriteResult,
@@ -8,7 +8,11 @@ import {
 
 const maxAttempts = 6;
 export const requestDeadline = () => Date.now() + 90_000;
+export const tmsKeyHash = (key: string) => createHash("sha256").update(key).digest("hex");
 
+export { TmsDeferred };
+
+type RequestBudget = { remaining: number };
 type Sleep = (ms: number) => Promise<void>;
 type OnAttempt = (attempt: number, previousError?: string) => Promise<void>;
 type Options = {
@@ -17,6 +21,7 @@ type Options = {
   fetchImpl?: typeof fetch;
   sleep?: Sleep;
   deadline?: number; // absolute UTC milliseconds, shared across the whole turn
+  priority?: Priority;
 };
 
 export class TmsError extends Error {
@@ -61,17 +66,21 @@ function matches(shipment: Shipment, action: WriteAction) {
 
 export class TmsClient {
   private readonly base: string;
-  private readonly bucket: string;
+  readonly keyHash: string;
+  private readonly priority: Priority;
   private readonly fetchImpl: typeof fetch;
   private readonly sleep: Sleep;
   private readonly deadline: number;
   readonly #apiKey: string;
 
-  constructor({ baseUrl, apiKey, fetchImpl = fetch, sleep, deadline = requestDeadline() }: Options) {
+  constructor({
+    baseUrl, apiKey, fetchImpl = fetch, sleep, deadline = requestDeadline(), priority,
+  }: Options) {
     this.deadline = deadline;
     this.base = baseUrl.replace(/\/+$/, "") + "/v1";
     this.#apiKey = apiKey;
-    this.bucket = createHash("sha256").update(apiKey).digest("hex");
+    this.keyHash = tmsKeyHash(apiKey);
+    this.priority = priority ?? defaultPriority(this.keyHash);
     this.fetchImpl = fetchImpl;
     this.sleep = sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
   }
@@ -93,6 +102,7 @@ export class TmsClient {
     schema: z.ZodType<T>,
     post?: { body: object; key: string; onAttempt?: OnAttempt; onReplay?: () => void },
     attempts = maxAttempts,
+    budget?: RequestBudget,
   ): Promise<T> {
     const headers: Record<string, string> = { Authorization: `Bearer ${this.#apiKey}` };
     if (post) {
@@ -105,11 +115,15 @@ export class TmsClient {
     for (let attempt = 1; ; attempt++) {
       this.remaining();
       let delay;
-      while ((delay = await takeToken(this.bucket)) > 0) await this.wait(delay);
+      while ((delay = await takeToken(this.keyHash, this.priority)) > 0) {
+        if (this.priority === "background") throw new TmsDeferred();
+        await this.wait(delay);
+      }
       this.remaining();
       await post?.onAttempt?.(attempt, previousError);
       let retryAfter = 0;
       const signal = AbortSignal.timeout(Math.min(10_000, this.remaining()));
+      if (budget) budget.remaining--;
       try {
         const response = await this.fetchImpl(this.base + path, {
           method: post ? "POST" : "GET", headers, body, signal, cache: "no-store", redirect: "error",
@@ -126,8 +140,9 @@ export class TmsClient {
       } catch (cause) {
         const error = cause instanceof TmsError ? cause
           : new TmsError(0, signal.aborted ? "TIMEOUT" : "NETWORK");
-        if (error.status === 429) await pauseBucket(this.bucket, Math.max(0, retryAfter));
-        if (!error.retryable || attempt >= attempts) throw error;
+        if (error.status === 429) await pauseBucket(this.keyHash, Math.max(0, retryAfter));
+        if (error.retryable && this.priority === "background") throw new TmsDeferred();
+        if (!error.retryable || attempt >= attempts || budget?.remaining === 0) throw error;
         previousError = error.code;
         const backoff = Math.min(8000, 500 * 2 ** (attempt - 1)) + Math.floor(Math.random() * 250);
         await this.wait(Math.max(retryAfter, backoff));
@@ -135,13 +150,16 @@ export class TmsClient {
     }
   }
 
-  async listNdr(q: { status?: "open" | "closed"; page?: number; perPage?: number; awb?: string }) {
+  async listNdr(
+    q: { status?: "open" | "closed"; page?: number; perPage?: number; awb?: string },
+    budget?: RequestBudget,
+  ) {
     const query = new URLSearchParams();
     if (q.status) query.set("status", q.status);
     if (q.page !== undefined) query.set("page", String(q.page));
     if (q.perPage !== undefined) query.set("per_page", String(q.perPage));
     if (q.awb !== undefined) query.set("awb", q.awb);
-    const page = await this.request(`/ndr?${query}`, pageSchema);
+    const page = await this.request(`/ndr?${query}`, pageSchema, undefined, maxAttempts, budget);
     return { items: page.data, nextPage: page.next_page };
   }
 
@@ -175,7 +193,10 @@ export class TmsClient {
     // A lost reply does not mean the write failed. Require evidence of the
     // requested change on this shipment before confirming it to the customer.
     if (Date.now() >= this.deadline) return { status: "unknown" };
-    const shipment = await this.getShipment(awb, 1).catch(() => null);
+    const shipment = await this.getShipment(awb, 1).catch(error => {
+      if (error instanceof TmsDeferred) throw error;
+      return null;
+    });
     if (shipment?.awb === awb && matches(shipment, action)) return { status: "ok", shipment };
     return { status: "unknown" };
   }

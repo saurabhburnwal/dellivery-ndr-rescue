@@ -4,7 +4,7 @@ import {
   openingMessage, reminderMessage, type BrandConfig, type Lang, type ReasonCode, type Slot,
 } from "./agent";
 import { contactFilter } from "./chat-view";
-import { conversationIdFor, encrypt } from "./crypto";
+import { conversationIdFor, decrypt, encrypt } from "./crypto";
 import { getDb, type Database } from "./db";
 import {
   brandConfigs, conversations, jobClaims, llmUsage, messages, tmsWrites, voiceCalls,
@@ -14,7 +14,8 @@ import { getEnv, requireEnv } from "./env";
 import { appendTimeline, listTimeline } from "./timeline";
 import { NotFoundError, TakeoverRequiredError } from "./db/lease";
 import { statusFor } from "./db/lifecycle";
-import { requestDeadline } from "./tms/client";
+import { checkBackgroundKeys, withBackgroundTms, type Priority } from "./tms/bucket";
+import { requestDeadline, TmsClient, TmsDeferred, TmsError, tmsKeyHash } from "./tms/client";
 import { reconcileWrites } from "./tms/journal";
 import { browserCall, closeOpenCall, expired, incoming, runCalls } from "./voice/calls";
 import type { NdrEvent } from "./tms/types";
@@ -131,7 +132,23 @@ export async function sendReminderIfDue(conversationId: string, now: Date, manua
   });
 }
 
-export async function runTick(now = new Date(), deadline = requestDeadline()) {
+export function runTick(now = new Date(), deadline = requestDeadline()) {
+  return withBackgroundTms(() => tick(now, deadline));
+}
+
+async function resumeWhenReady(deadline: number) {
+  // The turn handler treats a failed pincode check as a handoff. Leave work
+  // queued before taking a lease if its key is already paused or reserved.
+  const pending = await getDb().select({ key: conversations.tmsKeyEnc }).from(messages)
+    .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+    .where(isNotNull(messages.queuedTurn)).groupBy(conversations.id)
+    .orderBy(sql`min(${messages.id})`).limit(28);
+  if (!pending.length) return;
+  const keys = new Set(pending.map(({ key }) => tmsKeyHash(decrypt(key))));
+  if (await checkBackgroundKeys([...keys])) await resumeTurns(deadline);
+}
+
+async function tick(now: Date, deadline: number) {
   const db = getDb();
   const due = await db.select({ id: conversations.id }).from(conversations).where(reminderDue(now));
   let reminders = 0;
@@ -140,10 +157,16 @@ export async function runTick(now = new Date(), deadline = requestDeadline()) {
     if (await sendReminderIfDue(id, now)) reminders++;
   }
   const voiceDue = await runCalls(now, deadline);
-  await resumeTurns(deadline);
-  await reconcileWrites(now, deadline);
-  const ingested = getEnv().TMS_API_KEY && Date.now() < deadline
-    ? (await ingestOpenNdrs(ingestCap, deadline)).started : 0;
+  let ingested = 0;
+  try {
+    await resumeWhenReady(deadline);
+    const writes = await reconcileWrites(now, deadline);
+    if (writes === "done" && getEnv().TMS_API_KEY && Date.now() < deadline) {
+      ingested = (await ingestOpenNdrs(ingestCap, deadline)).started;
+    }
+  } catch (error) {
+    if (!(error instanceof TmsDeferred)) throw error;
+  }
   return { reminders, voiceDue, ingested };
 }
 
@@ -227,21 +250,15 @@ type Filters = { status?: ConversationStatus; reason?: ReasonCode; brand?: strin
 export async function listConversations({ status, reason, brand, lang, q }: Filters = {}) {
   const search = q && `%${q}%`;
   const db = getDb();
-  // Use the same message order as the thread, including when timestamps tie.
-  const latest = db.select({
-    role: messages.role, text: messages.text, createdAt: messages.createdAt,
-  }).from(messages).where(eq(messages.conversationId, conversations.id))
-    .orderBy(desc(messages.id)).limit(1).as("latest");
-  const rows = await db.select({
-    id: conversations.id, awb: conversations.awb, ndrId: conversations.ndrId,
-    reasonCode: conversations.reasonCode, brand: conversations.brand, lang: conversations.lang,
-    status: conversations.status, outcome: conversations.outcome, channel: conversations.channel,
-    humanTakeover: conversations.humanTakeover, createdAt: conversations.createdAt,
-    firstContactAt: conversations.firstContactAt, lastCustomerAt: conversations.lastCustomerAt,
-    resolvedAt: conversations.resolvedAt, customerName: sql<string>`${conversations.ndr}->'customer'->>'name'`,
-    phone: sql<string>`${conversations.ndr}->'customer'->>'phone'`,
-    lastMessage: { role: latest.role, text: latest.text, createdAt: latest.createdAt },
-  }).from(conversations).leftJoinLateral(latest, sql`true`).where(and(
+  // Keep creation order within each priority. Limit IDs before looking up
+  // message previews or extracting customer details from the NDR snapshots.
+  const order = [
+    desc(sql`(${conversations.humanTakeover} or ${conversations.status} = 'handed_off')`),
+    desc(conversations.createdAt), asc(conversations.id),
+  ];
+  const queue = db.select({
+    id: conversations.id, total: sql<number>`(count(*) over ())::int`.as("total"),
+  }).from(conversations).where(and(
     status ? eq(conversations.status, status) : undefined,
     reason ? eq(conversations.reasonCode, reason) : undefined,
     brand ? eq(conversations.brand, brand) : undefined,
@@ -250,13 +267,33 @@ export async function listConversations({ status, reason, brand, lang, q }: Filt
       ilike(conversations.awb, search), ilike(conversations.ndrId, search), ilike(conversations.brand, search),
       ilike(sql`${conversations.ndr}->'customer'->>'name'`, search),
     ) : undefined,
-  )).orderBy(desc(conversations.createdAt), asc(conversations.id));
-  return rows.map(({ phone, lastMessage, ...row }) => {
+  )).orderBy(...order).limit(100).as("queue");
+  // Use the same message order as the thread, including when timestamps tie.
+  const latest = db.select({
+    role: messages.role, text: messages.text, createdAt: messages.createdAt,
+  }).from(messages).where(eq(messages.conversationId, conversations.id))
+    .orderBy(desc(messages.id)).limit(1).as("latest");
+  const rows = await db.select({
+    total: queue.total,
+    row: {
+      id: conversations.id, awb: conversations.awb, ndrId: conversations.ndrId,
+      reasonCode: conversations.reasonCode, brand: conversations.brand, lang: conversations.lang,
+      status: conversations.status, outcome: conversations.outcome, channel: conversations.channel,
+      humanTakeover: conversations.humanTakeover, createdAt: conversations.createdAt,
+      firstContactAt: conversations.firstContactAt, lastCustomerAt: conversations.lastCustomerAt,
+      resolvedAt: conversations.resolvedAt, customerName: sql<string>`${conversations.ndr}->'customer'->>'name'`,
+    },
+    phone: sql<string>`${conversations.ndr}->'customer'->>'phone'`,
+    lastMessage: { role: latest.role, text: latest.text, createdAt: latest.createdAt },
+  }).from(queue).innerJoin(conversations, eq(queue.id, conversations.id))
+    .leftJoinLateral(latest, sql`true`).orderBy(...order);
+  const items = rows.map(({ row, phone, lastMessage }) => {
     if (!lastMessage) return { ...row, lastMessage: null };
     const filter = contactFilter({ name: row.customerName, phone });
     const text = Array.from(filter(lastMessage.text)).slice(0, 80).join("");
     return { ...row, lastMessage: { ...lastMessage, text } };
   });
+  return { conversations: items, total: rows[0]?.total ?? 0 };
 }
 
 export async function getConversationDetail(conversationId: string) {
@@ -358,17 +395,37 @@ export async function startDemoNdr(input: { reason_code: ReasonCode; language: L
 }
 
 const ingestCap = 10;
-export async function ingestOpenNdrs(limit = ingestCap, deadline = requestDeadline()) {
+export async function ingestOpenNdrs(limit = ingestCap, deadline = requestDeadline(), priority: Priority = "background") {
   const apiKey = requireEnv("TMS_API_KEY");
-  const client = clientFor(apiKey, deadline);
+  const client = new TmsClient({ baseUrl: requireEnv("TMS_BASE_URL"), apiKey, deadline, priority });
+  const db = getDb();
   const cap = Math.min(limit, ingestCap);
+  const budget = { remaining: 3 }; // Includes HTTP retries during manual ingest.
+  const name = `ingest:${client.keyHash}`;
+  const [cursor] = await db.select({ nextPage: jobClaims.nextPage }).from(jobClaims).where(eq(jobClaims.name, name));
+  let older = Math.max(2, cursor?.nextPage ?? 2);
   let started = 0;
-  let page: number | null = 1;
-  while (page !== null && started < cap && Date.now() < deadline) {
-    const { items, nextPage } = await client.listNdr({ status: "open", page, perPage: 50 });
-    if (!items.length) break;
+  let page = 1;
+  while (budget.remaining > 0 && started < cap && Date.now() < deadline) {
+    let result;
+    try {
+      result = await client.listNdr({ status: "open", page, perPage: 50 }, budget);
+    } catch (error) {
+      if (error instanceof TmsDeferred) break;
+      // A shrinking feed can invalidate a previously valid page.
+      if (page > 2 && error instanceof TmsError && [400, 404].includes(error.status)) {
+        older = 2;
+        break;
+      }
+      throw error;
+    }
+    const { items, nextPage } = result;
+    if (!items.length) {
+      older = 2;
+      break;
+    }
     const ids = items.map(ndr => conversationIdFor(ndr.awb, apiKey));
-    const known = await getDb().select({ id: conversations.id }).from(conversations)
+    const known = await db.select({ id: conversations.id }).from(conversations)
       .where(inArray(conversations.id, ids));
     const existing = new Set(known.map(row => row.id));
     for (const [i, ndr] of items.entries()) {
@@ -376,8 +433,21 @@ export async function ingestOpenNdrs(limit = ingestCap, deadline = requestDeadli
       if (await startFromSnapshot(ndr, apiKey, "web")) started++;
       if (started >= cap || Date.now() >= deadline) break;
     }
-    if (nextPage === null || nextPage <= page) break;
-    page = nextPage;
+    // Revisit a partially consumed page. Known IDs let the next tick continue.
+    if (started >= cap || Date.now() >= deadline) break;
+    if (nextPage === null || nextPage <= page) {
+      older = 2;
+      break;
+    }
+    older = page === 1 ? Math.max(older, nextPage) : nextPage;
+    page = older;
+  }
+  if (older !== (cursor?.nextPage ?? 2)) {
+    // An overlapping ops poll or tick may already have advanced this cursor.
+    await db.insert(jobClaims).values({ name, nextPage: older }).onConflictDoUpdate({
+      target: jobClaims.name, set: { nextPage: older, claimedAt: sql`now()` },
+      setWhere: sql`${jobClaims.nextPage} is not distinct from ${cursor?.nextPage ?? null}`,
+    });
   }
   return { started };
 }

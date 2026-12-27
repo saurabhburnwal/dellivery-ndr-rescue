@@ -8,5 +8,5 @@ export const maxDuration = 120;
 
 export async function POST(request: NextRequest) {
   const deadline = requestDeadline();
-  return ops(request, () => ingestOpenNdrs(undefined, deadline));
+  return ops(request, () => ingestOpenNdrs(undefined, deadline, "interactive"));
 }

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TmsClient, TmsError } from "@/lib/tms/client";
+import { TmsClient, TmsDeferred, TmsError } from "@/lib/tms/client";
 import ndrList from "../fixtures/tms/ndr_list.json";
 import ndrByAwb from "../fixtures/tms/ndr_by_awb.json";
 import scheduled from "../fixtures/tms/reattempt_ok.json";
@@ -67,21 +67,45 @@ describe("TMS reads", () => {
     expect(sleep.mock.calls).toEqual([[7000]]);
   });
 
-  it("shares 28 tokens per minute across instances of each key", async () => {
+  it("shares a fixed clock minute across local clients and resets at :00", async () => {
     vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-27T12:00:15.250Z"));
     const a = setup();
     const b = setup(a.apiKey);
     const c = setup();
     for (const test of [a, b, c]) test.fetchImpl.mockImplementation(async () => response(pin));
-    for (let n = 0; n < 28; n++) await a.client.checkPincode("400013");
+    for (let n = 0; n < 28; n++) {
+      await a.client.checkPincode("400013");
+      vi.advanceTimersByTime(1_000);
+    }
     await b.client.checkPincode("400013");
     await c.client.checkPincode("400013");
     expect(a.sleep).not.toHaveBeenCalled();
-    expect(b.sleep).toHaveBeenCalledWith(Math.ceil(60_000 / 28));
+    expect(b.sleep.mock.calls).toEqual([[16_750]]);
     expect(c.sleep).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(60_000);
+    expect(new Date().toISOString()).toBe("2026-12-27T12:01:00.000Z");
     await b.client.checkPincode("400013");
     expect(b.sleep).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the local reserve and yields to an active pause without sleeping", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-27T12:00:59Z"));
+    const { apiKey, client, fetchImpl, sleep } = setup();
+    const background = new TmsClient({ baseUrl: "https://tms.test", apiKey, fetchImpl, sleep, priority: "background" });
+    fetchImpl.mockImplementation(async () => response(pin));
+    for (let i = 0; i < 12; i++) await background.checkPincode("400013");
+    await expect(background.checkPincode("400013")).rejects.toBeInstanceOf(TmsDeferred);
+    await client.checkPincode("400013");
+    vi.advanceTimersByTime(1000);
+    fetchImpl.mockResolvedValueOnce(new Response(null, { status: 429, headers: { "Retry-After": "5" } }));
+    await expect(background.checkPincode("400013")).rejects.toBeInstanceOf(TmsDeferred);
+    vi.advanceTimersByTime(4999);
+    await expect(background.checkPincode("400013")).rejects.toBeInstanceOf(TmsDeferred);
+    vi.advanceTimersByTime(1);
+    await background.checkPincode("400013");
+    expect(sleep).not.toHaveBeenCalled();
+    expect(fetchImpl).toHaveBeenCalledTimes(15);
   });
 
   it("uses a new 10-second timeout signal on each attempt", async () => {

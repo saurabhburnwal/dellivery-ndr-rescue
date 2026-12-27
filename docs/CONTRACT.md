@@ -51,8 +51,8 @@ Files: `src/lib/env.ts`, `src/lib/db/**`, `drizzle.config.ts`, `drizzle/**`, `sr
 
 ```ts
 export class TmsClient {
-  constructor(opts: { baseUrl: string; apiKey: string; fetchImpl?: typeof fetch; sleep?: (ms: number) => Promise<void> });
-  listNdr(q: { status?: 'open' | 'closed'; page?: number; perPage?: number; awb?: string }): Promise<{ items: NdrEvent[]; nextPage: number | null }>;
+  constructor(opts: { baseUrl: string; apiKey: string; fetchImpl?: typeof fetch; sleep?: (ms: number) => Promise<void>; deadline?: number; priority?: 'interactive' | 'background' });
+  listNdr(q: { status?: 'open' | 'closed'; page?: number; perPage?: number; awb?: string }, budget?: { remaining: number }): Promise<{ items: NdrEvent[]; nextPage: number | null }>;
   getNdrByAwb(awb: string): Promise<NdrEvent | null>;
   getShipment(awb: string): Promise<Shipment>;
   checkPincode(pincode: string): Promise<{ serviceable: boolean; raw: unknown }>;
@@ -62,8 +62,8 @@ export class TmsClient {
 }
 ```
 
-- A rate limiter is kept per API key: an in-process token bucket at 28 requests per minute, shared across instances of that key. On a 429, wait `Retry-After` seconds.
-- Retry on 5xx, 429, network errors and timeouts (10 s per request). Make at most 6 attempts, with backoff of `min(8000, 500 * 2^n)` plus jitter.
+- Each API key has 28 requests per fixed database clock minute across instances, with a local fallback. A 429 pauses the key for `Retry-After`, even across a minute boundary.
+- Customer, demo, eval and ops requests can use all 28. They retry on 5xx, 429, network errors and timeouts (10 s per request). Make at most 6 attempts, with backoff of `min(8000, 500 * 2^n)` plus jitter. Background requests leave 16 available and defer to a later tick instead of waiting for quota, a pause or a retry.
 - A write sends the **same** `Idempotency-Key` on every retry. If the result is still unknown after the retries, call `getShipment` to verify, and return `{ status: 'unknown' }` if it can't be confirmed.
 - Idempotency key format: `${ndrId}:${actionType}`. Record it in table `tms_writes` before the first send.
 - Never log the API key or customer phone numbers.
@@ -78,6 +78,7 @@ export class TmsClient {
 - `messages`: id, conversation_id, role (`customer | agent | ops | system`), text, channel, created_at.
 - `timeline_events`: id, awb, conversation_id, type, data (jsonb), created_at. Types are: `ndr_received, message_sent, message_received, outcome_extracted, pincode_checked, tms_write_attempt, tms_write_ok, tms_write_retry, tms_write_unknown, tms_write_failed, reminder_sent, voice_call_started, voice_call_ended, handoff, takeover_on, takeover_off, opt_out`.
 - `tms_writes`: idempotency_key (pk), awb, action, payload (jsonb), status (`pending | ok | unknown | failed`), attempts, last_error, created_at, updated_at.
+- `tms_buckets` stores the remaining requests, clock minute and pause for each key hash. The ingest job in `job_claims` stores the next older page in `next_page` per key hash.
 - `brand_configs` (G2): brand (pk), tone (`friendly | formal`), allowed_actions (text[]), languages (text[]), updated_at.
 - `llm_usage`: id, conversation_id, provider, model, input_tokens, output_tokens, cost_inr (numeric), created_at.
 - `voice_calls`: id, conversation_id, kind (`browser | twilio`), status, twilio_sid, started_at, ended_at.
@@ -103,17 +104,17 @@ sendReminderIfDue(conversationId: string, now: Date): Promise<boolean>;
   - `GET /api/chat/{token}` returns `{conversation, messages}`.
   - `POST /api/chat/{token}` takes `{text}` and returns `{messages}`.
 - Ops (session cookie required):
-  - `GET /api/ops/conversations?status=&reason=&brand=&lang=&q=` lists conversations.
+  - `GET /api/ops/conversations?status=&reason=&brand=&lang=&q=` returns `{conversations, total}`. Filters and search apply before the 100-row limit. The total counts all matches. Handed-off conversations and human takeovers come first, with newest creation time first within each group.
   - `GET /api/ops/conversations/{id}` returns `{conversation, messages, timeline}`.
   - `POST /api/ops/conversations/{id}/takeover` takes `{on}`.
   - `POST /api/ops/conversations/{id}/messages` takes `{text}`.
   - `GET /api/ops/metrics` returns `{contacted, resolved, rescuedPct, medianMinutesToResolve, costPerRescueInr, byStatus, byReason}`.
   - `POST /api/ops/demo-ndr` takes `{reason_code, language}`, creates a sandbox NDR, starts its conversation and returns `{conversationId, chatUrl}`.
-  - `POST /api/ops/ingest` polls open NDRs and starts conversations, capped per call.
+  - `POST /api/ops/ingest` uses interactive priority. Both manual and scheduled ingest make at most three page requests and start at most ten conversations per run. They read page 1 first, then resume older pages from the shared cursor and wrap to page 2 at the end.
   - `GET|PUT /api/ops/brands` reads and edits brand settings.
 - `POST /api/auth/login` and `POST /api/auth/logout` use credentials from `OPS_USERS`; the session is a signed cookie made with `jose`.
 - `POST /api/webhooks/tms` handles `ndr.created` and starts a conversation.
-- `GET /api/cron/tick` requires `Authorization: Bearer CRON_SECRET`. It sends due reminders, starts due voice calls and polls ingest.
+- `GET /api/cron/tick` requires `Authorization: Bearer CRON_SECRET`. It sends due reminders, starts due voice calls, resumes queued turns and reconciles unsettled writes before ingest. Chat and console polling schedule due ticks with `after()`.
 
 ## Area B: agent (owner: agy)
 

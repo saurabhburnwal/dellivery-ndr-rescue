@@ -121,6 +121,7 @@ export const loginFailures = pgTable("login_failures", {
 export const jobClaims = pgTable("job_claims", {
   name: text("name").primaryKey(),
   claimedAt: time("claimed_at").notNull().defaultNow(),
+  nextPage: integer("next_page"),
 });
 
 export const brandTone = pgEnum("brand_tone", ["friendly", "formal"]);
