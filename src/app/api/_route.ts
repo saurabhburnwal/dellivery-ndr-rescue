@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { isOpsUser } from "@/lib/auth";
-import { NotFoundError } from "@/lib/orchestrator";
+import { ConversationBusyError, NotFoundError, TakeoverRequiredError } from "@/lib/db/lease";
 import { TmsError } from "@/lib/tms/client";
 
 export type IdContext = { params: Promise<{ id: string }> };
@@ -31,6 +31,11 @@ export async function api(work: () => Promise<unknown>) {
   } catch (error) {
     if (error instanceof InvalidRequest) return errorResponse(400, "Invalid request");
     if (error instanceof NotFoundError) return errorResponse(404, "Not found");
+    if (error instanceof ConversationBusyError) {
+      if (error.channel === "eval") return errorResponse(503, error.message);
+      return Response.json({ error: error.message, retryable: true }, { status: 409 });
+    }
+    if (error instanceof TakeoverRequiredError) return errorResponse(409, "Take over before replying.");
     if (error instanceof TmsError) return errorResponse(error.retryable ? 502 : error.status, error.code);
     // Database and provider errors can contain query parameters or customer data.
     return errorResponse(500, "Internal server error");

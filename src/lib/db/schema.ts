@@ -1,5 +1,6 @@
+import { sql } from "drizzle-orm";
 import {
-  boolean, doublePrecision, index, integer, jsonb, numeric, pgEnum, pgTable, serial, text, timestamp,
+  boolean, doublePrecision, index, integer, jsonb, numeric, pgEnum, pgTable, serial, text, timestamp, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import type { AgentState, Lang, Outcome, ReasonCode, TmsAction } from "@/lib/agent/types";
 import type { NdrEvent } from "@/lib/tms/types";
@@ -26,8 +27,10 @@ export const conversations = pgTable("conversations", {
   lang: text("lang").$type<Lang>().notNull(),
   status: conversationStatus("status").notNull().default("active"),
   outcome: text("outcome").$type<Outcome>(),
+  optedOut: boolean("opted_out").notNull().default(false),
   agentState: jsonb("agent_state").$type<AgentState>().notNull(),
   humanTakeover: boolean("human_takeover").notNull().default(false),
+  takeoverVersion: integer("takeover_version").notNull().default(0),
   channel: channel("channel").notNull(),
   ndr: jsonb("ndr").$type<NdrEvent>().notNull(),
   createdAt: createdAt(),
@@ -50,14 +53,24 @@ export type Conversation = typeof conversations.$inferSelect;
 
 const conversationId = () => text("conversation_id").notNull().references(() => conversations.id);
 export const messageRole = pgEnum("message_role", ["customer", "agent", "ops", "system"]);
+// Only unprocessed customer messages carry a turn. Clearing it and saving
+// linked replies in one transaction makes even an empty response replayable.
+export type QueuedTurn = { takeoverVersion: number; pendingId?: string; stop: boolean };
 export const messages = pgTable("messages", {
   id: serial("id").primaryKey(),
   conversationId: conversationId(),
   role: messageRole("role").notNull(),
+  clientId: uuid("client_id"),
+  queuedTurn: jsonb("queued_turn").$type<QueuedTurn>(),
+  replyToId: integer("reply_to_id"),
   text: text("text").notNull(),
   channel: channel("channel").notNull(),
   createdAt: createdAt(),
-}, table => [index("messages_conversation_idx").on(table.conversationId, table.id)]);
+}, table => [
+  index("messages_conversation_idx").on(table.conversationId, table.id),
+  uniqueIndex("messages_conversation_client_idx").on(table.conversationId, table.clientId),
+  index("messages_queued_idx").on(table.id).where(sql`${table.queuedTurn} is not null`),
+]);
 
 export const eventType = pgEnum("event_type", [
   "ndr_received", "message_sent", "message_received", "outcome_extracted", "pincode_checked",
@@ -82,6 +95,7 @@ export const tmsWrites = pgTable("tms_writes", {
   conversationId: text("conversation_id").references(() => conversations.id),
   awb: text("awb").notNull(),
   action: text("action").$type<TmsAction["type"]>().notNull(),
+  takeoverVersion: integer("takeover_version").notNull().default(0),
   payload: jsonb("payload").$type<Omit<TmsAction, "type">>().notNull(),
   status: writeStatus("status").notNull().default("pending"),
   attempts: integer("attempts").notNull().default(0),
@@ -138,6 +152,8 @@ export const voiceCalls = pgTable("voice_calls", {
   twilioSid: text("twilio_sid"),
   followUp: boolean("follow_up").notNull().default(false),
   startedAt: time("started_at").notNull().defaultNow(),
+  heartbeatAt: time("heartbeat_at"),
+  acceptedAt: time("accepted_at"),
   endedAt: time("ended_at"),
 }, table => [
   index("voice_calls_conversation_idx").on(table.conversationId),

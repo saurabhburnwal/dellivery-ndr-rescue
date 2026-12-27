@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Lang } from "../agent";
 import { getDb } from "../db";
 import { conversations } from "../db/schema";
@@ -53,13 +53,22 @@ export async function twilioCallback(request: Request, kind: "twiml" | "gather" 
   const row = await updateTwilio(conversationId, fields.CallSid,
     kind === "status" ? fields.CallStatus : "in-progress", callId ? Number(callId) : undefined);
   if (kind === "status") return new Response(null, { status: 204 });
-  if (!row || finished(row.status) || row.humanTakeover) return xml(twimlHangup());
+  if (!row || finished(row.status) || row.humanTakeover || row.optedOut) return xml(twimlHangup());
 
+  // Greeting and language lookups can yield after the call was accepted.
+  // Check again before instructing Twilio to play any speech.
+  const reply = async (body: string) => {
+    const [current] = await getDb().select({ id: conversations.id }).from(conversations).where(and(
+      eq(conversations.id, conversationId), eq(conversations.humanTakeover, false),
+      eq(conversations.takeoverVersion, row.takeoverVersion),
+    ));
+    return xml(current ? body : twimlHangup());
+  };
   const ttsUrl = (text: string, lang: Lang) => signedTtsUrl(base, { conversationId, lang, text });
   if (kind === "twiml") {
-    return xml(twimlSay(row.lang, ttsUrl(await greeting(conversationId), row.lang), twimlPath(conversationId, 1)));
+    return reply(twimlSay(row.lang, ttsUrl(await greeting(conversationId), row.lang), twimlPath(conversationId, 1)));
   }
-  return xml(await handleGather({
+  return reply(await handleGather({
     conversationId, SpeechResult: fields.SpeechResult, turn: url.searchParams.get("turn") ?? "1",
   }, {
     handle: (id, text, channel) => handleCustomerMessage({ conversationId: id, text, channel }, deadline),

@@ -12,7 +12,7 @@ const speakers: Record<Lang, string> = {
 
 export class VoiceUnavailableError extends Error {
   constructor(readonly status?: number) {
-    super(status ? `Sarvam unavailable (HTTP ${status})` : "Sarvam API key is missing");
+    super(status ? `Sarvam unavailable (HTTP ${status})` : "Sarvam unavailable");
     this.name = "VoiceUnavailableError";
   }
 }
@@ -31,20 +31,26 @@ async function post(
 
   for (let attempt = 0; ; attempt++) {
     await beforeAttempt?.();
-    const response = await fetch(`https://api.sarvam.ai/${endpoint}`, {
-      method: "POST",
-      headers,
-      body,
-      cache: "no-store",
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (response.ok) return response.json();
-
-    await response.body?.cancel();
-    if ([401, 402, 403, 429].includes(response.status)) {
+    let response: Response;
+    try {
+      response = await fetch(`https://api.sarvam.ai/${endpoint}`, {
+        method: "POST",
+        headers,
+        body,
+        cache: "no-store",
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (response.ok) return await response.json();
+      await response.body?.cancel();
+    } catch (error) {
+      if (error instanceof SyntaxError) throw error;
+      // Includes a timeout or connection loss while reading the response body.
+      throw new VoiceUnavailableError();
+    }
+    if (attempt === 0 && response.status >= 500) continue;
+    if (response.status >= 500 || [401, 402, 403, 429].includes(response.status)) {
       throw new VoiceUnavailableError(response.status);
     }
-    if (attempt === 0 && response.status >= 500 && response.status < 600) continue;
     throw new Error(`Sarvam ${endpoint} failed (HTTP ${response.status})`);
   }
 }
