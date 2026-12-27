@@ -852,6 +852,20 @@ describe("HTTP surfaces", () => {
     }
   });
 
+  it("retries a random TMS failure when the console reads the shipment, at most twice", async () => {
+    const ctx = params((await start()).conversationId);
+    const auth = request(undefined, await opsCookie(), "GET");
+    fetchMock.mockClear();
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 500 }))
+      .mockResolvedValueOnce(Response.json({ ...shipment.body, awb }));
+    expect((await shipmentOps(auth, ctx)).status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    fetchMock.mockClear();
+    fetchMock.mockImplementation(async () => new Response(null, { status: 500 }));
+    expect((await shipmentOps(auth, ctx)).status).toBe(502);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it("ends shipment retries at the original eight-second deadline", async () => {
     const ctx = params((await start()).conversationId);
     const auth = request(undefined, await opsCookie(), "GET");
