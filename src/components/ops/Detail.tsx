@@ -1,0 +1,137 @@
+"use client";
+
+import { ArrowLeft, CirclePause, TriangleAlert } from "lucide-react";
+import { useState } from "react";
+import { send, useAction, useResource } from "./api";
+import { CallDialog } from "./CallActions";
+import { type ConversationDetail, conversationUrl, maskPhone, time } from "./data";
+import { describeEvent, writeProblem } from "./events";
+import { Thread } from "./Thread";
+import { Timeline } from "./Timeline";
+import { Feedback, field, Notice, primary, SwitchTrack, tag } from "./ui";
+
+function Shipment({ conversation }: { conversation: ConversationDetail["conversation"] }) {
+  const { awb, brand, ndr } = conversation;
+  return (
+    <div className="min-w-0">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="font-mono text-[15px] font-semibold">{awb}</h2>
+        <span className={tag}>{brand}</span>
+        <span className="rounded-lg bg-surface-low px-2 py-1 text-xs/[14px] font-semibold text-on-primary-soft">
+          COD ₹{ndr.cod_amount.toLocaleString("en-IN")}
+        </span>
+      </div>
+      <p className="text-[13px]/[18px] text-ink-muted">
+        {ndr.customer.name} · {maskPhone(ndr.customer.phone)} · {ndr.address.city} {ndr.address.pincode}
+      </p>
+    </div>
+  );
+}
+
+function Reply({ id, enabled, optedOut, refresh }: {
+  id: string; enabled: boolean; optedOut: boolean; refresh: () => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const action = useAction();
+  const disabled = !enabled || !!action.pending;
+  function submit() {
+    if (disabled || !draft.trim()) return;
+    action.run("reply", async () => {
+      const result = await send<{ messages: { text: string }[] }>(conversationUrl(id) + "/messages", { text: draft.trim() });
+      refresh();
+      if (!result.messages.length) throw new Error("Reply was not sent. Check the customer’s status.");
+      setDraft("");
+    });
+  }
+  return (
+    <form className="grid gap-2 border-t border-line bg-card p-3 xl:p-4" onSubmit={e => { e.preventDefault(); submit(); }}>
+      <Feedback error={action.error} />
+      <div className="flex items-center gap-2">
+        <label className="min-w-0 flex-1">
+          <span className="sr-only">Reply to customer</span>
+          <input disabled={disabled} value={draft} onChange={e => setDraft(e.target.value)} className={field + " bg-surface!"}
+            placeholder={optedOut ? "Customer opted out" : enabled ? "Reply to customer…" : "Take over to reply"} />
+        </label>
+        <button disabled={disabled || !draft.trim()} className={primary} type="submit">
+          {action.pending ? "Sending…" : "Send reply"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function Conversation({ data, refresh, stale }: {
+  data: ConversationDetail; refresh: () => Promise<void> | undefined; stale: boolean;
+}) {
+  const { conversation, messages, timeline } = data;
+  const { id, humanTakeover: taken, status } = conversation;
+  const [history, setHistory] = useState(false);
+  const action = useAction();
+  const optedOut = status === "opted_out";
+  const disabled = !!action.pending || stale || optedOut;
+  const since = timeline.findLast(e => e.type === "takeover_on");
+  const failure = timeline.findLast(e => writeProblem(e.type));
+  function toggle() {
+    action.run("takeover", async () => {
+      await send(conversationUrl(id) + "/takeover", { on: !taken });
+      await refresh();
+    });
+  }
+
+  return (
+    <>
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-card px-3 py-3 xl:px-6">
+        <Shipment conversation={conversation} />
+        <div className="flex flex-wrap items-center gap-2">
+          <CallDialog id={id} refresh={refresh} disabled={optedOut || stale} />
+          <button role="switch" aria-checked={taken} onClick={toggle} disabled={disabled}
+            className={`inline-flex items-center gap-3 rounded-lg border px-3 py-1.5 text-[13px]/[18px] font-medium ${taken ? "border-accent bg-warning-soft text-on-warning-soft" : "border-line"}`}>
+            Take over <SwitchTrack checked={taken} amber />
+          </button>
+        </div>
+      </header>
+      <Feedback error={action.error} />
+      {taken && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-1 border-b border-accent/40 bg-warning-soft px-3 py-2 text-[13px]/[18px] font-medium text-on-warning-soft xl:px-6">
+          <span className="flex items-center gap-2"><CirclePause size={17} aria-hidden />You are replying, bot paused</span>
+          {since && <span className="hidden text-xs font-semibold lg:inline">Manual mode active since {time(since.createdAt)} IST</span>}
+        </div>
+      )}
+      {failure && (
+        <p role="alert" className="flex items-center gap-2 border-b border-danger bg-danger-soft px-3 py-2 text-[13px] font-semibold text-danger xl:px-6">
+          <TriangleAlert size={16} className="shrink-0" aria-hidden />
+          {describeEvent(failure.type, failure.data).title}. Check the shipment before promising an update.
+        </p>
+      )}
+      <div className="flex border-b border-line bg-card text-[13px] font-medium xl:hidden">
+        <button aria-pressed={!history} onClick={() => setHistory(false)}
+          className="flex-1 p-2 aria-pressed:bg-surface-low aria-pressed:text-on-primary-soft">Chat</button>
+        <button aria-pressed={history} onClick={() => setHistory(true)}
+          className="flex-1 p-2 aria-pressed:bg-surface-low aria-pressed:text-on-primary-soft">Timeline ({timeline.length})</button>
+      </div>
+      <div className="flex min-h-0 flex-1">
+        <div className={`min-w-0 flex-1 flex-col xl:flex ${history ? "hidden" : "flex"}`}>
+          <Thread messages={messages} phone={conversation.ndr.customer.phone} />
+          <Reply id={id} enabled={taken && !disabled} optedOut={optedOut} refresh={refresh} />
+        </div>
+        <div className={`w-full xl:block xl:w-[270px] ${history ? "" : "hidden"}`}>
+          <Timeline events={timeline} />
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function Detail({ id, back, refreshQueue }: { id: string; back: () => void; refreshQueue: () => void }) {
+  const { data, error, refresh } = useResource<ConversationDetail>(conversationUrl(id), 3000);
+  return (
+    <>
+      <button className="flex items-center gap-2 bg-card px-3 font-medium text-primary md:hidden" onClick={back}>
+        <ArrowLeft size={16} aria-hidden /> All conversations
+      </button>
+      <Feedback error={error && "Could not refresh this chat. " + error} retry={refresh} />
+      {!data && !error && <Notice>Loading conversation…</Notice>}
+      {data && <Conversation data={data} stale={!!error} refresh={() => { refreshQueue(); return refresh(); }} />}
+    </>
+  );
+}

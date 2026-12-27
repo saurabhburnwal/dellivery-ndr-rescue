@@ -1,0 +1,98 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+export async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await fetch(path, { cache: "no-store", ...options });
+  if (response.status === 401 && path.startsWith("/api/ops/")) {
+    window.location.replace("/login");
+    throw new Error("Session expired. Sign in again.");
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message = data?.message || data?.error?.message || data?.error;
+    if (typeof message === "string") throw new Error(message);
+    if (response.status === 409) throw new Error("Phone calls are unavailable. Try a browser call.");
+    throw new Error(`Request failed (${response.status}). Please try again.`);
+  }
+  if (data === null && response.status !== 204) throw new Error("Unexpected server response.");
+  return data;
+}
+
+export function send<T>(path: string, body?: unknown, method = "POST") {
+  return request<T>(path, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export function errorMessage(error: unknown) {
+  if (error instanceof TypeError) return "Cannot connect. Check your connection and try again.";
+  return error instanceof Error ? error.message : "Something went wrong. Please try again.";
+}
+
+type Result<T> = { path: string; data?: T; error?: string };
+
+export function useResource<T>(path: string | null, interval = 0) {
+  const [result, setResult] = useState<Result<T>>();
+  const reload = useRef<(() => Promise<void>) | null>(null);
+
+  useEffect(() => {
+    if (!path) return;
+    let pending: AbortController | null = null;
+    async function load(url: string) {
+      // A manual refresh after a write supersedes any earlier poll.
+      pending?.abort();
+      pending = new AbortController();
+      const { signal } = pending;
+      try {
+        const data = await request<T>(url, { signal });
+        if (!signal.aborted) setResult({ path: url, data });
+      } catch (error) {
+        // Keep the last successful result on screen during a polling outage.
+        if (!signal.aborted) setResult(previous => ({
+          path: url, error: errorMessage(error), data: previous?.path === url ? previous.data : undefined,
+        }));
+      } finally {
+        if (!signal.aborted) pending = null;
+      }
+    }
+    reload.current = () => load(path);
+    void load(path);
+    const timer = interval ? window.setInterval(() => {
+      if (!pending) void load(path);
+    }, interval) : undefined;
+    return () => {
+      reload.current = null;
+      pending?.abort();
+      window.clearInterval(timer);
+    };
+  }, [path, interval]);
+
+  const current = result?.path === path ? result : undefined;
+  return { data: current?.data, error: current?.error, refresh: () => reload.current?.() };
+}
+
+export function useAction() {
+  const [pending, setPending] = useState("");
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+  function clear() {
+    setError("");
+    setSuccess("");
+  }
+  async function run(name: string, work: () => Promise<string | void>) {
+    if (pending) return;
+    clear();
+    setPending(name);
+    try {
+      setSuccess((await work()) || "");
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setPending("");
+    }
+  }
+  return { pending, error, success, run, clear };
+}
