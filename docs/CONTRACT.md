@@ -36,7 +36,7 @@ The PostgreSQL bucket allows 28 requests per hashed key in each clock minute of 
 
 The [data model](../ARCHITECTURE.md#data-model) lists the tables and columns in `src/lib/db/schema.ts`. The agent types live in `src/lib/agent/types.ts`. Database channels are `web`, `eval`, `voice` and `twilio`.
 
-`src/lib/db/lifecycle.ts` treats `active` and `awaiting_confirmation` as open. The other statuses are `resolved`, `rto`, `opted_out`, `handed_off`, `closed` and `no_reply`. A handoff marks a conversation for attention. The operator must still enable takeover to reply.
+`src/lib/db/lifecycle.ts` treats `active` and `awaiting_confirmation` as open. The other statuses are `resolved`, `rto`, `opted_out`, `handed_off`, `closed` and `no_reply`. A late first reply to `no_reply` makes the conversation `active` again. A handoff marks a conversation for attention. The operator must still enable takeover to reply.
 
 - `startConversation({awb, tmsApiKey, channel}, deadline?)` returns `{conversationId, token, messages}`. The same AWB and key reuse the stored opening. A new lookup by AWB rejects missing or closed NDRs. Demo creation and open NDR polling already have snapshots. The app skips snapshots marked opted out.
 - `handleCustomerMessage({conversationId, text, channel, clientId?, pendingId?}, deadline?)` returns `{messages, status, finished}`. The inbox commits each message before waiting for a **30-second conversation lease**, renewed every **10 seconds** while owned and unexpired. The worker handles queued turns in message ID order.

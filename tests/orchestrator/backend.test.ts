@@ -725,7 +725,8 @@ describe("turn leases and recovery", () => {
       const real = await vi.importActual<typeof import("@/lib/agent")>("@/lib/agent");
       vi.mocked(agentStep).mockImplementation(real.agentStep);
       fetchMock.mockResolvedValueOnce(Response.json({ ...scheduled.body, awb, opted_out: true }));
-      expect((await send(conversationId, "Hello")).messages).toEqual([]);
+      // A late reply reopens no_reply, which has its own test.
+      if (status !== "no_reply") expect((await send(conversationId, "Hello")).messages).toEqual([]);
       const stopped = await send(conversationId, "STOP");
       expect(stopped).toMatchObject({ status: "opted_out", finished: true });
       expect(stopped.messages).toHaveLength(1);
@@ -810,6 +811,24 @@ describe("browser calls and follow-up", () => {
     expect((await getConversationDetail(evaluation.conversationId)).timeline).toHaveLength(2);
     expect(await computeMetrics()).toMatchObject({ handedOff: 1, awaitingReply: 1 });
     expect((await (await readChat(request({}), context)).json()).incomingCall).toBeNull();
+  });
+
+  it("reopens an unanswered conversation when the customer replies late, without more outreach", async () => {
+    const { conversationId } = await startConversation({ awb, tmsApiKey, channel: "web" });
+    await db.update(conversations).set({
+      status: "no_reply", outcome: "no_reply", finishedAt: new Date(), reminderSentAt: new Date(), voiceCallAt: new Date(),
+      agentState: { ...initial, phase: "handed_off", outcome: "no_reply" },
+    });
+    vi.mocked(agentStep).mockClear();
+    const reply = await send(conversationId, "Hello");
+    const [state] = vi.mocked(agentStep).mock.calls[0];
+    expect(state.phase).toBe(initial.phase);
+    expect(state.outcome).toBeUndefined();
+    expect(reply.messages.length).toBeGreaterThan(0);
+    expect(reply.finished).toBe(false);
+    expect((await getConversationDetail(conversationId)).conversation).toMatchObject({ outcome: null, finishedAt: null });
+    expect(await computeMetrics()).toMatchObject({ handedOff: 0 });
+    expect(await runTick(new Date(Date.now() + 600_000))).toMatchObject({ reminders: 0, voiceDue: [] });
   });
 
   it("stops a ringing follow-up when the customer replies in chat and leaves the conversation open", async () => {

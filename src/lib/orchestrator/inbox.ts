@@ -1,4 +1,5 @@
 import { and, asc, eq, isNotNull, lte, sql } from "drizzle-orm";
+import { openingMessage } from "../agent";
 import { isExplicitStop } from "../agent/consent";
 import { getDb } from "../db";
 import { ConversationBusyError, NotFoundError, ownsLease, withLease } from "../db/lease";
@@ -6,7 +7,7 @@ import { conversations, messages, type Channel, type Conversation, type Conversa
 import { appendTimeline } from "../timeline";
 import { requestDeadline } from "../tms/client";
 import { closeOpenCall, finished, heartbeatBrowser } from "../voice/calls";
-import { eventRef } from "./shared";
+import { context, eventRef } from "./shared";
 import { processTurn } from "./turn";
 
 export type ChatOptions = { clientId?: string; pendingId?: string };
@@ -30,17 +31,23 @@ async function receive({ conversationId, text, channel, clientId, pendingId }: M
       return { message: prior, status: row.status };
     }
 
+    // Unanswered outreach ends as no_reply before the customer has said
+    // anything, so a late first reply continues from the opening question.
+    const reopened = row.status === "no_reply" && !stop ? {
+      status: "active" as const, outcome: null, finishedAt: null,
+      agentState: { ...row.agentState, phase: openingMessage(context(row.ndr)).state.phase, outcome: undefined },
+    } : {};
     // Block outreach immediately. Only the first STOP owns the opt-out write
     // and acknowledgment, even if several requests are waiting for the lease.
     const [updated] = await tx.update(conversations).set({
-      lastCustomerAt: createdAt, optedOut: stop || row.optedOut,
+      ...reopened, lastCustomerAt: createdAt, optedOut: stop || row.optedOut,
     }).where(eq(conversations.id, conversationId)).returning();
     await appendTimeline({ ...eventRef(row), createdAt, type: "message_received",
       data: { role: "customer", channel, messageId: saved.id } }, tx);
     if (stop) await closeOpenCall(tx, updated);
     else if (channel === "voice") await heartbeatBrowser(tx, updated, createdAt);
     else if (channel === "web" && row.voiceCallAt) await closeOpenCall(tx, updated, true);
-    return { message: saved, status: row.status };
+    return { message: saved, status: updated.status };
   });
 }
 
