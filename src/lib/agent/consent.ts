@@ -95,7 +95,10 @@ export function isCancelWithdrawal(raw: string, phase?: Phase): boolean {
     && (phase === "confirm_slot" || phase === "confirm_address"
       || (phase === "confirm_prepaid" && words.prepaid.test(text)));
   return (!keepPlan && /\bkeep it\b/.test(text)) || words.keepOrder.test(text) || /\bno\s+(?:cancel|return)\b/i.test(raw)
-    || /\b(?:dont|do not|never|not|no longer) (?:(?:want|need) (?:(?:it|this|that|the|my) )?(?:(?:order|parcel|package) )?(?:to (?:be )?)?)?(?:cancel(?:led|ed)?|return(?:ed)?|sen[dt] (?:it )?back)\b/.test(text)
+    || /\b(?:dont|do not|never|not|no longer) (?:(?:want|need) to (?:be )?)?(?:cancel(?:led|ed)?|return(?:ed)?|sen[dt] (?:it )?back)\b/.test(text)
+    // "I don't want it returned" keeps the parcel. "I don't want it, return it" does not.
+    || /\b(?:dont|do not|never|not|no longer) (?:want|need) (?:(?:it|this|that|the|my) )?(?:(?:order|parcel|package) )?(?:to be )?(?:cancell?ed|returned|sent back)\b/.test(text)
+    || /\b(?:dont|do not|no longer) (?:want|need) (?:the|a|any) (?:return|cancellation)\b/.test(text)
     || /\b(?:forget|skip|drop|scrap|undo|ignore|stop|leave|abandon) (?:about )?(?:the |my |this |that )?(?:return|returning|cancellation|rto)\b/.test(text)
     || /\b(?:cancel|cancellation|return|wapas) (?:rehne|chhod|chod|chhodo|chodo|bhool) ?(?:do|de|dijiye|jao|jaiye)?\b/.test(text)
     || /\b(?:cancel|return|wapas) (?:karna |bhejna )?(?:mat|nahi|nahin|nhi|venam|vendam|beda)\b/.test(text)
