@@ -1,11 +1,11 @@
-import { parseAddress, pinDigits } from "./address";
+import { normalizedPins } from "./address";
 import * as words from "./lexicon";
-import { maskPIIWithMap, unmaskHouseSequence } from "./pii";
+import { houseNumber } from "./pii";
 import { hasSchedule, resolveReattemptDate, scheduleMentions } from "./policy";
 import type { Extraction, Phase, TmsAction } from "./types";
 
 export type ConsentBlockReason =
-  | "empty" | "question" | "wait" | "hedge" | "negation" | "new_request" | "not_affirmative";
+  | "empty" | "question" | "new_request" | "not_affirmative";
 
 export interface ConsentCheckResult {
   allowed: boolean;
@@ -21,27 +21,55 @@ function alternateContact(text: string) {
   return /\b(?:call|phone|ring|text|message|email|whatsapp) (?:me|us|instead|please|ka?r(?:o|na| ?do| ?dena)|kijiye|kariye)\b/.test(rest)
     || /\b(?:just|instead|please) (?:call|text|phone|whatsapp)\b/.test(rest)
     || /\b(?:send|use) (?:me )?(?:a |an )?(?:text|sms|email|message|whatsapp)\b/.test(rest)
-    || /(?:कॉल|फोन|मैसेज|टेक्स्ट) (?:कर दो|कर देना|करो|कीजि|करना(?! बं| बन्)|भेजना(?! बं| बन्)|भेज दो)|(?:கால்|போன்) பண்ணுங்க|(?:ಕರೆ|ಕಾಲ್) ಮಾಡಿ/u.test(rest);
+    || /\b(?:just|only|instead|sirf) (?:sms|message|email|whatsapp)|\b(?:call|text|sms|whatsapp|email) (?:only|instead)\b/.test(rest)
+    || /(?:कॉल|फोन|मैसेज|टेक्स्ट) (?:कर दो|कर देना|करो|कीजि|करना(?! बं| बन्)|भेजना(?! बं| बन्)|भेज दो)|(?:கால்|போன்|மெசேஜ்|செய்தி) (?:பண்ணுங்க|அனுப்புங்க)|(?:ಕರೆ|ಕಾಲ್|ಸಂದೇಶ|ಮೆಸೇಜ್) (?:ಮಾಡಿ|ಕಳುಹಿಸಿ|ಕಳಿಸಿ)/u.test(rest);
 }
 
-// Opt-out is itself a write. A stop sign, parking instruction or request to wait
-// is insufficient. Require a standalone command or an explicit contact target.
-export function isExplicitStop(raw: string): boolean {
-  const text = words.normalize(raw)
+function contactText(raw: string) {
+  return words.normalize(raw)
     .replace(words.romanMessage, word => word.endsWith("s") ? "messages" : "message")
     .replace(words.romanBandCommand, "band karo");
-  if (/\b(?:dont|do not|never|not|no need to) (?:want to )?(?:stop|unsubscribe|opt ?out|remove)\b/.test(text)) return false;
-  if (/\b(?:how|what|if|why|can i|could i)\b/.test(text)) return false;
-  if (/\bba?ndh? (?:mat|mt|nahi|nhi|na)\b/.test(text) || alternateContact(text)) return false;
-  if (/\b(?:today|tonight|tomorrow|for now|aaj|kal)\b|(?:आज|कल|இன்று|நாளை|ಇಂದು|ನಾಳೆ)(?: |$)/u.test(text)
-      && !/\b(?:anymore|ever again|from today|aaj se)\b|आज से/u.test(text)) return false;
+}
+
+function keepContact(text: string) {
+  if (/\b(?:dont|do not|never|not|no need to) (?:want to )?(?:stop|end|unsubscribe|opt ?out|remove|put me on dnd)\b/.test(text)) return true;
+  if (/\bba?ndh? (?:mat|mt|nahi|nhi|na)\b|बंद मत|நிறுத்தாத|ನಿಲ್ಲಿಸಬೇಡ/u.test(text) || alternateContact(text)) return true;
+  return /\b(?:today|tonight|tomorrow|for now|aaj|kal)\b|(?:आज|कल|இன்று|நாளை|ಇಂದು|ನಾಳೆ)(?: |$)/u.test(text)
+    && !/\b(?:anymore|ever again|from today|aaj se)\b|आज से/u.test(text);
+}
+
+// A model can recognize an unfamiliar way of ending contact. Check for
+// competing instructions in the original turn, independent of its label.
+export function canAcceptModelStop(raw: string, local: Extraction) {
+  const text = contactText(raw);
+  if (!text || keepContact(text) || isQuestion(raw) || words.wait.test(text)) return false;
+  if (words.plainNo.test(text) || words.affirmative.test(text) || words.consentFor.rto(text) || words.notOrdered.test(text)) return false;
+  if (local.intent === "provide_address" || local.intent === "provide_slot" || hasSchedule(local)) return false;
+  if (words.addressWords.test(text) || words.unitWords.test(text) || words.streetEnd.test(text) || words.landmarkBefore.test(text)
+      || words.landmarkAfter.test(text) || /\p{Nd}/u.test(text)) return false;
+  if (words.parcel.test(text) || words.deliveryWords.test(text) || words.scheduleWords.test(text)
+      || words.returnDirection.test(text) || words.refuse.test(text) || isCancelWithdrawal(raw) || wantsDelivery(text)
+      || words.prepaid.test(text) || words.link.test(text) || words.otherRequest.test(text)) return false;
+  if (/\b(?:stop (?:at|by|near|outside|in|here|there|sending it)|bus stop|non stop|park|parking|gate|shop|ruk jao)\b|गेट|बस स्टॉप|रुक|வாசல|வண்டி|பேருந்து|ಗೇಟ್|ಬಸ್|ವಾಹನ/u.test(text)) return false;
+  // Reporting an earlier message is not an instruction to end contact.
+  return !/\b(?:messages?|texts?) (?:say|said|says|came)|नहीं भेजा|आया था/u.test(text);
+}
+
+export function isExplicitStop(raw: string): boolean {
+  const text = contactText(raw);
+  if (keepContact(text) || /\b(?:how|what|if|why|can i|could i)\b/.test(text)) return false;
   const command = text.replace(/^(?:please|pls|plz|kindly|कृपया|दया करके|தயவுசெய்து|ದಯವಿಟ್ಟು) /u, "")
     .replace(/ (?:please|pls|plz|now)$/u, "");
   if (words.standaloneStop.has(command) || (command.startsWith("stop ") && words.endContact.test(command))) return true;
   if (/\b(?:unsubscribe|opt ?out|opt me out)\b/.test(text) && !words.prepaid.test(text)) return true;
-  if (/\b(?:stop|quit|cease) (?:messaging|texting|calling|contacting|notifying|pinging|emailing)\b/.test(text)) return true;
+  if (/^(?:dnd|do not disturb(?: me)?)$|\b(?:put|add|place|set) (?:me|my number) (?:on|to|in) (?:the )?dnd\b|\b(?:activate|enable|turn on) dnd\b/.test(command)) return true;
+  // These verbs include the negative ending in the same word.
+  if (/ಸಂಪರ್ಕಿಸಬೇಡ|ಕರೆಮಾಡಬೇಡ|அழைக்காத|தொடர்புகொள்ளாத/u.test(text)) return true;
+  if (/\b(?:stop|end|quit|cease|discontinue) (?:all |any |further )?(?:messaging|texting|calling|contacting|notifying|pinging|emailing|reaching out|communication|communications)\b/.test(text)) return true;
+  if (/\b(?:no more|no further|dont want any|do not want any) (?:communication|communications|outreach)\b/.test(text)) return true;
+  if (/\b(?:dont|do not|never) (?:want to hear from you|get in touch|reach me)\b/.test(text)) return true;
   if (words.removeContact.test(text) && !words.addressWords.test(text)) return true;
-  const stopEnglish = /\b(?:stop|no more|no further|do not|dont|never) (?:send(?:ing)? (?:me )?)?(?:any more |any further |of these |all |another |a )?(?:messages?|msgs?|texts?|contact|sms|whatsapp|calls?|alerts?|notifications?|updates?)\b/;
+  const stopEnglish = /\b(?:stop|end|cease|no more|no further|do not|dont|never) (?:ever )?(?:(?:want|need)(?: to (?:get|receive))? |send(?:ing)? (?:me )?)?(?:any (?:more |further )?|of these |all |another |a )?(?:messages?|msgs?|texts?|contact|sms|whatsapp|calls?|alerts?|notifications?|updates?|emails?|phone(?: calls?)?|reach out|ping)\b/;
   if (stopEnglish.test(text)) return true;
   // The negative command must refer to contact, not another verb elsewhere
   // in the message (for example "call me, cancel mat karna").
@@ -50,14 +78,16 @@ export function isExplicitStop(raw: string): boolean {
     const end = words.endContact.exec(rest);
     if (!end) continue;
     const between = rest.slice(0, end.index).trim();
-    if (/^(?:bhejna|bhejne|karna|krna|karne|भेजना|भेजने|करना|करने|अब|फिर|दोबारा|அனுப்புவதை|கொள்வதை|கொள்ள|ಕಳುಹಿಸುವುದನ್ನು|ಮಾಡುವುದನ್ನು)?$/u.test(between)) return true;
+    if (/^(?:bhejna|bhejne|karna|krna|karne|भेजना|भेजने|करना|करने|अब|फिर|दोबारा|அனுப்ப|அனுப்புவதை|கொள்வதை|கொள்ள|பண்ண|ಕಳುಹಿಸಲು|ಕಳುಹಿಸುವುದು|ಕಳುಹಿಸುವುದನ್ನು|ಮಾಡುವುದನ್ನು)?$/u.test(between)) return true;
   }
   return false;
 }
 
 export function isCancelWithdrawal(raw: string, phase?: Phase): boolean {
   const text = words.normalize(raw);
-  if (phase === "confirm_rto" && wantsDelivery(text)) return true;
+  if (words.undoReturn.test(text)) return true;
+  if (phase === "confirm_rto" && (wantsDelivery(text) || words.plainNo.test(text)
+      || (words.isNegative(text) && words.wait.test(text)))) return true;
   if (phase === "clarify_refusal" && words.deniedRefusal.test(text)) return true;
   // "Keep it" can retain a proposed day or address. For a payment
   // change the customer must also name the new mode.
@@ -134,107 +164,81 @@ function wantsDelivery(text: string) {
 
 export function isExplicitRefusal(raw: string): boolean {
   if (isCancelWithdrawal(raw) || isDeclinePrepaid(raw)) return false;
-  const text = words.normalize(raw);
+  // Rejecting cash while asking for prepaid rejects the mode, not the parcel.
+  const normalized = words.normalize(raw);
+  const text = words.prepaid.test(normalized)
+    ? normalized.replace(/(?:\b(?:cod|cash)|பணம்|சிஓடி|ನಗದು|ಸಿಒಡಿ) (?:venam|vendam|beda|nahi chahiye|வேண்டாம்|வேணாம்|ಬೇಡ)(?= |$)/u, "")
+    : normalized;
   if (words.deniedRefusal.test(text)) return false;
+  // A cancellation with another object cannot authorize returning the parcel.
+  const target = /\bcancel (?:the |my |our |this |that )?(\w+)/.exec(text)?.[1];
+  if (target && !/^(?:order|parcel|package|shipment|delivery|it|this|that|now|please|pls|and|kar|karo|kardo|karna|kijiye|pannunga|maadi)$/.test(target)) return false;
   return words.refuse.test(text) || returnWish.test(text) || unwanted.test(text) || unwantedLocal.test(text)
     || /^(?:please |pls )?return(?: please| pls)?$/.test(text)
     || /\b(?:return (?:the |my |this )?(?:order|parcel|package)|(?:send|take|ship) (?:the |my |this )?(?:order|parcel|package) back)\b/.test(text);
 }
 
 export function isQuestion(raw: string) {
-  return /[?？]/.test(raw) || words.question.test(words.normalize(raw));
+  return /[?？]/.test(raw) || words.question.test(words.normalize(raw).replace(/என்னை/gu, ""));
 }
 
 export function isBargaining(raw: string) {
   return words.bargain.test(raw) || /(?:\d+\s*%|\bknock\b.*\boff\b|\d+\s*(?:rs|rupees)?\s*off\b)/i.test(raw);
 }
 
-function blocker(raw: string, pending?: TmsAction): ConsentBlockReason | undefined {
-  const text = words.normalize(raw);
-  if (!text) return "empty";
-  if (isQuestion(raw)) return "question";
-  if (words.wait.test(text)) return "wait";
-  if (words.hedge.test(text) || isBargaining(raw) || /₹|\b(?:rs\.?|rupees)\s*\d/i.test(raw)) return "hedge";
-  // A denial of ownership can explain a return. Retain all other negatives,
-  // including a second clause withdrawing the cancellation.
-  const rest = pending?.type === "rto" ? withoutParcelRefusal(text.replace(words.notOrdered, " ")) : text;
-  if (words.hasNegation(rest)) return "negation";
-  // Approving "the change" or switching to prepaid can refer to the plan itself.
-  const paymentSwitch = pending?.type === "payment_mode" && words.prepaid.test(text) && !words.scheduleWords.test(text);
-  const edit = pending?.type === "address" ? text.replace(/\bthe change\b(?! to)/, "") : text;
-  if (words.change.test(edit) && !paymentSwitch) return "new_request";
-}
+// Subtract only the details of this proposal. A model may veto consent
+// by finding an edit, but can never supply the customer's agreement.
+export function checkExplicitConsent(
+  raw: string, pending?: TmsAction, now?: Date, details: Partial<Extraction> = {},
+): ConsentCheckResult {
+  let text = words.normalize(raw);
+  if (!text) return { allowed: false, reason: "empty" };
+  if (!pending || isQuestion(raw)) return { allowed: false, reason: "question" };
+  const edit = { allowed: false, reason: "new_request" } as const;
 
-function conflicts(raw: string, pending?: TmsAction, now?: Date, details?: Partial<Extraction>) {
-  const text = words.normalize(raw);
-  const { masked, houseOriginals } = maskPIIWithMap(raw);
-  const mentions = scheduleMentions(masked);
-  let scheduleText = masked;
-  const parsed = parseAddress(masked, {
-    addressPhase: pending?.type === "address", scheduled: Boolean(mentions.days.length || mentions.slots.length),
-  });
-  if (pending?.type === "address" && pinDigits(masked).match(/\b\d{6}\b/g)?.some(pin => pin !== pending.pincode)) return true;
-  const address = { ...parsed, ...unmaskHouseSequence(parsed, houseOriginals) };
-  for (const key of ["line1", "landmark", "pincode", "city"] as const) {
-    for (const value of [address[key], details?.[key]]) {
-      if (!value) continue;
-      if (pending?.type !== "address" || words.normalize(value) !== words.normalize(pending[key])) return true;
-    }
-    // A weekday can be part of a confirmed street or landmark name. Only
-    // exclude the matched field itself, never another mention elsewhere.
-    if (parsed[key] && pending?.type === "address") scheduleText = scheduleText.replace(parsed[key], " ");
+  // A customer may repeat just the flat or a comma-separated street part.
+  const streetParts = pending.type === "address"
+    ? [pending.line1, ...pending.line1.split(","), houseNumber.exec(pending.line1)?.[0] ?? ""]
+      .filter(Boolean).map(words.normalize) : [];
+  for (const field of ["line1", "landmark", "city", "pincode"] as const) {
+    const value = details[field];
+    if (field === "line1" && value && streetParts.includes(words.normalize(value))) continue;
+    if (value && (pending.type !== "address" || words.normalize(value) !== words.normalize(pending[field]))) return edit;
   }
-  const { days, slots } = scheduleText === masked ? mentions : scheduleMentions(scheduleText);
-  if (details && hasSchedule(details)) {
+  if (pending.type === "reattempt") {
+    const { days, slots, remainder } = scheduleMentions(raw);
     if (details.slot) slots.push(details.slot);
     if (details.date) days.push({ date: details.date });
     if (details.dayOffset !== undefined) days.push({ dayOffset: details.dayOffset });
     if (details.weekday) days.push({ weekday: details.weekday });
-  }
-  if (days.length || slots.length) {
-    if (pending?.type !== "reattempt") return true;
-    if (slots.some(slot => slot !== pending.slot)) return true;
+    if (slots.some(slot => slot !== pending.slot)) return edit;
     for (const day of days) {
       const date = now ? resolveReattemptDate(day, now)?.date : day.date;
-      if (!date || date !== pending.date) return true;
+      if (date !== pending.date) return edit;
     }
+    text = words.normalize(remainder);
+  } else if (hasSchedule(details)) {
+    return edit;
+  } else if (pending.type === "address") {
+    text = words.normalize(normalizedPins(raw));
+    for (const value of [...streetParts, pending.landmark, pending.city, pending.pincode]) {
+      text = (" " + text + " ").replace(" " + words.normalize(value) + " ", " ").trim();
+    }
+  } else if (pending.type === "payment_mode") {
+    text = words.normalize(paymentChoice(text));
+  } else if (pending.type === "rto" && isCancelWithdrawal(raw, "confirm_rto")) {
+    return edit;
   }
 
-  if (!pending) return false;
-  if (words.abuse.test(text) || words.unrelated.test(text) || words.contact.test(text)
-      || words.exchange.test(text) || words.otherRequest.test(text) || words.deniedRefusal.test(text)) return true;
-  if (pending.type !== "rto" && /\b(?:return|returned|rto|wapas|vapas|cancelled|canceled)\b|रद्द|वापस|रिटर्न|ரத்து|வಾಪஸ்|ವಾಪಸ್/u.test(text)) return true;
-  if (pending.type !== "address" && (words.addressWords.test(text) || houseOriginals.length)) return true;
-  if (pending.type !== "payment_mode" && (words.prepaid.test(text) || words.link.test(text))) return true;
-  if (words.cash.test(paymentChoice(text))) return true;
-  if (pending.type === "rto" && words.scheduleWords.test(text)) return true;
-  if (pending.type !== "reattempt" && wantsDelivery(text)) return true;
-  if (pending.type === "reattempt" && words.wish.test(text) && !days.length && !slots.length
-      && !words.receive.test(text) && !words.parcel.test(text) && !words.scheduleWords.test(text) && !parcelWish.test(text)) return true;
-  if (pending.type !== "rto" && (isExplicitRefusal(raw) || words.notOrdered.test(text))) return true;
-  if (pending.type !== "reattempt" && words.redelivery.test(text)) return true;
-  return pending.type === "rto" && isCancelWithdrawal(raw);
-}
-
-// Only the original message can authorize a write. An unambiguous refusal
-// also confirms a pending return, under exactly the same conflict checks.
-export function checkExplicitConsent(
-  raw: string, pending?: TmsAction, now?: Date, details?: Partial<Extraction>,
-): ConsentCheckResult {
-  const reason = blocker(raw, pending);
-  if (reason) return { allowed: false, reason };
-  if (conflicts(raw, pending, now, details)) return { allowed: false, reason: "new_request" };
-  const text = words.normalize(raw);
-  const allowed = pending?.type === "rto"
-    ? words.isShortReturnConfirmation(text) || isExplicitRefusal(raw) || words.disownsOrder.test(text)
-    : words.affirmative.test(text);
-  return allowed ? { allowed: true } : { allowed: false, reason: "not_affirmative" };
+  return words.consentFor[pending.type](text)
+    ? { allowed: true } : { allowed: false, reason: "not_affirmative" };
 }
 
 export function isClosedBookingChangeRequest(raw: string): boolean {
   const text = words.normalize(raw);
   const { days, slots } = scheduleMentions(raw);
   return Boolean(days.length || slots.length || words.change.test(text) || words.redelivery.test(text)
-    || words.prepaid.test(text) || words.addressWords.test(text) || words.refuse.test(text)
+    || words.prepaid.test(text) || words.addressWords.test(text) || words.unitWords.test(text)
+    || isExplicitRefusal(raw) || words.notOrdered.test(text) || words.callbackRequest.test(text)
     || /\b(?:update|wrong|mistake|instead|actually|cash|galat|galti|wapas)\b|गलत|தவறு|ತಪ್ಪು/u.test(text));
 }

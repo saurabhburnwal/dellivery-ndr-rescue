@@ -546,6 +546,6 @@ describe("structured model extraction", () => {
     expect(second).toContain("save new address");
     expect(second).toContain("Reply Yes to save it.");
     expect(second).not.toContain("First Road");
-    expect(first + second).not.toMatch(/Maya|PRIVATE-239|839|9876543210/);
+    expect(first + second).not.toMatch(/Maya|PRIVATE-239|839|9876543210|First Road|Museum|411001|Pune/);
   });
 });

@@ -23,6 +23,28 @@ function makeNdr(overrides: Partial<NdrContext> = {}): NdrContext {
 }
 
 describe("consent guard: protects writes even if Gemini/Groq hallucinates confirm_yes", () => {
+  it.each(["yes that time is too early", "haan pakka mushkil hai", "हाँ दिक्कत है", "சரி பிரச்சினை", "ಹೌದು ಸಮಸ್ಯೆ"])(
+    "rejects unrecognized words for every action — %s", text => {
+      for (const action of [
+        { type: "address", line1: "Flat 33", landmark: "Temple", city: "Pune", pincode: "411001" },
+        { type: "payment_mode", mode: "prepaid" },
+        { type: "reattempt", date: "2026-12-29", slot: "evening" },
+        { type: "rto", reason: "refused" },
+      ] as const) expect(checkExplicitConsent(text, action, MONDAY_IST).allowed).toBe(false);
+    },
+  );
+
+  it.each(["haan ji pakka yehi hai, confirm kr do", "that matches, please lock it in",
+    "yes, tomorrow evening is fine", "yes I will be available", "हाँ कल शाम को कर दीजिए", "சரி நாளை மாலை", "ಸರಿ ನಾಳೆ ಸಂಜೆ"])(
+    "accepts natural agreement with matching details — %s", async text => {
+      const ndr = makeNdr();
+      const deps: AgentDeps = { now: () => MONDAY_IST, checkPincode: async () => ({ serviceable: true }),
+        extract: async (input, ctx) => extractKeywords(input, ctx) };
+      const read = await agentStep(openingMessage(ndr).state, ndr, "tomorrow evening", deps);
+      expect((await agentStep(read.state, ndr, text, deps)).actions).toEqual([read.state.pending]);
+    },
+  );
+
   it.each([
     ["en", "Don't confirm yet, let me check"],
     ["en", "I'm not sure yet"],
@@ -272,25 +294,25 @@ describe("customer wording rules across all 5 languages", () => {
         texts.push(replies[0], reminderMessage(state, ndr));
       }
       texts.push(
-        templates.askSlotText(lang, dates, "friendly"),
-        templates.askDayOnlyText(lang, "evening", dates, "friendly"),
-        templates.askSlotOnlyText(lang, "2026-12-28", "friendly", "2026-12-28"),
-        templates.invalidDateText(lang, "sunday", dates, "friendly"),
-        templates.invalidDateText(lang, "too_far", dates, "friendly"),
-        templates.confirmReattemptText(lang, "2026-12-28", "evening", "friendly", "2026-12-27"),
-        templates.reattemptDoneText(lang, "2026-12-28", "evening", "friendly", "2026-12-27"),
-        templates.confirmAddressText(lang, addr, "friendly"),
-        templates.addressDoneText(lang, addr, "friendly"),
-        templates.confirmPrepaidText(lang, 650, "friendly"),
-        templates.prepaidDoneText(lang, "friendly"),
-        templates.clarifyRefusalText(lang, makeNdr({ preferredLanguage: lang }), "friendly"),
-        templates.confirmRtoText(lang, "AWB9001", "Vastra", "friendly"),
-        templates.rtoDoneText(lang, "friendly"),
-        templates.optOutConfirmText(lang, "friendly"),
-        templates.politeCloseAbuseText(lang, "friendly"),
-        templates.noPromiseText(lang, "friendly"),
-        templates.handoffText(lang, "friendly"),
-        templates.closedBookingChangeText(lang, "friendly"),
+        templates.askSlotText(lang, dates),
+        templates.askDayOnlyText(lang, "evening", dates),
+        templates.askSlotOnlyText(lang, "2026-12-28", "2026-12-28"),
+        templates.invalidDateText(lang, "sunday", dates),
+        templates.invalidDateText(lang, "too_far", dates),
+        templates.confirmReattemptText(lang, "2026-12-28", "evening", "2026-12-27"),
+        templates.reattemptDoneText(lang, "2026-12-28", "evening", "2026-12-27"),
+        templates.confirmAddressText(lang, addr),
+        templates.addressDoneText(lang, addr),
+        templates.confirmPrepaidText(lang, 650),
+        templates.prepaidDoneText(lang),
+        templates.clarifyRefusalText(lang, makeNdr({ preferredLanguage: lang })),
+        templates.confirmRtoText(lang, "AWB9001", "Vastra"),
+        templates.rtoDoneText(lang),
+        templates.optOutConfirmText(lang),
+        templates.politeCloseAbuseText(lang),
+        templates.noPromiseText(lang),
+        templates.handoffText(lang),
+        templates.closedBookingChangeText(lang),
         writeFailedMessage(lang),
       );
 
@@ -305,6 +327,6 @@ describe("customer wording rules across all 5 languages", () => {
     expect(templates.formatDateWithSlot("2026-12-28", "evening", "hinglish", "2026-12-27")).toBe(
       "kal (Mon, 28 Dec) shaam ko",
     );
-    expect(templates.optOutConfirmText("ta", "friendly")).not.toContain("விலக்கப்பட்டுவிட்டீர்கள்");
+    expect(templates.optOutConfirmText("ta")).not.toContain("விலக்கப்பட்டுவிட்டீர்கள்");
   });
 });

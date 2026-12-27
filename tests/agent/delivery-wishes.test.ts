@@ -34,6 +34,8 @@ function answer(phase: keyof typeof proposals, text: string, lang: Lang, intent?
 
 const wantsParcel: Record<Lang, string[]> = {
   en: [
+    "undo the return", "yes cancel the return", "cancel return", "return request please cancel", "reverse my cancellation",
+    "cancel the return", "don't return it", "please withdraw my return request",
     "yes I want the parcel", "I need it", "yes I still want this order", "sure, please deliver it",
     "yes bring it home", "send the package to my house", "I'd like to receive it", "yes, I'll accept the parcel",
     "please give it to me", "I want my order", "yes send it to me", "I need this delivered",
@@ -42,6 +44,7 @@ const wantsParcel: Record<Lang, string[]> = {
     "yes I actually need the package",
   ],
   hinglish: [
+    "return cancel karo", "return ko cancel kar do", "return request ko rok do",
     "haan mujhe chahiye", "han parcel chahie", "haan ghar bhej do", "ji de do", "haan le aao",
     "mujhe order lena hai", "ji mera parcel dedo", "haan mere ghar pe bhejna", "haan ghar bhijwa do",
     "mujhe chahiye bhai", "haan mujhe parcel de dijiye", "haan laa do", "maine mana nahi kiya",
@@ -49,6 +52,7 @@ const wantsParcel: Record<Lang, string[]> = {
     "haan parcel bhej do", "haan main lena chahta hu", "mujhe order chahye", "haan mere paas bhijwao", "mujhe dedo ji",
   ],
   hi: [
+    "रिटर्न कैंसल करो", "वापसी रद्द कर दीजिए",
     "हाँ मुझे चाहिए", "जी मेरा पार्सल चाहिए", "हाँ घर भेज दो", "हाँ मुझे दे दो", "हाँ ले आओ",
     "मुझे ऑर्डर लेना है", "जी घर पर भिजवा दीजिए", "हाँ पार्सल दे दीजिए", "हाँ मुझे डिलीवर कर दो",
     "ऑर्डर मुझे चाहिये", "हाँ ला दो", "हाँ घर तक पहुँचा दो", "मैंने मना नहीं किया",
@@ -56,6 +60,7 @@ const wantsParcel: Record<Lang, string[]> = {
     "हाँ पार्सल भेज दो", "हाँ मुझे सामान दो", "मैं लेना चाहता हूं", "हाँ मुझे भेजिए", "हाँ घर भिजवा दो",
   ],
   ta: [
+    "ரிட்டர்ன் கேன்சல் பண்ணுங்க", "ரிட்டர்ன் ரத்து செய்யுங்கள்", "ரிட்டர்னை ரத்து செய்",
     "ஆம் எனக்கு வேண்டும்", "ஆமா பார்சல் வேணும்", "சரி வீட்டுக்கு அனுப்புங்க", "ஆம் எனக்குக் கொடுங்கள்",
     "ஆமாம் கொண்டு வாருங்கள்", "வீட்டிற்கு அனுப்பவும்", "எனக்கு டெலிவரி செய்யுங்கள்", "நான் வாங்கிக்கிறேன்",
     "வேண்டாம் என்று சொல்லவில்லை", "aama enakku venum", "seri parcel vendum", "aama veetukku anuppunga",
@@ -63,6 +68,7 @@ const wantsParcel: Record<Lang, string[]> = {
     "ஆம் எனக்கு அனுப்புங்க", "ஆம் எனக்கு வேனும்", "aama enakku anuppunga", "சரி பார்சல் அனுப்புங்க", "ஆம் கொண்டு வாங்க",
   ],
   kn: [
+    "ರಿಟರ್ನ್ ರದ್ದು ಮಾಡಿ", "ವಾಪಸ್ ಕಳಿಸಬೇಡಿ", "ರಿಟರ್ನ್ ಅನ್ನು ರದ್ದು ಮಾಡಿ",
     "ಹೌದು ನನಗೆ ಬೇಕು", "ಸರಿ ಪಾರ್ಸೆಲ್ ಬೇಕು", "ಹೌದು ಮನೆಗೆ ಕಳುಹಿಸಿ", "ಹೌದು ನನಗೆ ಕೊಡಿ",
     "ಹೌದು ತಂದು ಕೊಡಿ", "ಮನೆಗೆ ಕಳಿಸಿ", "ನನಗೆ ಡೆಲಿವರಿ ಮಾಡಿ", "ನಾನು ತೆಗೆದುಕೊಳ್ಳುತ್ತೇನೆ",
     "ಬೇಡ ಅಂತ ಹೇಳಿಲ್ಲ ನನಗೆ ಬೇಕು", "ಬೇಡ ಎಂದು ಹೇಳಿಲ್ಲ", "haudu nanage beku", "howdu parcel beku",
@@ -142,6 +148,31 @@ it.each(["yes I want to collect the parcel", "yes I need a receipt", "yes I need
   },
 );
 
+it.each(["Yes, I am listening", "yes, I can hear you", "haan bolo", "haan sun raha hu", "हाँ सुन रहा हूँ", "சரி பேசுங்க", "ಹೌದು ಹೇಳಿ"])(
+  "does not treat conversation as consent to any pending action — %s", async text => {
+    for (const phase of Object.keys(proposals) as (keyof typeof proposals)[]) {
+      for (const intent of [undefined, "confirm_yes"] as const) {
+        const result = await answer(phase, text, "en", intent);
+        expect(result.actions, phase).toEqual([]);
+        expect(result.state.pending, phase).toEqual(proposals[phase]);
+      }
+    }
+  },
+);
+
+it.each([
+  ["confirm_address", "hinglish", "haan bilkul badal do"],
+  ["confirm_address", "ta", "சரி அந்த வீட்டுக்கு அனுப்புங்க"],
+  ["confirm_address", "en", "yes deliver it home"],
+  ["confirm_prepaid", "ta", "seri link share pannunga"],
+] as const)("accepts agreement to %s in %s — %s", async (phase, lang, text) => {
+  expect((await answer(phase, text, lang)).actions).toEqual([proposals[phase]]);
+});
+
+it("does not approve a payment change when asked to cancel the link", async () => {
+  expect((await answer("confirm_prepaid", "yes cancel the payment link", "en", "confirm_yes")).actions).toEqual([]);
+});
+
 const ambiguousReplies: Record<Lang, string[]> = {
   en: [
     "yes let it come", "yes I am listening", "yes set it aside", "yes please let it through",
@@ -172,10 +203,14 @@ const ambiguousReplies: Record<Lang, string[]> = {
 
 const returnConfirmations: Record<Lang, string[]> = {
   en: [
+    "confirm return", "confirm the cancellation",
+    "Yes, go ahead with the return",
     "YES!", "yes please", "Please, yes sir", "yes do it", "yes go ahead", "sure, thank you",
     "okay please proceed", "yes please send it back", "cancel my order", "it isn't mine", "yes return please",
   ],
   hinglish: [
+    "return confirm karo",
+    "haan ek aa chuka ye return hi karo", "Haan wahi kar do",
     "haan", "ji haan bilkul", "haan bhai kar do", "haan bhej do", "haan ji please", "haan bhaiya kardo",
     "theek hai sir", "haan wapas bhejo", "mujhe nahi chahiye", "maine order nahi kiya", "haan return krdo",
   ],

@@ -1,15 +1,60 @@
 import {
-  addressChange, affirmative, change, correctAddress, hasNegation, hedge, landmarkAfter, landmarkBefore,
-  negative, normalize, openingYes, originalAddress, question, streetEnd,
+  addressChange, affirmative, building, change, correctAddress, hasNegation, hedge, landmarkAfter, landmarkBefore,
+  negative, normalize, numberedStreet, openingYes, originalAddress, question, streetEnd,
 } from "./lexicon";
-import { containsMaskedToken, unmaskHouseSequence } from "./pii";
+import { containsMaskedToken, houseNumber, unmaskHouseSequence } from "./pii";
 import type { AgentState } from "./types";
 
 type AddressParts = AgentState["collected"];
-const required = ["line1", "landmark", "pincode"] as const;
+const bareUnit = /^(?:[\p{L}\p{M}]{1,3} )?[a-z]?-?\p{Nd}{1,5}[a-z]?(?:[/-][a-z\p{Nd}]+)*(?=[,\s]|$)/iu;
+
+// A sector or a numbered street cannot identify the customer's door.
+function hasDestination(line: string) {
+  // In "7 Main Road" the number belongs to the house. An ordinal such
+  // as "7th Main Road" belongs to the street and fails the bare-unit test.
+  const first = bareUnit.exec(line);
+  if (first && /^\s+(?:main|cross|मेन|மெயின்|ಮೇನ್)\s+(?:road|street|rd|रोड|சாலை|தெரு|ರಸ್ತೆ)/iu.test(line.slice(first[0].length))) return true;
+  const rest = line.replace(numberedStreet, " ").trim();
+  if (houseNumber.test(rest) || bareUnit.test(rest)) return true;
+  const name = rest.search(building);
+  return name > 0 && /\p{L}/u.test(rest.slice(0, name));
+}
 
 export function missingFields(parts: AddressParts) {
-  return required.filter(field => !parts[field]);
+  const missing: ("line1" | "house" | "landmark" | "pincode")[] = [];
+  if (!parts.line1) missing.push("line1");
+  else if (!hasDestination(parts.line1)) missing.push("house");
+  if (!parts.landmark) missing.push("landmark");
+  if (!parts.pincode) missing.push("pincode");
+  return missing;
+}
+
+// Towers and blocks can have their own numbers, separate from the door.
+function door(line: string) {
+  const labels = line.matchAll(new RegExp(houseNumber, "giu"));
+  for (const match of labels) {
+    if (!/^(?:tower|block)\b/i.test(match[0])) return match[0];
+  }
+  return bareUnit.exec(line)?.[0];
+}
+
+// A unit-only correction replaces the old unit, not the street following it.
+export function mergeStreet(previous: string | undefined, incoming: string) {
+  const line = incoming.replace(/\s+(?:is|hai|should be)\s+(?=[a-z]?-?\p{Nd})/iu, " ");
+  if (!previous) return line;
+  const unit = door(line);
+  const old = door(previous);
+  // A building and a unit can arrive in separate turns, in either order.
+  if (!unit && old === previous && streetEnd.test(line)) return previous + " " + line;
+  if (!unit) return line;
+  if (unit !== line) {
+    if (!old && building.test(previous) && !building.test(line)) return previous + ", " + line;
+    return line;
+  }
+  if (!old || !hasDestination(previous)) return line + " " + previous;
+  const number = unit.replace(/^.*?\s+(?=[a-z]?-?\p{Nd})/iu, "");
+  const replacement = old.replace(/[a-z]?-?\p{Nd}.*$/iu, number);
+  return previous.replace(old, replacement);
 }
 
 // During collection "the address is correct" refers to the saved address.
@@ -21,19 +66,29 @@ export function keepsOriginalAddress(raw: string, collecting: boolean) {
     && !hedge.test(text.replace(/\binstead$/, "")) && !/[?？]/.test(raw);
 }
 
-const unit = /\[HOUSE\]|\b(?:flat|house|door|plot|office|room|kiosk|shop|unit|no\.?)\s*#?\s*[a-z]?\d/iu;
+const unit = /\[HOUSE(?:_\d+)?\]|\b(?:flat|house|door|plot|office|room|kiosk|shop|unit|no\.?)\s*#?\s*[a-z]?\d/iu;
 const pinLabel = /(?:\bpin(?:\s*code)?|पिन(?:\s*(?:कोड|नंबर))?|பின்(?:கோடு)?|ಪಿನ್(?:‌?\s*ಕೋಡ್)?)\s*(?:is|hai|है)?[\s:=-]*$/iu;
-const numberAtStart = /^(?:[\p{L}\p{M}]{1,3}\s*)?\d{1,4}[a-z]?\s+/iu;
 
-export function pinDigits(value: string) {
+function pinDigits(value: string) {
   return value.replace(/[०-९௦-௯೦-೯]/gu, digit => {
     const zero = digit >= "೦" ? "೦" : digit >= "௦" ? "௦" : "०";
     return String(digit.charCodeAt(0) - zero.charCodeAt(0));
   });
 }
 
+export function normalizedPins(text: string) {
+  return pinDigits(text).replace(/\b(\d{3})[ -](\d{3})\b/g, "$1$2");
+}
+
 function clean(value: string) {
   return value.replace(/^[\s,.:;।-]+|[\s,.:;।-]+$/g, "").replace(/\s+/g, " ");
+}
+
+// A city may be a separate field or part of a name like "Hotel Pune".
+export function withoutCitySuffix(value: string, city: string) {
+  const comma = value.lastIndexOf(",");
+  return comma >= 0 && normalize(value.slice(comma + 1)) === normalize(city)
+    ? clean(value.slice(0, comma)) : value;
 }
 
 const positionStart = new RegExp("^(?:" + landmarkBefore.source + ")(?:[\\s:.,-]+(?:(?:is|hai|है)\\s+)?|$)", "iu");
@@ -52,46 +107,49 @@ function cleanLandmark(value: string) {
 
 const hindiAddressLead = /^(?:(?:मेरा|हमारा|मेरे|हमारे)\s+)?(?:घर का\s+)?(?:(?:सही|नया|पूरा|बदला हुआ)\s+)?(?:पता|एड्रेस|अड्रेस)(?:\s+(?:ये|यह|अब))?(?:\s+है)?(?:\s+(?:लिख|नोट कर)\s+(?:लो|लीजिए|लीजिये|लें))?[\s:,.-]*/u;
 
-function street(value: string, source: "message" | "field") {
+function withoutIntroduction(value: string) {
   let body = clean(value);
   while (openingYes.test(body)) body = clean(body.replace(openingYes, ""));
   body = body.replace(/^(?:no|sorry|actually|wait)[,\s]+/iu, "")
-    .replace(/^(?:please |pls )?(?:use|make it|change (?:it )?to|it is|it's)\s+/i, "")
+    .replace(/^(?:please |pls |kindly )?(?:use|make it|change (?:it )?to|update|change|note|deliver to|it is|it's)\s+/i, "")
     .replace(hindiAddressLead, "")
-    .replace(/^(?:(?:my|mera|என்|ನನ್ನ)\s+)?(?:(?:new|full|correct|naya|nayaa|புது|புதிய|ಹೊಸ)\s+)?(?:address|pata|முகவரி|அட்ரஸ்|ವಿಳಾಸ|ಅಡ್ರೆಸ್)(?:\s+(?:is|hai))?(?=[\s:.,-]|$)/iu, "");
-  body = withoutPosition(body);
+    .replace(/^(?:(?:my|mera|என்|ನನ್ನ)\s+)?(?:(?:new|full|correct|naya|nayaa|புது|புதிய|ಹೊಸ)\s+)?(?:address|pata|முகவரி|அட்ரஸ்|ವಿಳಾಸ|ಅಡ್ರೆಸ್)(?:\s+(?:is|hai|to|note k(?:a)?ro|likh lo|update k(?:a)?ro))?(?=[\s:.,-]|$)/iu, "");
+  return clean(body);
+}
+
+function street(value: string, source: "message" | "field") {
+  let body = withoutPosition(withoutIntroduction(value));
 
   // A message can contain a long explanation before the street. In an
   // isolated model field the words before a number can be the unit label.
-  const anchor = body.search(/\[HOUSE\]|\b(?:kiosk|room|shop|office|unit)\s+\d|(?:^|\s)[a-z]?\d{1,4}[a-z]?(?=[,\s])/i);
+  const anchor = body.search(/\[HOUSE(?:_\d+)?\]|\b(?:kiosk|room|shop|office|unit)\s+\d|(?:^|\s)[a-z]?\d{1,4}[a-z]?(?=[,\s]|$)/i);
   const streetStart = body.search(streetEnd);
-  if (source === "message" && anchor > 0 && !numberAtStart.test(body) && (streetStart < 0 || streetStart >= anchor)) {
+  if (source === "message" && anchor > 0 && !bareUnit.test(body) && !body.slice(0, anchor).includes(",")
+      && (streetStart < 0 || streetStart >= anchor)) {
     body = body.slice(anchor).trim();
   }
-  return clean(body.replace(/\s+(?:please|pls|hai|है|कर दो|kar do|karna|வந்துட்டோம்)(?:\s+address)?$/iu, ""));
+  return clean(body.replace(/\s+(?:please|pls|instead|hai|है|कर दो|kar do|karna|வந்துட்டோம்)(?:\s+address)?$/iu, ""));
 }
 
-// Fill omissions while fields are still masked. A single cursor must restore
-// house numbers in street/landmark order even if they came from different parsers.
+// Fill omissions while fields are still masked.
 export function reconcileAddress(model: AddressParts, local: AddressParts, masked: string, originals: string[]) {
   // A PIN-only reply cannot replace street, landmark or city with a model guess.
-  if (local.pincode && clean(pinDigits(masked)) === local.pincode) return { pincode: local.pincode };
-  const usable = (value?: string) => value && !containsMaskedToken(value.replaceAll("[HOUSE]", "")) ? value.trim() : "";
-  let line1 = street(usable(model.line1), "field") || local.line1;
-  let landmark = cleanLandmark(usable(model.landmark)) || local.landmark;
-  // Prefer the explicit boundary in the message when a field swallowed
-  // the other one or the model dropped a masked unit.
-  if (local.line1 && local.landmark && (normalize(line1 ?? "").includes(normalize(local.landmark))
-      || normalize(landmark ?? "").includes(normalize(local.line1))
-      || (local.line1.includes("[HOUSE]") && !line1?.includes("[HOUSE]")))) {
-    ({ line1, landmark } = local);
-  }
+  if (local.pincode && clean(normalizedPins(masked)) === local.pincode) return { pincode: local.pincode };
+  const usable = (value?: string) => value && !containsMaskedToken(value.replace(/\[HOUSE(?:_\d+)?\]/g, "")) ? value.trim() : "";
+  // When a position marker already separates street and landmark, keep
+  // both complete fields. The model can still split an unlabelled list.
+  const complete = local.line1 && local.landmark;
+  const suggestedLine = street(usable(model.line1), "field");
+  const shortened = local.line1 && (unit.test(local.line1) && !unit.test(suggestedLine)
+    || building.test(local.line1) && !building.test(suggestedLine));
+  let line1 = complete || shortened ? local.line1 : suggestedLine || local.line1;
+  let landmark = complete ? local.landmark : cleanLandmark(usable(model.landmark)) || local.landmark;
   const city = clean(usable(model.city));
   const inMessage = city && masked.normalize("NFKC").toLowerCase().includes(city.normalize("NFKC").toLowerCase());
-  const pin = pinDigits(model.pincode?.trim() ?? "");
+  const pin = normalizedPins(model.pincode?.trim() ?? "");
   // Preserve the model's selection among multiple PINs if it actually
   // occurs in this turn. Otherwise use the parser's last correction.
-  const suppliedPin = /^\d{6}$/.test(pin) && pinDigits(masked).match(/\b\d{6}\b/g)?.includes(pin);
+  const suppliedPin = /^\d{6}$/.test(pin) && normalizedPins(masked).match(/\b\d{6}\b/g)?.includes(pin);
   const pincode = suppliedPin ? pin : local.pincode;
   // Do not put an old field from the dialogue or a PIN correction into a
   // different field. Keep model-only details that the customer did supply.
@@ -122,12 +180,17 @@ function splitBeforeLandmark(value: string) {
   let end = value.lastIndexOf(",") + 1;
   // Once a comma follows a complete street, a word like "Park" or
   // "Garden" in the landmark should not move that boundary.
-  if (end && streetEnd.test(value.slice(0, end))) return [value.slice(0, end), value.slice(end)];
-  if (unit.test(value) || /\p{Nd}/u.test(value) || /^(?:पहला|पहली|दूसरी|முதல்|இரண்டாவது|ಮೊದಲ|ಎರಡನೇ)\s/u.test(value)) {
+  if (end && streetEnd.test(value.slice(0, end)) && !unit.test(value.slice(end))) {
+    return [value.slice(0, end), value.slice(end)];
+  }
+  if (unit.test(value) || building.test(value) || /\p{Nd}/u.test(value)
+      || /\b(?:road|street|rd|lane|gali|marg)\b|रोड|मार्ग|गली|தெரு|சாலை|ರಸ್ತೆ/iu.test(value)
+      || /^(?:पहला|पहली|दूसरी|முதல்|இரண்டாவது|ಮೊದಲ|ಎರಡನೇ)\s/u.test(value)) {
     // Keep a numbered lane/sector and any following locality together.
     // A comma after the house alone need not mark the end of the street.
-    const unitEnd = value.indexOf("[HOUSE]");
-    if (unitEnd >= 0 && !end) end = unitEnd + "[HOUSE]".length;
+    for (const match of value.matchAll(new RegExp(unit, "giu"))) {
+      end = Math.max(end, match.index + match[0].length);
+    }
     for (const match of value.matchAll(new RegExp(streetEnd.source, "giu"))) {
       const boundary = match.index + match[0].length;
       if (boundary > end && clean(value.slice(boundary))) end = boundary;
@@ -143,16 +206,16 @@ interface AddressOptions {
 }
 
 function findPincode(digits: string, addressPhase: boolean) {
-  const exact = [...digits.matchAll(/\b\d{6}\b/g)].at(-1);
+  const exact = [...digits.matchAll(/\b\d{3}[ -]?\d{3}\b/g)].at(-1);
   if (exact) return exact;
   if (addressPhase) {
-    // A mistyped or spaced PIN should never become a replacement street.
+    // A mistyped PIN should never become a replacement street.
     // Only infer these formats for a PIN label or a standalone reply.
     const reply = clean(digits);
-    for (const match of digits.matchAll(/\b(?:\d{3}[ -]\d{3}|[a-z\d]{1,9})\b/gi)) {
+    for (const match of digits.matchAll(/\b[a-z\d]{1,9}\b/gi)) {
       const token = match[0];
       if (!/^\d+$/.test(token) && token.replace(/\D/g, "").length < 4) continue;
-      if (token === reply || pinLabel.test(digits.slice(0, match.index))) return match;
+      if ((token === reply && token.length >= 4) || pinLabel.test(digits.slice(0, match.index))) return match;
     }
   }
   return /\b\d{4,7}\b(?!-\d)/.exec(digits);
@@ -165,24 +228,40 @@ export function parseAddress(text: string, { addressPhase, missing, scheduled }:
   if (pin) {
     const before = text.slice(0, pin.index);
     const labelled = pinLabel.test(before);
-    if (pin[0].length === 6 || labelled || addressPhase || /,\s*$/.test(before)) {
-      parts.pincode = pin[0];
+    const code = normalizedPins(pin[0]);
+    if (code.length === 6 || labelled || addressPhase || /,\s*$/.test(before)) {
+      parts.pincode = code;
       // Ignore PIN corrections and accompanying apologies as street candidates.
       body = clean(before.replace(pinLabel, ""));
       const after = clean(text.slice(pin.index + pin[0].length)).replace(/^(?:है |और )+/u, "");
       if (unit.test(after) || landmarkBefore.test(after) || landmarkAfter.test(after) || streetEnd.test(after)) {
         body = clean(body + " " + after);
+      } else if (!cityForPincode(code) && /^,\s*[\p{L}\p{M} ]+$/u.test(text.slice(pin.index + pin[0].length))) {
+        parts.city = after;
       }
     }
   }
-  // Require a label so names such as "City Hospital" remain landmarks.
+  // An unlabelled city can follow the landmark as a separate comma field.
   const city = /(?:\bcity|शहर|நகரம்|ನಗರ)\s*(?:is\b|है|:|=)\s*([^,;.!?।]+)/iu.exec(body);
   if (city) {
     parts.city = clean(city[1]);
     body = clean(body.replace(city[0], ""));
+  } else if (pin && body.includes(",")) {
+    const split = body.lastIndexOf(",");
+    const start = body.slice(0, split);
+    const tail = clean(body.slice(split + 1));
+    if (!cityForPincode(parts.pincode) && (landmarkBefore.test(start) || landmarkAfter.test(start)) && /^[\p{L}\p{M} ]+$/u.test(tail)
+        && !streetEnd.test(tail) && !landmarkAfter.test(tail)) {
+      parts.city = tail;
+      body = start;
+    }
   }
+  // Contact details can precede a bare house number, or follow a landmark.
+  body = clean(body.replace(/^(?:(?:hi|hello|i am|my name is|this is)[ ,]+)*\[NAME\](?:\s+(?:here|speaking))?[.,\s]*/iu, "")
+    .replace(/[,;]\s*(?:call|phone|email|mobile)?\s*\[(?:EMAIL|PHONE)\].*$/iu, ""));
   if (!body || (containsMaskedToken(body) && !unit.test(body))) return parts;
 
+  body = withoutIntroduction(body);
   const prefix = landmarkBefore.exec(body);
   const suffix = landmarkAfter.exec(body);
   let line = body;
@@ -190,22 +269,35 @@ export function parseAddress(text: string, { addressPhase, missing, scheduled }:
   if (prefix && (!suffix || prefix.index < suffix.index)) {
     line = body.slice(0, prefix.index);
     landmark = body.slice(prefix.index + prefix[0].length).replace(/^[\s:.,]*(?:is\s+)?/i, "");
+    const comma = landmark.indexOf(",");
+    const boundary = comma >= 0 ? comma : landmark.search(unit);
+    if (!street(line, "message") && boundary > 0) {
+      line = clean(landmark.slice(boundary));
+      landmark = landmark.slice(0, boundary);
+    }
   } else if (suffix) {
-    [line, landmark] = splitBeforeLandmark(body.slice(0, suffix.index));
+    const before = body.slice(0, suffix.index);
+    const after = clean(body.slice(suffix.index + suffix[0].length));
+    if (unit.test(after) || streetEnd.test(after) || bareUnit.test(after)) {
+      line = after;
+      landmark = before;
+    } else {
+      [line, landmark] = splitBeforeLandmark(before);
+    }
   }
   if (landmark) {
     parts.landmark = cleanLandmark(landmark);
   }
 
   const candidate = street(line, "message");
-  if (!candidate || containsMaskedToken(candidate.replaceAll("[HOUSE]", ""))) return parts;
+  if (!candidate || containsMaskedToken(candidate.replace(/\[HOUSE(?:_\d+)?\]/g, ""))) return parts;
   const remaining = missing?.filter(field => field !== "pincode" || !parts.pincode);
   const freeForm = addressPhase && !scheduled && !parts.landmark && !addressChange.test(body)
     && remaining?.length === 1 && (!parts.pincode || missing?.length === 2);
   // A reply to "which landmark?" can itself have a street suffix (e.g. a
   // park). An explicit unit, street number or address edit still takes priority.
   const field = freeForm ? remaining[0] : undefined;
-  if (unit.test(candidate) || (!scheduled && numberAtStart.test(candidate)) || (field !== "landmark" && streetEnd.test(candidate))) {
+  if (unit.test(candidate) || (!scheduled && bareUnit.test(candidate)) || (field !== "landmark" && streetEnd.test(candidate))) {
     parts.line1 = candidate;
   } else if (field === "line1" || field === "landmark") {
     const words = normalize(candidate);
@@ -216,12 +308,15 @@ export function parseAddress(text: string, { addressPhase, missing, scheduled }:
   return parts;
 }
 
-// The ten pilot cities. In the pilot data each prefix belongs to one city.
+// Prefixes can span several cities. Keep only known individual PINs.
 const pilotCities: Record<string, string> = {
-  "110": "Delhi", "226": "Lucknow", "302": "Jaipur", "400": "Mumbai", "411": "Pune",
-  "500": "Hyderabad", "560": "Bengaluru", "600": "Chennai", "641": "Coimbatore", "800": "Patna",
+  "110001": "Delhi", "110016": "Delhi", "110019": "Delhi", "226010": "Lucknow", "302001": "Jaipur",
+  "400001": "Mumbai", "400013": "Mumbai", "400021": "Mumbai", "400601": "Thane",
+  "411001": "Pune", "411021": "Pune", "500021": "Hyderabad", "500032": "Hyderabad",
+  "560001": "Bengaluru", "560034": "Bengaluru", "560038": "Bengaluru", "560071": "Bengaluru",
+  "600001": "Chennai", "600020": "Chennai", "600040": "Chennai", "641012": "Coimbatore", "800012": "Patna",
 };
 
 export function cityForPincode(pincode?: string): string | undefined {
-  return pincode ? pilotCities[pincode.slice(0, 3)] : undefined;
+  return pincode ? pilotCities[pincode] : undefined;
 }

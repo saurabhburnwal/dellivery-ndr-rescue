@@ -202,6 +202,16 @@ it.each([
   await c.confirmOnce(text, "want_prepaid");
 });
 
+it.each(["Main Road", "Main Street", "Cross Road"])("distinguishes a house number from an ordinal on %s", async street => {
+  const c = chat("en", "ADDRESS_ISSUE");
+  const incomplete = await c.turn("7th " + street + " near Hospital 600040");
+  expect(incomplete.state.pending).toBeUndefined();
+  expect(incomplete.state.collected.line1).toBe("7th " + street);
+  const read = await c.turn("7 " + street + " near Hospital 600040");
+  expect(read.state.pending).toMatchObject({ type: "address", line1: "7 " + street, landmark: "Hospital" });
+  await c.confirmOnce("yes");
+});
+
 it("distinguishes a weekday in a matching landmark from a separate schedule request", async () => {
   const c = chat("en", "ADDRESS_ISSUE");
   await c.turn("7 Lake Road, near Sun Bakery, 600040");
