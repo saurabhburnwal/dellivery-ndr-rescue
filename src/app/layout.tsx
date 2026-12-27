@@ -17,12 +17,15 @@ const knda = Noto_Sans_Kannada({ variable: "--font-knda", subsets: ["kannada"] }
 export const metadata: Metadata = {
   title: "Dellivery NDR Rescue",
   description: "An AI agent that rescues failed cash-on-delivery deliveries.",
+  // The design is light only. This tag asks the Dark Reader extension to leave the colours alone.
+  other: { "darkreader-lock": "true" },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   themeColor: "#3b3bf5",
+  colorScheme: "light",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
