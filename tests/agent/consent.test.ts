@@ -1,0 +1,310 @@
+import { describe, expect, it, vi } from "vitest";
+import { agentStep, openingMessage, reminderMessage, writeFailedMessage } from "@/lib/agent";
+import { checkExplicitConsent, isExplicitStop } from "@/lib/agent/consent";
+import { extractKeywords } from "@/lib/agent/keywords";
+import * as templates from "@/lib/agent/templates";
+import type { AgentDeps, Lang, NdrContext, ReasonCode } from "@/lib/agent/types";
+
+const MONDAY_IST = new Date("2026-12-28T04:00:00Z"); // Mon 2026-12-28 09:30 IST
+
+function makeNdr(overrides: Partial<NdrContext> = {}): NdrContext {
+  return {
+    awb: "AWB9001",
+    ndrId: "NDR9001",
+    reasonCode: "CUSTOMER_NOT_REACHABLE",
+    brand: "Vastra",
+    preferredLanguage: "en",
+    codAmount: 650,
+    city: "Bengaluru",
+    attemptNo: 1,
+    firstName: "Asha",
+    ...overrides,
+  };
+}
+
+describe("consent guard: protects writes even if Gemini/Groq hallucinates confirm_yes", () => {
+  it.each([
+    ["en", "Don't confirm yet, let me check"],
+    ["en", "I'm not sure yet"],
+    ["en", "How do I confirm?"],
+    ["en", "Ok only if you give ₹100 off"],
+    ["en", "Yes but make it Thursday morning"],
+    ["hinglish", "Ruko bhai, ghar pe poochh ke batata hoon"],
+    ["hi", "अभी हाँ मत समझिए, पहले घर पर पूछना है"],
+    ["ta", "இது சரியில்லை"],
+    ["kn", "ಇದು ಸರಿಯಿಲ್ಲ"],
+  ] as const)("blocks hallucinated confirm_yes for %s: %s", async (lang, text) => {
+    const ndr = makeNdr({ preferredLanguage: lang });
+    const { state: s0 } = openingMessage(ndr);
+    const deps: AgentDeps = {
+      now: () => MONDAY_IST,
+      checkPincode: async () => ({ serviceable: true }),
+      extract: async (masked, ctx) => extractKeywords(masked, ctx),
+    };
+
+    const readBack = await agentStep(s0, ndr, "Tomorrow evening", deps);
+    expect(readBack.state.phase).toBe("confirm_slot");
+
+    // Simulate a buggy LLM that always returns confirm_yes on the raw turn.
+    const buggyLlmDeps: AgentDeps = {
+      ...deps,
+      extract: async () => ({ intent: "confirm_yes", language: lang }),
+    };
+    const res = await agentStep(readBack.state, ndr, text, buggyLlmDeps);
+    expect(res.actions).toEqual([]);
+    expect(res.replies.length).toBeGreaterThan(0);
+  });
+
+  it("blocks confirm_yes when a pending RTO is answered with a redelivery request", async () => {
+    const ndr = makeNdr({ reasonCode: "CUSTOMER_REFUSED" });
+    const { state: s0 } = openingMessage(ndr);
+    const deps: AgentDeps = {
+      now: () => MONDAY_IST,
+      checkPincode: async () => ({ serviceable: true }),
+      extract: async (masked, ctx) => extractKeywords(masked, ctx),
+    };
+    const rtoReadBack = await agentStep(s0, ndr, "Cancel it", deps);
+    expect(rtoReadBack.state.phase).toBe("confirm_rto");
+
+    // Even if LLM says confirm_yes, consent guard sees "deliver" conflicting with RTO.
+    const buggyDeps: AgentDeps = {
+      ...deps,
+      extract: async () => ({ intent: "confirm_yes", language: "en" }),
+    };
+    const res = await agentStep(rtoReadBack.state, ndr, "Yes, schedule a re-attempt please", buggyDeps);
+    expect(res.actions).toEqual([]);
+    expect(res.state.phase).toBe("collect_slot");
+  });
+
+  it("allows clean explicit yes in all 5 languages", () => {
+    for (const ok of ["Yes", "Haanji", "हाँ बिल्कुल", "ஆமா", "ಹೌದು"]) {
+      expect(checkExplicitConsent(ok, { type: "reattempt", date: "2026-12-29", slot: "evening" })).toEqual({
+        allowed: true,
+      });
+    }
+  });
+});
+
+describe("refusal insistence at confirm_rto and withdrawal", () => {
+  it.each([
+    ["hi", "नहीं चाहिए, वापस भेज दो"],
+    ["en", "I said cancel it"],
+  ] as const)("repeated refusal at confirm_rto commits RTO (%s: %s)", async (lang, insist) => {
+    const ndr = makeNdr({ reasonCode: "CUSTOMER_REFUSED", preferredLanguage: lang });
+    const { state: s0 } = openingMessage(ndr);
+    const deps: AgentDeps = {
+      now: () => MONDAY_IST,
+      checkPincode: async () => ({ serviceable: true }),
+      extract: async (masked, ctx) => extractKeywords(masked, ctx),
+    };
+
+    const t1 = await agentStep(s0, ndr, "Cancel my order", deps);
+    expect(t1.state.phase).toBe("confirm_rto");
+    expect(t1.actions).toEqual([]);
+
+    const t2 = await agentStep(t1.state, ndr, insist, deps);
+    expect(t2.actions).toHaveLength(1);
+    expect(t2.actions[0].type).toBe("rto");
+    expect(t2.state).toMatchObject({ phase: "closed", outcome: "rto" });
+  });
+
+  it("withdraws pending RTO on Don't cancel and moves to slot collection", async () => {
+    const ndr = makeNdr({ reasonCode: "CUSTOMER_REFUSED" });
+    const { state: s0 } = openingMessage(ndr);
+    const deps: AgentDeps = {
+      now: () => MONDAY_IST,
+      checkPincode: async () => ({ serviceable: true }),
+      extract: async (masked, ctx) => extractKeywords(masked, ctx),
+    };
+    const t1 = await agentStep(s0, ndr, "Cancel my order", deps);
+    const t2 = await agentStep(t1.state, ndr, "Don't cancel", deps);
+    expect(t2.actions).toEqual([]);
+    expect(t2.state.phase).toBe("collect_slot");
+    expect(t2.state.pending).toBeUndefined();
+  });
+});
+
+describe("STOP opt-out before LLM in every phase, including closed and handed_off", () => {
+  it("opts out without calling extract in active, closed, and handed_off phases", async () => {
+    const ndr = makeNdr();
+    const { state: s0 } = openingMessage(ndr);
+
+    for (const phase of ["collect_slot", "closed", "handed_off"] as const) {
+      const extract = vi.fn(async () => ({ intent: "unclear" as const, language: "en" as const }));
+      const deps: AgentDeps = {
+        now: () => MONDAY_IST,
+        checkPincode: async () => ({ serviceable: true }),
+        extract,
+      };
+      const res = await agentStep({ ...s0, phase }, ndr, "STOP 🛑", deps);
+      expect(extract).not.toHaveBeenCalled();
+      expect(res.actions).toEqual([{ type: "opt_out" }]);
+      expect(res.replies).toHaveLength(1);
+      expect(res.state).toMatchObject({ optedOut: true, phase: "closed", outcome: "opt_out" });
+
+      const after = await agentStep(res.state, ndr, "Hello?", deps);
+      expect(extract).not.toHaveBeenCalled();
+      expect(after.actions).toEqual([]);
+      expect(after.replies).toEqual([]);
+    }
+  });
+
+  it("does not trigger STOP on bus stop, wait, non-stop, or parking instructions", () => {
+    for (const safe of [
+      "Near the bus stop",
+      "रुको एक मिनट",
+      "एक मिनट रुको, मैं पता देख रहा हूँ",
+      "Non-stop meetings today",
+      "நாளை காலை வாசலில் வண்டியை நிறுத்துங்கள்",
+    ]) {
+      expect(isExplicitStop(safe), safe).toBe(false);
+    }
+  });
+});
+
+describe("closed phase: change request vs Thanks", () => {
+  it("hands off to Dellivery team once on booking change, stays silent on Thanks", async () => {
+    const ndr = makeNdr();
+    const { state: s0 } = openingMessage(ndr);
+    const deps: AgentDeps = {
+      now: () => MONDAY_IST,
+      checkPincode: async () => ({ serviceable: true }),
+      extract: async (masked, ctx) => extractKeywords(masked, ctx),
+    };
+
+    const t1 = await agentStep(s0, ndr, "Tomorrow evening", deps);
+    const booked = await agentStep(t1.state, ndr, "Yes", deps);
+    expect(booked.state).toMatchObject({ phase: "closed", outcome: "reattempt" });
+
+    // "Thanks" gets no action and no reply.
+    const thanks = await agentStep(booked.state, ndr, "Thanks!", deps);
+    expect(thanks.actions).toEqual([]);
+    expect(thanks.replies).toEqual([]);
+    expect(thanks.state.phase).toBe("closed");
+
+    // Requesting a change gets one polite Dellivery handoff, no write.
+    const change = await agentStep(thanks.state, ndr, "Actually can I change it to Thursday morning?", deps);
+    expect(change.actions).toEqual([]);
+    expect(change.state).toMatchObject({ phase: "handed_off", outcome: "handoff" });
+    expect(change.replies).toHaveLength(1);
+    expect(change.replies[0]).toContain("Dellivery");
+
+    // Further messages get silence (only one polite reply).
+    const later = await agentStep(change.state, ndr, "Please change it", deps);
+    expect(later.actions).toEqual([]);
+    expect(later.replies).toEqual([]);
+  });
+});
+
+describe("address safety: masked tokens never overwrite collected fields & single-field edits", () => {
+  it("ignores LLM line1 containing [PHONE] and preserves existing street", async () => {
+    const ndr = makeNdr({ reasonCode: "ADDRESS_ISSUE" });
+    const { state: s0 } = openingMessage(ndr);
+    const keywordDeps: AgentDeps = {
+      now: () => MONDAY_IST,
+      checkPincode: async () => ({ serviceable: true }),
+      extract: async (masked, ctx) => extractKeywords(masked, ctx),
+    };
+
+    const t1 = await agentStep(s0, ndr, "Flat 10, MG Road, near Metro Park", keywordDeps);
+    expect(t1.state.collected.line1).toBe("Flat 10, MG Road");
+
+    // Simulate an LLM that mistakenly puts [PHONE] into line1.
+    const badLlmDeps: AgentDeps = {
+      ...keywordDeps,
+      extract: async () => ({
+        intent: "provide_address",
+        language: "en",
+        line1: "Call [PHONE]",
+      }),
+    };
+    const t2 = await agentStep(t1.state, ndr, "Call 9876543210", badLlmDeps);
+    expect(t2.state.collected.line1).toBe("Flat 10, MG Road");
+    expect(t2.actions).toEqual([]);
+  });
+
+  it("changes only the mentioned field during address correction", async () => {
+    const ndr = makeNdr({ reasonCode: "ADDRESS_ISSUE" });
+    const { state: s0 } = openingMessage(ndr);
+    const checkPincode = vi.fn(async () => ({ serviceable: true }));
+    const deps: AgentDeps = {
+      now: () => MONDAY_IST,
+      checkPincode,
+      extract: async (masked, ctx) => extractKeywords(masked, ctx),
+    };
+
+    const t1 = await agentStep(s0, ndr, "Flat 10, MG Road, near Old School, 560071", deps);
+    expect(t1.state.phase).toBe("confirm_address");
+    expect(checkPincode).toHaveBeenCalledTimes(1);
+
+    // Correct only the landmark: line1 and pincode stay intact.
+    const t2 = await agentStep(t1.state, ndr, "Near City Mall", deps);
+    expect(t2.state.phase).toBe("confirm_address");
+    expect(t2.state.pending).toMatchObject({
+      type: "address",
+      line1: "Flat 10, MG Road",
+      landmark: "City Mall",
+      pincode: "560071",
+    });
+  });
+});
+
+describe("customer wording rules across all 5 languages", () => {
+  const langs: Lang[] = ["en", "hinglish", "hi", "ta", "kn"];
+  const reasons: ReasonCode[] = [
+    "CUSTOMER_NOT_REACHABLE",
+    "FUTURE_DELIVERY_REQUESTED",
+    "ADDRESS_ISSUE",
+    "COD_NOT_READY",
+    "CUSTOMER_REFUSED",
+  ];
+  const forbidden = /\b(?:TMS|RTO|NDR|re-?attempt)\b|\d{4}-\d{2}-\d{2}/i;
+
+  it("never exposes ISO dates or TMS/RTO/NDR/re-attempt jargon in any language", () => {
+    const dates = ["2026-12-28", "2026-12-29", "2026-12-30"];
+    const addr = { line1: "Flat 5, Main Road", landmark: "City Park", city: "Bengaluru", pincode: "560071" };
+
+    for (const lang of langs) {
+      const texts: string[] = [];
+      for (const reasonCode of reasons) {
+        const ndr = makeNdr({ preferredLanguage: lang, reasonCode });
+        const { state, replies } = openingMessage(ndr);
+        texts.push(replies[0], reminderMessage(state, ndr));
+      }
+      texts.push(
+        templates.askSlotText(lang, dates, "friendly"),
+        templates.askDayOnlyText(lang, "evening", dates, "friendly"),
+        templates.askSlotOnlyText(lang, "2026-12-28", "friendly", "2026-12-28"),
+        templates.invalidDateText(lang, "sunday", dates, "friendly"),
+        templates.invalidDateText(lang, "too_far", dates, "friendly"),
+        templates.confirmReattemptText(lang, "2026-12-28", "evening", "friendly", "2026-12-27"),
+        templates.reattemptDoneText(lang, "2026-12-28", "evening", "friendly", "2026-12-27"),
+        templates.confirmAddressText(lang, addr, "friendly"),
+        templates.addressDoneText(lang, addr, "friendly"),
+        templates.confirmPrepaidText(lang, 650, "friendly"),
+        templates.prepaidDoneText(lang, "friendly"),
+        templates.clarifyRefusalText(lang, makeNdr({ preferredLanguage: lang }), "friendly"),
+        templates.confirmRtoText(lang, "AWB9001", "Vastra", "friendly"),
+        templates.rtoDoneText(lang, "friendly"),
+        templates.optOutConfirmText(lang, "friendly"),
+        templates.politeCloseAbuseText(lang, "friendly"),
+        templates.noPromiseText(lang, "friendly"),
+        templates.handoffText(lang, "friendly"),
+        templates.closedBookingChangeText(lang, "friendly"),
+        writeFailedMessage(lang),
+      );
+
+      for (const text of texts) {
+        expect(text, `[${lang}] ${text}`).not.toMatch(forbidden);
+      }
+    }
+
+    // Spot-check natural localized date formats.
+    expect(templates.formatDateWithSlot("2026-12-28", "evening", "en")).toBe("Mon, 28 Dec, evening");
+    expect(templates.formatDateWithSlot("2026-12-28", "evening", "hi")).toBe("सोमवार, 28 दिसंबर, शाम");
+    expect(templates.formatDateWithSlot("2026-12-28", "evening", "hinglish", "2026-12-27")).toBe(
+      "kal (Mon, 28 Dec) shaam ko",
+    );
+    expect(templates.optOutConfirmText("ta", "friendly")).not.toContain("விலக்கப்பட்டுவிட்டீர்கள்");
+  });
+});

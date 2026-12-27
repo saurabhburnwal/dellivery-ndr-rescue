@@ -47,7 +47,8 @@ describe("machine: core contract rules", () => {
     const t1 = await agentStep(s0, ndr, "Please deliver tomorrow evening", deps);
     expect(t1.actions).toEqual([]);
     expect(t1.state.phase).toBe("confirm_slot");
-    expect(t1.replies[0]).toContain("2026-05-05");
+    expect(t1.replies[0]).toContain("Tue, 5 May");
+    expect(t1.replies[0]).not.toMatch(/\d{4}-\d{2}-\d{2}/);
 
     const t2 = await agentStep(t1.state, ndr, "Yes, correct", deps);
     expect(t2.actions).toEqual([
