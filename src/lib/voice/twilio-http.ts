@@ -18,7 +18,7 @@ function publicBase(request: Request) {
 
 export async function dialDemo(request: Request, conversationId: string) {
   if (!twilioConfigured()) {
-    return Response.json({ error: "Configure Twilio credentials, TWILIO_FROM_NUMBER and DEMO_CALL_TO before calling." },
+    return Response.json({ error: "Phone calls are switched off here. Use the browser call instead." },
       { status: 409 });
   }
   const call = await reserveTwilio(conversationId);

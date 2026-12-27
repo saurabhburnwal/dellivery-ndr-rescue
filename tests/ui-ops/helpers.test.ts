@@ -79,7 +79,7 @@ describe("demo controls", () => {
   });
 
   it("preserves the server's Twilio setup instructions on a 409", async () => {
-    const error = "Configure Twilio credentials, TWILIO_FROM_NUMBER and DEMO_CALL_TO before calling.";
+    const error = "Phone calls are switched off here. Use the browser call instead.";
     vi.stubGlobal("fetch", vi.fn()
       .mockResolvedValueOnce(Response.json({ error }, { status: 409 }))
       .mockResolvedValueOnce(new Response(error, { status: 409 })));
