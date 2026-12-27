@@ -18,6 +18,7 @@ export function voiceDatabase(...ids: string[]) {
   }, 30_000);
   beforeEach(async () => {
     await pg.exec("TRUNCATE conversations CASCADE");
+    if (!ids.length) return;
     const ndr = ndrSchema.parse(fixture.body.data[0]);
     await db.insert(schema.conversations).values(ids.map(id => ({
       id, token: id, ndr, ndrId: ndr.ndr_id, awb: ndr.awb, brand: ndr.brand, tmsKeyEnc: "test",

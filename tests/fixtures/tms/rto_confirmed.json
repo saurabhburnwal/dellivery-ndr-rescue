@@ -1,0 +1,16 @@
+{
+  "status": 200,
+  "headers": {},
+  "body": {
+    "awb": "DLVSTEST0001",
+    "status": "RTO_CONFIRMED",
+    "next_attempt": null,
+    "address": {
+      "line1": "Flat 4, Sample Road",
+      "city": "Chennai",
+      "pincode": "600001"
+    },
+    "payment_mode": "COD",
+    "opted_out": false
+  }
+}

@@ -1,34 +1,26 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
-import type { Lang } from "@/lib/agent/types";
+import { z } from "zod";
+import { decrypt, encrypt } from "../crypto";
+import { languageSchema } from "../tms/types";
+import { conversationIdSchema } from "./http";
 
-export interface TtsInput {
-  text: string;
-  lang: Lang;
-  conversationId: string;
-}
+export const ttsInput = z.object({
+  text: z.string().regex(/\S/),
+  lang: languageSchema,
+  conversationId: conversationIdSchema,
+});
+export type TtsInput = z.infer<typeof ttsInput>;
 
-export function signTts({ text, lang, conversationId }: TtsInput): string {
-  const secret = process.env.SESSION_SECRET;
-  if (!secret?.trim()) throw new Error("SESSION_SECRET is required to sign TTS URLs");
-  return createHmac("sha256", secret)
-    .update(JSON.stringify(["/api/voice/tts", conversationId, lang, text]))
-    .digest("base64url");
-}
-
-export function verifyTtsSignature(input: TtsInput, signature: string | null): boolean {
-  if (!process.env.SESSION_SECRET?.trim() || !signature || !/^[\w-]{43}$/.test(signature)) {
-    return false;
-  }
-  return timingSafeEqual(Buffer.from(signTts(input)), Buffer.from(signature));
-}
-
-export function signedTtsUrl(baseUrl: string, input: TtsInput): string {
+export function encryptedTtsUrl(baseUrl: string, input: TtsInput): string {
   const url = new URL("/api/voice/tts", baseUrl);
-  url.search = new URLSearchParams({
-    text: input.text,
-    lang: input.lang,
-    c: input.conversationId,
-    sig: signTts(input),
-  }).toString();
+  url.searchParams.set("t", encrypt(JSON.stringify(input), "tts"));
   return url.href;
+}
+
+export function readTtsToken(token: string | null): TtsInput | null {
+  if (!token) return null;
+  try {
+    return ttsInput.parse(JSON.parse(decrypt(token, "tts")));
+  } catch {
+    return null;
+  }
 }

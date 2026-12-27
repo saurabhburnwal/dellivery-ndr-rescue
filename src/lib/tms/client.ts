@@ -35,11 +35,12 @@ export class TmsError extends Error {
   }
 }
 
-function retryAfterMs(header: string | null) {
-  if (!header) return 0;
+function retryAfterMs(header: string | null, fallback: number) {
+  if (!header) return fallback;
   const seconds = Number(header);
   if (Number.isFinite(seconds)) return seconds * 1000;
-  return Date.parse(header) - Date.now() || 0;
+  const date = Date.parse(header);
+  return Number.isFinite(date) ? date - Date.now() : fallback;
 }
 
 const errorSchema = z.object({
@@ -48,7 +49,7 @@ const errorSchema = z.object({
 const pageSchema = z.object({ data: z.array(ndrSchema), next_page: z.number().int().positive().nullable() });
 const pinSchema = z.looseObject({ serviceable: z.boolean() });
 
-function matches(shipment: Shipment, action: WriteAction) {
+function matches(shipment: z.infer<typeof writeResponseSchema>, action: WriteAction) {
   switch (action.type) {
     case "reattempt":
       return shipment.next_attempt?.date === action.date && shipment.next_attempt.slot === action.slot;
@@ -60,7 +61,7 @@ function matches(shipment: Shipment, action: WriteAction) {
     case "opt_out":
       return shipment.opted_out;
     case "rto":
-      return ["RTO", "RTO_INITIATED", "RTO_REQUESTED"].includes(shipment.status);
+      return shipment.status === "RTO_CONFIRMED";
   }
 }
 
@@ -129,7 +130,7 @@ export class TmsClient {
           method: post ? "POST" : "GET", headers, body, signal, cache: "no-store", redirect: "error",
         });
         if (!response.ok) {
-          retryAfter = retryAfterMs(response.headers.get("retry-after"));
+          retryAfter = retryAfterMs(response.headers.get("retry-after"), response.status === 429 ? 3_000 : 0);
           const error = errorSchema.safeParse(await response.json().catch(() => null));
           throw new TmsError(response.status, error.data?.error.code ?? `HTTP_${response.status}`);
         }
@@ -165,7 +166,8 @@ export class TmsClient {
 
   async getNdrByAwb(awb: string): Promise<NdrEvent | null> {
     const { items } = await this.listNdr({ awb });
-    return items.find(item => item.awb === awb) ?? null;
+    const attempts = items.filter(item => item.awb === awb).sort((a, b) => b.attempt_no - a.attempt_no);
+    return attempts.find(item => item.status === "open") ?? attempts[0] ?? null;
   }
 
   getShipment(awb: string, attempts = maxAttempts): Promise<Shipment> {
@@ -185,7 +187,7 @@ export class TmsClient {
       const shipment = await this.request(path, writeResponseSchema, {
         body, key: idempotencyKey, onAttempt, onReplay: () => { replayed = true; },
       });
-      if (shipment.awb === awb) return { status: "ok", shipment, replayed };
+      if (shipment.awb === awb && matches(shipment, action)) return { status: "ok", shipment, replayed };
     } catch (error) {
       if (!(error instanceof TmsError) || !error.retryable) throw error;
     }

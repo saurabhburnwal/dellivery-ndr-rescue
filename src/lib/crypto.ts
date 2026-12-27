@@ -13,28 +13,33 @@ export function webhookSignature() {
   return createHmac("sha256", requireEnv("SESSION_SECRET")).update("tms-webhook").digest("hex");
 }
 
-function encryptionKey() {
-  return Buffer.from(hkdfSync("sha256", requireEnv("SESSION_SECRET"), "", "ndr/tms-key/v1", 32));
+type Purpose = "tms-key" | "tts";
+
+function encryptionKey(purpose: Purpose) {
+  return Buffer.from(hkdfSync("sha256", requireEnv("SESSION_SECRET"), "", `ndr/${purpose}/v1`, 32));
 }
 
-// A stable, opaque primary key allows an atomic insert for each (key, AWB)
-// while the encrypted credential uses a fresh nonce every time.
-export function conversationIdFor(awb: string, apiKey: string) {
+// Keep the original ID for the first attempt. Later failures have their own NDR.
+export function conversationIdFor(awb: string, apiKey: string, ndrId?: string) {
+  const parts = ["ndr/conversation/v1", awb, apiKey];
+  if (ndrId) parts.push(ndrId);
   return createHmac("sha256", requireEnv("SESSION_SECRET"))
-    .update(JSON.stringify(["ndr/conversation/v1", awb, apiKey]))
+    .update(JSON.stringify(parts))
     .digest("base64url");
 }
 
-export function encrypt(plaintext: string): string {
+export function encrypt(plaintext: string, purpose: Purpose = "tms-key"): string {
   const iv = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", encryptionKey(), iv);
+  const cipher = createCipheriv("aes-256-gcm", encryptionKey(purpose), iv);
   const ciphertext = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
   return Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString("base64url");
 }
 
-export function decrypt(encoded: string): string {
+export function decrypt(encoded: string, purpose: Purpose = "tms-key"): string {
   const data = Buffer.from(encoded, "base64url");
-  const decipher = createDecipheriv("aes-256-gcm", encryptionKey(), data.subarray(0, 12), { authTagLength: 16 });
+  // Buffer accepts multiple spellings of the same bytes. Accept only the one we issued.
+  if (data.toString("base64url") !== encoded) throw new Error("Invalid encoding");
+  const decipher = createDecipheriv("aes-256-gcm", encryptionKey(purpose), data.subarray(0, 12), { authTagLength: 16 });
   decipher.setAuthTag(data.subarray(12, 28));
   return Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]).toString("utf8");
 }

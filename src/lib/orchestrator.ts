@@ -1,7 +1,7 @@
-import { and, asc, desc, eq, ilike, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import {
-  openingMessage, reminderMessage, type BrandConfig, type Lang, type ReasonCode, type Slot,
+  openingMessage, type BrandConfig, type Lang, type ReasonCode, type Slot,
 } from "./agent";
 import { contactFilter } from "./chat-view";
 import { conversationIdFor, decrypt, encrypt } from "./crypto";
@@ -19,11 +19,13 @@ import { requestDeadline, TmsClient, TmsDeferred, TmsError, tmsKeyHash } from ".
 import { reconcileWrites } from "./tms/journal";
 import { browserCall, closeOpenCall, expired, incoming, runCalls } from "./voice/calls";
 import type { NdrEvent } from "./tms/types";
+import { attemptsFor, blocksNewAttempt, canStart } from "./orchestrator/attempts";
 import { brandFor, clientFor, context, eventRef, recordMessages } from "./orchestrator/shared";
 import { handleCustomerMessage, resumeTurns, type ChatOptions } from "./orchestrator/inbox";
+import { runFollowUps, sendReminderIfDue } from "./orchestrator/follow-up";
 import { chatProposal } from "./orchestrator/confirmation";
 
-export { handleCustomerMessage };
+export { handleCustomerMessage, sendReminderIfDue };
 export type { Channel } from "./db/schema";
 
 type StartInput = { awb: string; tmsApiKey: string; channel: Channel };
@@ -39,7 +41,7 @@ async function existingStart(id: string) {
   const [row] = await db.select({
     token: conversations.token, firstContactAt: conversations.firstContactAt,
   }).from(conversations).where(eq(conversations.id, id));
-  if (!row) return null;
+  if (!row) throw new NotFoundError("Conversation not found");
   // Replay only the opening, never the customer's subsequent chat history.
   const opening = row.firstContactAt ? await db.select({ text: messages.text }).from(messages)
     .where(and(eq(messages.conversationId, id), eq(messages.role, "agent"),
@@ -48,11 +50,18 @@ async function existingStart(id: string) {
 }
 
 async function startFromSnapshot(ndr: NdrEvent, apiKey: string, channel: Channel) {
-  const id = conversationIdFor(ndr.awb, apiKey);
-  if (ndr.opted_out === true || ndr.customer.opted_out === true) return null;
-  const { state, replies } = openingMessage(context(ndr), await brandFor(ndr.brand));
-  const firstContactAt = new Date();
+  const firstId = conversationIdFor(ndr.awb, apiKey);
+  const brand = await brandFor(ndr.brand);
   return getDb().transaction(async tx => {
+    // Serialize later attempts on the original row. Recheck after the lock in
+    // case a poll and a webhook saw different snapshots at the same time.
+    const [first] = await tx.select({ id: conversations.id }).from(conversations)
+      .where(eq(conversations.id, firstId)).for("update");
+    const prior = first ? await attemptsFor([ndr.awb], apiKey, tx) : [];
+    if (!canStart(ndr, prior)) return null;
+    const id = first ? conversationIdFor(ndr.awb, apiKey, ndr.ndr_id) : firstId;
+    const { state, replies } = openingMessage(context(ndr), brand);
+    const firstContactAt = new Date();
     const [row] = await tx.insert(conversations).values({
       id, token: nanoid(32), awb: ndr.awb, ndrId: ndr.ndr_id, tmsKeyEnc: encrypt(apiKey),
       reasonCode: ndr.reason_code, brand: ndr.brand, lang: state.lang, channel, ndr,
@@ -68,19 +77,32 @@ async function startFromSnapshot(ndr: NdrEvent, apiKey: string, channel: Channel
   });
 }
 
+async function startOrReplay(ndr: NdrEvent, apiKey: string, channel: Channel) {
+  const created = await startFromSnapshot(ndr, apiKey, channel);
+  if (created) return created;
+  // A simultaneous start may have won the insert.
+  const prior = await attemptsFor([ndr.awb], apiKey);
+  const existing = prior.find(row => row.ndrId === ndr.ndr_id) ?? prior[0];
+  if (!existing) throw new NotFoundError("Conversation not found");
+  return existingStart(existing.id);
+}
+
 export async function startConversation({ awb, tmsApiKey, channel }: StartInput, deadline = requestDeadline()) {
   const id = conversationIdFor(awb, tmsApiKey);
   const running = starts.get(id);
   if (running) return running;
   const start = async () => {
-    const existing = await existingStart(id);
-    if (existing) return existing;
+    const prior = await attemptsFor([awb], tmsApiKey);
+    const current = prior.find(blocksNewAttempt);
+    if (current) return existingStart(current.id);
     const ndr = await clientFor(tmsApiKey, deadline).getNdrByAwb(awb);
-    if (!ndr || ndr.status === "closed") throw new NotFoundError("NDR not found");
-    // A webhook or concurrent start may have won the insert while we read the NDR.
-    const result = await startFromSnapshot(ndr, tmsApiKey, channel) ?? await existingStart(id);
-    if (!result) throw new NotFoundError("Conversation not found");
-    return result;
+    const same = prior.find(row => row.ndrId === ndr?.ndr_id);
+    if (same) return existingStart(same.id);
+    if (!ndr || !canStart(ndr, prior)) {
+      if (prior.length) return existingStart(prior[0].id);
+      throw new NotFoundError("NDR not found");
+    }
+    return startOrReplay(ndr, tmsApiKey, channel);
   };
   const pending = start();
   starts.set(id, pending);
@@ -100,38 +122,6 @@ async function getConversation(id: string, db = getDb()) {
   return conversation;
 }
 
-function unansweredBefore(now: Date, minutes: number) {
-  return and(
-    inArray(conversations.status, ["active", "awaiting_confirmation"]),
-    eq(conversations.humanTakeover, false),
-    eq(conversations.optedOut, false),
-    isNull(conversations.lastCustomerAt),
-    lte(conversations.firstContactAt, new Date(now.getTime() - minutes * 60_000)),
-  );
-}
-
-function reminderDue(now: Date, manual = false) {
-  return and(unansweredBefore(now, manual ? 0 : getEnv().REMINDER_AFTER_MINUTES),
-    manual ? undefined : inArray(conversations.channel, ["web", "voice", "twilio"]),
-    isNull(conversations.reminderSentAt), isNull(conversations.voiceCallAt),
-    or(isNull(conversations.lockedUntil), lte(conversations.lockedUntil, sql`now()`)));
-}
-
-export async function sendReminderIfDue(conversationId: string, now: Date, manual = false): Promise<boolean> {
-  return getDb().transaction(async tx => {
-    // Conditional update claims the reminder even if two cron ticks overlap.
-    const [row] = await tx.update(conversations).set({ reminderSentAt: now })
-      .where(and(eq(conversations.id, conversationId), reminderDue(now, manual))).returning();
-    if (!row) return false;
-    const text = reminderMessage(row.agentState, context(row.ndr));
-    await tx.update(conversations).set({ agentState: { ...row.agentState, reminderSent: true } })
-      .where(eq(conversations.id, conversationId));
-    await recordMessages(tx, row, row.channel, "agent", [text], now);
-    await appendTimeline({ ...eventRef(row), type: "reminder_sent", createdAt: now }, tx);
-    return true;
-  });
-}
-
 export function runTick(now = new Date(), deadline = requestDeadline()) {
   return withBackgroundTms(() => tick(now, deadline));
 }
@@ -149,13 +139,7 @@ async function resumeWhenReady(deadline: number) {
 }
 
 async function tick(now: Date, deadline: number) {
-  const db = getDb();
-  const due = await db.select({ id: conversations.id }).from(conversations).where(reminderDue(now));
-  let reminders = 0;
-  for (const { id } of due) {
-    if (Date.now() >= deadline) break;
-    if (await sendReminderIfDue(id, now)) reminders++;
-  }
+  const reminders = await runFollowUps(now, deadline);
   const voiceDue = await runCalls(now, deadline);
   let ingested = 0;
   try {
@@ -245,9 +229,10 @@ export async function handleChatCall(token: string, action: "start" | "accept" |
   return browserCall(await chatId(token), action);
 }
 
-type Filters = { status?: ConversationStatus; reason?: ReasonCode; brand?: string; lang?: Lang; q?: string };
+type Filters = { status?: ConversationStatus; reason?: ReasonCode; brand?: string; lang?: Lang; q?: string; page?: number };
 
-export async function listConversations({ status, reason, brand, lang, q }: Filters = {}) {
+export async function listConversations({ status, reason, brand, lang, q, page = 1 }: Filters = {}) {
+  const pageSize = 100;
   const search = q && `%${q}%`;
   const db = getDb();
   // Keep creation order within each priority. Limit IDs before looking up
@@ -256,9 +241,7 @@ export async function listConversations({ status, reason, brand, lang, q }: Filt
     desc(sql`(${conversations.humanTakeover} or ${conversations.status} = 'handed_off')`),
     desc(conversations.createdAt), asc(conversations.id),
   ];
-  const queue = db.select({
-    id: conversations.id, total: sql<number>`(count(*) over ())::int`.as("total"),
-  }).from(conversations).where(and(
+  const filters = and(
     status ? eq(conversations.status, status) : undefined,
     reason ? eq(conversations.reasonCode, reason) : undefined,
     brand ? eq(conversations.brand, brand) : undefined,
@@ -267,7 +250,10 @@ export async function listConversations({ status, reason, brand, lang, q }: Filt
       ilike(conversations.awb, search), ilike(conversations.ndrId, search), ilike(conversations.brand, search),
       ilike(sql`${conversations.ndr}->'customer'->>'name'`, search),
     ) : undefined,
-  )).orderBy(...order).limit(100).as("queue");
+  );
+  const queue = db.select({
+    id: conversations.id, total: sql<number>`(count(*) over ())::int`.as("total"),
+  }).from(conversations).where(filters).orderBy(...order).limit(pageSize).offset((page - 1) * pageSize).as("queue");
   // Use the same message order as the thread, including when timestamps tie.
   const latest = db.select({
     role: messages.role, text: messages.text, createdAt: messages.createdAt,
@@ -293,7 +279,9 @@ export async function listConversations({ status, reason, brand, lang, q }: Filt
     const text = Array.from(filter(lastMessage.text)).slice(0, 80).join("");
     return { ...row, lastMessage: { ...lastMessage, text } };
   });
-  return { conversations: items, total: rows[0]?.total ?? 0 };
+  // An offset past the end leaves no row to carry the window count.
+  const total = rows[0]?.total ?? (page === 1 ? 0 : await db.$count(conversations, filters));
+  return { conversations: items, total, page, pageSize };
 }
 
 export async function getConversationDetail(conversationId: string) {
@@ -304,6 +292,34 @@ export async function getConversationDetail(conversationId: string) {
   }).from(messages)
     .where(eq(messages.conversationId, conversationId)).orderBy(asc(messages.id));
   return { conversation, messages: history, timeline: await listTimeline({ conversationId }) };
+}
+
+export async function getShipmentHistory(conversationId: string) {
+  const deadline = Date.now() + 8_000;
+  const [row] = await getDb().select({
+    awb: conversations.awb, ndr: conversations.ndr, key: conversations.tmsKeyEnc,
+  }).from(conversations).where(eq(conversations.id, conversationId));
+  if (!row) throw new NotFoundError("Conversation not found");
+
+  let shipment;
+  try {
+    shipment = await clientFor(decrypt(row.key), deadline).getShipment(row.awb);
+  } catch {
+    return null;
+  }
+  if (shipment.awb !== row.awb) return null;
+  const { status, next_attempt, payment_mode, opted_out, timeline } = shipment;
+  return {
+    shipment: {
+      status, nextAttempt: next_attempt && { date: next_attempt.date, slot: next_attempt.slot },
+      paymentMode: payment_mode, optedOut: opted_out,
+    },
+    timeline: timeline.map(({ event, at, detail }) => ({
+      event, at, detail: typeof detail === "object" && detail ? JSON.stringify(detail) : String(detail ?? ""),
+    })),
+    attemptNo: row.ndr.attempt_no,
+    courierRemark: row.ndr.courier_remark ?? null,
+  };
 }
 
 export async function setTakeover(conversationId: string, on: boolean) {
@@ -336,39 +352,62 @@ export function computeMetrics() {
   return getDb().transaction(readMetrics, { isolationLevel: "repeatable read", accessMode: "read only" });
 }
 
+const demoCustomer = "Demo Customer";
+
 async function readMetrics(db: Database) {
+  // Use the saved outcome after handoff or STOP. Older rows may only have a status.
+  const rescued = or(isNotNull(conversations.resolvedAt), eq(conversations.status, "resolved"),
+    inArray(conversations.outcome, ["reattempt", "address_update", "prepaid"]));
+  const hasReply = isNotNull(conversations.lastCustomerAt);
+  const bySource = {
+    feed: { contacted: 0, replied: 0, resolved: 0 },
+    demo: { contacted: 0, replied: 0, resolved: 0 },
+    eval: { contacted: 0, replied: 0, resolved: 0 },
+  };
   const groups = await db.select({
-    status: conversations.status, reason: conversations.reasonCode, lang: conversations.lang, count: sql<number>`count(*)::int`,
-  }).from(conversations).groupBy(conversations.status, conversations.reasonCode, conversations.lang);
+    status: conversations.status, reason: conversations.reasonCode, lang: conversations.lang,
+    source: sql<keyof typeof bySource>`case
+      when ${conversations.channel} = 'eval' then 'eval'
+      when ${conversations.ndr}->'customer'->>'name' = ${demoCustomer} then 'demo'
+      else 'feed' end`.as("source"),
+    count: sql<number>`count(*)::int`,
+    replied: sql<number>`count(*) filter (where ${hasReply})::int`,
+    resolved: sql<number>`count(*) filter (where ${rescued})::int`,
+  }).from(conversations).groupBy(conversations.status, conversations.reasonCode, conversations.lang, sql`source`);
   const byStatus: Record<string, number> = {};
   const byReason: Record<string, number> = {};
   const byLanguage: Record<string, number> = {};
   let contacted = 0;
-  for (const { status, reason, lang, count } of groups) {
+  let replied = 0;
+  let resolved = 0;
+  for (const group of groups) {
+    const { status, reason, lang, count, source } = group;
     byLanguage[lang] = (byLanguage[lang] ?? 0) + count;
     byStatus[status] = (byStatus[status] ?? 0) + count;
     byReason[reason] = (byReason[reason] ?? 0) + count;
+    bySource[source].contacted += count;
+    bySource[source].replied += group.replied;
+    bySource[source].resolved += group.resolved;
     contacted += count;
+    replied += group.replied;
+    resolved += group.resolved;
   }
-  // Use the saved outcome after handoff or STOP. Older rows may only have a status.
-  const rescued = or(isNotNull(conversations.resolvedAt), eq(conversations.status, "resolved"),
-    inArray(conversations.outcome, ["reattempt", "address_update", "prepaid"]));
   const [times] = await db.select({
-    resolved: sql<number>`count(*) filter (where ${rescued})::int`,
+    rescuedReplies: sql<number>`count(*) filter (where ${rescued} and ${hasReply})::int`,
     optedOut: sql<number>`count(*) filter (where ${conversations.optedOut})::int`,
     median: sql<number>`coalesce(percentile_cont(0.5) within group (
       order by extract(epoch from (${conversations.resolvedAt} - ${conversations.firstContactAt})) / 60
     ) filter (where ${rescued}), 0)`.mapWith(Number),
   }).from(conversations);
-  const { resolved, optedOut } = times;
   const [cost] = await db.select({ total: sql`coalesce(sum(${llmUsage.costInr}), 0)`.mapWith(Number) }).from(llmUsage);
   const [writes] = await db.select({
     replays: sql`coalesce(sum(${tmsWrites.replays}), 0)`.mapWith(Number),
   }).from(tmsWrites);
   return {
-    contacted, resolved, rescuedPct: contacted ? 100 * resolved / contacted : 0,
+    contacted, replied, resolved, rescuedPct: contacted ? 100 * resolved / contacted : 0,
+    rescuedOfRepliedPct: replied ? 100 * times.rescuedReplies / replied : 0, bySource,
     medianMinutesToResolve: times.median, costPerRescueInr: resolved ? cost.total / resolved : null,
-    byStatus, byReason, byLanguage, optedOut,
+    byStatus, byReason, byLanguage, optedOut: times.optedOut,
     handedOff: (byStatus.handed_off ?? 0) + (byStatus.no_reply ?? 0),
     awaitingReply: (byStatus.active ?? 0) + (byStatus.awaiting_confirmation ?? 0),
     repeatedWritesPrevented: writes.replays,
@@ -387,11 +426,8 @@ export async function saveBrand(config: BrandConfig) {
 
 export async function startDemoNdr(input: { reason_code: ReasonCode; language: Lang }, deadline = requestDeadline()) {
   const apiKey = requireEnv("TMS_API_KEY");
-  const ndr = await clientFor(apiKey, deadline).createSandboxNdr({ ...input, customer_name: "Demo Customer" });
-  const result = await startFromSnapshot(ndr, apiKey, "web")
-    ?? await existingStart(conversationIdFor(ndr.awb, apiKey));
-  if (!result) throw new NotFoundError("Conversation not found");
-  return result;
+  const ndr = await clientFor(apiKey, deadline).createSandboxNdr({ ...input, customer_name: demoCustomer });
+  return startOrReplay(ndr, apiKey, "web");
 }
 
 const ingestCap = 10;
@@ -405,6 +441,14 @@ export async function ingestOpenNdrs(limit = ingestCap, deadline = requestDeadli
   const [cursor] = await db.select({ nextPage: jobClaims.nextPage }).from(jobClaims).where(eq(jobClaims.name, name));
   let older = Math.max(2, cursor?.nextPage ?? 2);
   let started = 0;
+  let spare: NdrEvent[] = [];
+  async function startBatch(items: NdrEvent[]) {
+    for (const ndr of items) {
+      if (started >= cap || Date.now() >= deadline) break;
+      if (await startFromSnapshot(ndr, apiKey, "web")) started++;
+    }
+  }
+
   let page = 1;
   while (budget.remaining > 0 && started < cap && Date.now() < deadline) {
     let result;
@@ -424,24 +468,21 @@ export async function ingestOpenNdrs(limit = ingestCap, deadline = requestDeadli
       older = 2;
       break;
     }
-    const ids = items.map(ndr => conversationIdFor(ndr.awb, apiKey));
-    const known = await db.select({ id: conversations.id }).from(conversations)
-      .where(inArray(conversations.id, ids));
-    const existing = new Set(known.map(row => row.id));
-    for (const [i, ndr] of items.entries()) {
-      if (existing.has(ids[i]) || ndr.status === "closed") continue;
-      if (await startFromSnapshot(ndr, apiKey, "web")) started++;
-      if (started >= cap || Date.now() >= deadline) break;
-    }
-    // Revisit a partially consumed page. Known IDs let the next tick continue.
-    if (started >= cap || Date.now() >= deadline) break;
+    const known = await attemptsFor(items.map(ndr => ndr.awb), apiKey);
+    const candidates = items.filter(ndr => canStart(ndr, known));
+    // Reserve half the starts for older pages, then fill unused places from page 1.
+    if (page === 1 && nextPage !== null) spare = candidates.splice(Math.floor(cap / 2));
+    await startBatch(candidates);
+    if (Date.now() >= deadline) break;
     if (nextPage === null || nextPage <= page) {
       older = 2;
       break;
     }
+    // Rotate even when this page filled the cap. Pick up its remaining IDs on the next pass.
     older = page === 1 ? Math.max(older, nextPage) : nextPage;
     page = older;
   }
+  await startBatch(spare);
   if (older !== (cursor?.nextPage ?? 2)) {
     // An overlapping ops poll or tick may already have advanced this cursor.
     await db.insert(jobClaims).values({ name, nextPage: older }).onConflictDoUpdate({

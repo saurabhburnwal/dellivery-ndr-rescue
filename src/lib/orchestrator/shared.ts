@@ -14,6 +14,7 @@ export function clientFor(apiKey: string, deadline = requestDeadline()) {
 }
 
 export function context(ndr: NdrEvent): NdrContext {
+  const fullName = ndr.customer.name.trim();
   return {
     awb: ndr.awb,
     ndrId: ndr.ndr_id,
@@ -23,7 +24,8 @@ export function context(ndr: NdrEvent): NdrContext {
     codAmount: ndr.cod_amount,
     city: ndr.address.city,
     attemptNo: ndr.attempt_no,
-    firstName: ndr.customer.name.trim().split(/\s+/)[0] || undefined,
+    firstName: fullName.split(/\s+/)[0] || undefined,
+    fullName: fullName || undefined,
   };
 }
 

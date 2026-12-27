@@ -15,6 +15,7 @@ const filters = z.object({
   brand: z.string().optional(),
   lang: languageSchema.optional(),
   q: z.string().trim().optional(),
+  page: z.coerce.number().int().positive().optional(),
 });
 
 export async function GET(request: NextRequest) {

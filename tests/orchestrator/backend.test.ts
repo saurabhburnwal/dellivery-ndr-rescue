@@ -16,6 +16,7 @@ import { GET as tick } from "@/app/api/cron/tick/route";
 import { POST as webhook } from "@/app/api/webhooks/tms/route";
 import { GET as listOps } from "@/app/api/ops/conversations/route";
 import { GET as detailOps } from "@/app/api/ops/conversations/[id]/route";
+import { GET as shipmentOps } from "@/app/api/ops/conversations/[id]/shipment/route";
 import { POST as takeoverOps } from "@/app/api/ops/conversations/[id]/takeover/route";
 import { POST as messageOps } from "@/app/api/ops/conversations/[id]/messages/route";
 import { POST as demo } from "@/app/api/ops/demo-ndr/route";
@@ -26,7 +27,7 @@ import {
   agentStep, createLlmExtractor, maskPII, openingMessage, reminderMessage, writeFailedMessage,
   type AgentState, type LlmUsage,
 } from "@/lib/agent";
-import { decrypt, encrypt, webhookSignature } from "@/lib/crypto";
+import { conversationIdFor, decrypt, encrypt, webhookSignature } from "@/lib/crypto";
 import { setDbForTests } from "@/lib/db";
 import { withLease } from "@/lib/db/lease";
 import * as schema from "@/lib/db/schema";
@@ -43,6 +44,7 @@ import ndrList from "../fixtures/tms/ndr_list.json";
 import sandbox from "../fixtures/tms/sandbox_ndr_created.json";
 import address from "../fixtures/tms/address_ok.json";
 import scheduled from "../fixtures/tms/reattempt_ok.json";
+import shipment from "../fixtures/tms/shipment_after_reattempt.json";
 import rejected from "../fixtures/tms/reattempt_sunday.json";
 import pincode from "../fixtures/tms/pincode_ok.json";
 
@@ -177,7 +179,123 @@ describe("eval and per-conversation secrets", () => {
   });
 });
 
+describe("later delivery attempts", () => {
+  const next = { ...ndr, ndr_id: "NDR-second", attempt_no: ndr.attempt_no + 1 };
+  const snapshot = () => Response.json({ data: [{ ...ndr, status: "closed" }, next], next_page: null });
+
+  it.each(["poll", "webhook", "eval"])("starts a new chat only once from %s after a booking", async source => {
+    tmsApiKey = "default-key";
+    const first = await start();
+    expect(first.conversationId).toBe(conversationIdFor(awb, tmsApiKey));
+    fetchMock.mockResolvedValueOnce(Response.json({ ...scheduled.body, awb }));
+    await send(first.conversationId);
+    expect(await start()).toEqual(first);
+
+    fetchMock.mockImplementation(async () => snapshot());
+    vi.mocked(openingMessage).mockReturnValue({ state: initial, replies: ["Another attempt?"] });
+    if (source === "poll") {
+      expect(await ingestOpenNdrs()).toEqual({ started: 1 });
+    } else if (source === "webhook") {
+      const response = await webhook(new Request(`https://app.test/api/webhooks/tms?sig=${webhookSignature()}`, {
+        method: "POST", body: JSON.stringify({ event: "ndr.created", awb }),
+      }));
+      expect(response.status).toBe(200);
+    } else {
+      const response = await startEval(request({ awb, tms_api_key: tmsApiKey }));
+      expect(await response.json()).toMatchObject({ messages: [{ text: "Another attempt?" }] });
+    }
+    const rows = await db.select().from(conversations);
+    expect(rows).toHaveLength(2);
+    const second = rows.find(row => row.ndrId === next.ndr_id)!;
+    expect(second).toMatchObject({ status: "active", ndr: next, channel: source === "eval" ? "eval" : "web" });
+    expect(second.id).not.toBe(first.conversationId);
+    expect(second.token).not.toBe(first.token);
+    expect(await start()).toEqual({
+      conversationId: second.id, token: second.token, messages: [{ text: "Another attempt?" }],
+    });
+    expect(await ingestOpenNdrs()).toEqual({ started: 0 });
+    expect((await getConversationDetail(first.conversationId)).conversation).toMatchObject({
+      ndrId: ndr.ndr_id, status: "resolved", token: first.token,
+    });
+    fetchMock.mockResolvedValueOnce(Response.json({ ...scheduled.body, awb }));
+    await send(second.id);
+    expect((await start()).conversationId).toBe(second.id);
+    const writes = await db.select().from(tmsWrites);
+    expect(writes.map(w => w.idempotencyKey).sort()).toEqual([`${ndr.ndr_id}:reattempt`, `${next.ndr_id}:reattempt`].sort());
+    expect(openingMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it("reuses the winning opening when a poll starts the next attempt during an eval lookup", async () => {
+    tmsApiKey = "default-key";
+    const first = await start();
+    await db.update(conversations).set({ status: "closed" });
+    fetchMock.mockImplementationOnce(async () => {
+      expect(await ingestOpenNdrs()).toEqual({ started: 1 });
+      return snapshot();
+    }).mockResolvedValueOnce(snapshot());
+    const second = await start();
+    expect(second.conversationId).not.toBe(first.conversationId);
+    expect(await start()).toEqual(second);
+    expect(await db.select().from(messages)).toHaveLength(2);
+  });
+
+  it("does not restart active or opted-out chats or start a closed NDR", async () => {
+    tmsApiKey = "default-key";
+    const first = await start();
+    fetchMock.mockImplementation(async () => snapshot());
+    expect(await ingestOpenNdrs()).toEqual({ started: 0 });
+    expect(await start()).toEqual(first);
+    await db.update(conversations).set({ status: "resolved" });
+    fetchMock.mockResolvedValueOnce(Response.json({ data: [{ ...next, status: "closed" }], next_page: null }));
+    expect(await start()).toEqual(first);
+    await db.update(conversations).set({ status: "opted_out", optedOut: true });
+    expect(await ingestOpenNdrs()).toEqual({ started: 0 });
+    expect(await start()).toEqual(first);
+    expect(await db.select().from(conversations)).toHaveLength(1);
+  });
+
+  it("keeps late replies and uncertain writes on older attempts from changing the next delivery", async () => {
+    const first = await start();
+    await db.update(conversations).set({ status: "no_reply" });
+    fetchMock.mockResolvedValueOnce(Response.json({ data: [ndr, next], next_page: null }));
+    const second = await start();
+    expect(second.conversationId).not.toBe(first.conversationId);
+    expect(await send(first.conversationId, "tomorrow")).toMatchObject({ messages: [], status: "no_reply" });
+    expect(agentStep).not.toHaveBeenCalled();
+
+    vi.spyOn(TmsClient.prototype, "write").mockResolvedValueOnce({ status: "unknown" });
+    expect((await send(second.conversationId)).status).toBe("handed_off");
+    fetchMock.mockResolvedValueOnce(Response.json({
+      data: [{ ...next, ndr_id: "NDR-third", attempt_no: next.attempt_no + 1 }], next_page: null,
+    }));
+    const third = await start();
+    expect(third.conversationId).not.toBe(second.conversationId);
+    vi.stubEnv("TMS_API_KEY", undefined);
+    await runTick(new Date(Date.now() + 121_000));
+    expect(TmsClient.prototype.write).toHaveBeenCalledOnce();
+    expect(await db.select().from(tmsWrites)).toMatchObject([{
+      conversationId: second.conversationId, status: "unknown", lastError: "NDR_SUPERSEDED",
+    }]);
+  });
+});
+
 describe("agent turns", () => {
+  it("passes the full NDR name for masking and the first name for greetings", async () => {
+    const customer = { ...ndr.customer, name: "  Anu Devi Kumar  " };
+    fetchMock.mockResolvedValueOnce(Response.json({ data: [{ ...ndr, customer }], next_page: null }));
+    const { conversationId } = await start();
+    const real = await vi.importActual<typeof import("@/lib/agent")>("@/lib/agent");
+    vi.mocked(agentStep).mockImplementationOnce(real.agentStep);
+    vi.mocked(maskPII).mockImplementationOnce(real.maskPII);
+    const extract = vi.fn(async () => ({ intent: "provide_slot", language: "en" } as const));
+    vi.mocked(createLlmExtractor).mockReturnValueOnce(extract);
+    await send(conversationId, "Ask Kumar tomorrow");
+    const names = { fullName: "Anu Devi Kumar", firstName: "Anu" };
+    expect(vi.mocked(openingMessage).mock.calls[0][0]).toMatchObject(names);
+    expect(vi.mocked(agentStep).mock.calls[0][1]).toMatchObject(names);
+    expect(extract).toHaveBeenCalledWith("Ask [NAME] tomorrow", expect.anything());
+  });
+
   it("commits the journal and completes both writes in order before returning or saving any reply", async () => {
     const { conversationId } = await start();
     vi.mocked(agentStep).mockResolvedValueOnce({
@@ -223,6 +341,7 @@ describe("agent turns", () => {
     ]);
     expect(detail.conversation).not.toHaveProperty("tmsKeyEnc");
     expect(JSON.stringify(detail.timeline)).not.toContain(ndr.customer.phone);
+    fetchMock.mockResolvedValueOnce(Response.json(byAwb.body));
     expect((await start()).messages).toEqual([{ text: texts[0] }]);
   });
 
@@ -300,20 +419,37 @@ describe("agent turns", () => {
     expect(detail.conversation).toMatchObject({ humanTakeover: true, status: "resolved" });
   });
 
-  it("feeds the previous turn's committed state to an overlapping customer message", async () => {
-    const { conversationId } = await start();
+  it.each(["web", "eval"] as const)("rejects a typed yes saved before the read-back on %s, including on retry", async channel => {
+    const { conversationId } = await startConversation({ awb, tmsApiKey, channel });
+    const sendTurn = (text: string, clientId?: string) => handleCustomerMessage({ conversationId, text, channel, clientId });
+    const earlyId = randomUUID();
     vi.mocked(agentStep).mockResolvedValueOnce({
       state: { ...initial, phase: "confirm_slot", pending: action },
       replies: ["Confirm?"], actions: [],
     });
-    fetchMock.mockResolvedValueOnce(Response.json({ ...scheduled.body, awb }));
-    await Promise.all([send(conversationId, "tomorrow evening"), send(conversationId)]);
-    expect(vi.mocked(agentStep).mock.calls[1][0]).toMatchObject({ phase: "confirm_slot", pending: action });
-    const detail = await getConversationDetail(conversationId);
-    // Both arrivals are now durable before the first slow turn finishes.
-    expect(detail.messages.map(m => m.text)).toEqual([
-      "When can we deliver?", "tomorrow evening", "yes", "Confirm?", "Scheduled.",
+    const [, reply] = await Promise.all([
+      sendTurn("tomorrow evening"), sendTurn("yes", earlyId),
     ]);
+    expect(reply.messages).toEqual([{ text: expect.stringMatching(/evening/i) }]);
+    expect(await sendTurn("yes", earlyId)).toEqual(reply);
+    expect(agentStep).toHaveBeenCalledOnce();
+    expect(await db.select().from(tmsWrites)).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const detail = await getConversationDetail(conversationId);
+    expect(detail.conversation).toMatchObject({
+      status: "awaiting_confirmation", agentState: { phase: "confirm_slot", pending: action },
+    });
+    expect(detail.messages.map(m => m.text)).toEqual([
+      "When can we deliver?", "tomorrow evening", "yes", "Confirm?", reply.messages[0].text,
+    ]);
+    fetchMock.mockResolvedValueOnce(Response.json({ ...scheduled.body, awb }));
+    const laterId = randomUUID();
+    const confirmed = await sendTurn("yes", laterId);
+    expect(confirmed.messages).toEqual([{ text: "Scheduled." }]);
+    expect(await sendTurn("yes", laterId)).toEqual(confirmed);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(agentStep).mock.calls[1][0]).toMatchObject({ phase: "confirm_slot", pending: action });
+    expect(await db.select().from(tmsWrites)).toMatchObject([{ status: "ok" }]);
   });
 
   it("masks extraction, checks serviceability with the conversation key and saves usage once", async () => {
@@ -331,7 +467,7 @@ describe("agent turns", () => {
     });
     fetchMock.mockResolvedValueOnce(Response.json(pincode.body));
     await send(conversationId, "private text");
-    expect(maskPII).toHaveBeenCalledWith("private text");
+    expect(maskPII).toHaveBeenCalledWith("private text", ndr.customer.name);
     expect(createLlmExtractor).toHaveBeenCalledWith(expect.objectContaining({ geminiKey: "primary", groqKey: "secondary" }));
     expect(extract).toHaveBeenCalledWith("[masked]", ctx);
     expect(fetchMock.mock.calls[1][0]).toBe("https://tms.test/v1/pincodes/400013");
@@ -389,6 +525,28 @@ describe("reminders and reporting", () => {
     expect(reminderMessage).not.toHaveBeenCalled();
   });
 
+  it("counts replies by source and only includes replied rescues in their rescue rate", async () => {
+    await start();
+    const [row] = await db.select().from(conversations);
+    const demoNdr = { ...row.ndr, customer: { ...row.ndr.customer, name: "Demo Customer" } };
+    const lastCustomerAt = new Date();
+    await db.update(conversations).set({ ndr: demoNdr, lastCustomerAt, status: "handed_off", outcome: "prepaid" });
+    await db.insert(conversations).values([
+      { ...row, id: "demo", token: "demo", channel: "web", ndr: demoNdr, lastCustomerAt },
+      { ...row, id: "feed", token: "feed", channel: "web", status: "resolved" },
+      { ...row, id: "other", token: "other", channel: "voice" },
+      { ...row, id: "silent", token: "silent", channel: "web" },
+    ]);
+    expect(await computeMetrics()).toMatchObject({
+      contacted: 5, replied: 2, resolved: 2, rescuedPct: 40, rescuedOfRepliedPct: 50,
+      bySource: {
+        eval: { contacted: 1, replied: 1, resolved: 1 },
+        demo: { contacted: 1, replied: 1, resolved: 0 },
+        feed: { contacted: 3, replied: 0, resolved: 1 },
+      },
+    });
+  });
+
   it("uses the median from first contact and all usage cost per rescue, including unsuccessful turns", async () => {
     expect(await computeMetrics()).toMatchObject({
       contacted: 0, resolved: 0, rescuedPct: 0, medianMinutesToResolve: 0, costPerRescueInr: null,
@@ -404,6 +562,12 @@ describe("reminders and reporting", () => {
     }
     expect(await computeMetrics()).toEqual({
       contacted: 5, resolved: 4, rescuedPct: 80, medianMinutesToResolve: 5.5, costPerRescueInr: 0.05,
+      replied: 0, rescuedOfRepliedPct: 0,
+      bySource: {
+        feed: { contacted: 5, replied: 0, resolved: 4 },
+        demo: { contacted: 0, replied: 0, resolved: 0 },
+        eval: { contacted: 0, replied: 0, resolved: 0 },
+      },
       byStatus: { resolved: 4, rto: 1 }, byReason: { [ndr.reason_code]: 5 }, byLanguage: { en: 5 },
       optedOut: 0, handedOff: 0, awaitingReply: 0, repeatedWritesPrevented: 0,
     });
@@ -419,6 +583,59 @@ async function opsCookie() {
 }
 
 describe("HTTP surfaces", () => {
+  it("requires ops login and reads only shipment history with the conversation key and a short deadline", async () => {
+    const ctx = params((await start()).conversationId);
+    const auth = request(undefined, await opsCookie(), "GET");
+    expect((await shipmentOps(request(undefined, undefined, "GET"), ctx)).status).toBe(401);
+    expect((await shipmentOps(auth, params("missing"))).status).toBe(404);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const { status, next_attempt, timeline } = shipment.body;
+    fetchMock.mockResolvedValueOnce(Response.json({
+      ...shipment.body, awb, next_attempt: { ...next_attempt, extra: "private" },
+      timeline: [timeline[0], { ...timeline[1], detail: next_attempt, extra: "private" }],
+    }));
+    const result = await shipmentOps(auth, ctx);
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({
+      shipment: { status, nextAttempt: next_attempt, paymentMode: "COD", optedOut: false },
+      timeline: [timeline[0], { ...timeline[1], detail: JSON.stringify(next_attempt) }],
+      attemptNo: ndr.attempt_no, courierRemark: ndr.courier_remark,
+    });
+    const [url, init] = fetchMock.mock.calls[1];
+    expect(url).toBe(`https://tms.test/v1/shipments/${awb}`);
+    expect(new Headers(init?.headers).get("Authorization")).toBe(`Bearer ${tmsApiKey}`);
+    expect(timeout.mock.calls[0][0]).toBeLessThanOrEqual(8_000);
+  });
+
+  it("returns the same plain shipment error for a TMS failure or a different AWB", async () => {
+    const auth = request(undefined, await opsCookie(), "GET");
+    const ctx = params((await start()).conversationId);
+    fetchMock.mockResolvedValueOnce(Response.json({ error: { code: "BAD_KEY" } }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json(shipment.body));
+    for (let i = 0; i < 2; i++) {
+      const response = await shipmentOps(auth, ctx);
+      expect(response.status).toBe(502);
+      expect(await response.json()).toEqual({ error: "Could not load shipment history. Please try again." });
+    }
+  });
+
+  it("ends shipment retries at the original eight-second deadline", async () => {
+    const ctx = params((await start()).conversationId);
+    const auth = request(undefined, await opsCookie(), "GET");
+    const startTime = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(startTime);
+    fetchMock.mockImplementationOnce(async () => {
+      clock.mockReturnValue(startTime + 8_000);
+      throw new Error("TMS timeout");
+    });
+    const result = await shipmentOps(auth, ctx);
+    expect(result.status).toBe(502);
+    expect(await result.json()).toEqual({ error: "Could not load shipment history. Please try again." });
+    expect(fetchMock).toHaveBeenCalledTimes(2); // Opening lookup and one shipment GET.
+  });
+
   it("projects the NDR and only the customer-facing fields of a proposal into chat", async () => {
     const { token, conversationId } = await start();
     const ctx = { params: Promise.resolve({ token }) };
@@ -527,7 +744,15 @@ describe("HTTP surfaces", () => {
     const query = `status=active&reason=${ndr.reason_code}&brand=${ndr.brand}&lang=en&q=cust`;
     const list = await listOps(opsGet(query));
     expect(await list.json()).toMatchObject({ conversations: [{ id: conversationId }], total: 1 });
-    expect(await (await listOps(opsGet("status=rto"))).json()).toEqual({ conversations: [], total: 0 });
+    expect(await (await listOps(opsGet("status=rto"))).json()).toEqual({
+      conversations: [], total: 0, page: 1, pageSize: 100,
+    });
+    expect(await (await listOps(opsGet(query + "&page=2"))).json()).toEqual({
+      conversations: [], total: 1, page: 2, pageSize: 100,
+    });
+    for (const page of ["0", "-1", "1.5", "invalid"]) {
+      expect((await listOps(opsGet("page=" + page))).status).toBe(400);
+    }
     expect((await takeoverOps(request({ on: true }, cookie), ctx)).status).toBe(200);
     const customer = await messageChat(request({ text: "Hello" }), tokenContext);
     expect(await customer.json()).toEqual({ messages: [] });
