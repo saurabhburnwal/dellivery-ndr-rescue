@@ -61,8 +61,8 @@ All variables are optional at `next build` time (`src/lib/env.ts`); required key
 | `PUBLIC_BASE_URL` | Public origin for demo chat links, Twilio callbacks, and webhook registration | Optional (required by `scripts/register-webhook.ts`) |
 | `REMINDER_AFTER_MINUTES` | Minutes without a customer reply before sending one reminder | Optional (defaults to `2`) |
 | `VOICE_AFTER_MINUTES` | Minutes after first contact (once reminded) before starting a follow-up browser call | Optional (defaults to `4`) |
-| `GEMINI_MODEL` | Gemini model ID used by `src/lib/agent/llm.ts` | Optional (defaults to `gemini-flash-latest`) |
-| `GROQ_MODEL` | Groq model ID used by `src/lib/agent/llm.ts` | Optional (defaults to `llama-3.3-70b-versatile`) |
+| `GEMINI_MODEL` | Comma-separated Gemini model IDs, tried in order | Optional (defaults to `gemini-3.5-flash-lite,gemini-3.1-flash-lite`) |
+| `GROQ_MODEL` | Comma-separated Groq model IDs, tried in order after Gemini | Optional (defaults to `qwen/qwen3.8-27b,openai/gpt-oss-20b`) |
 | `DEMO_CALL_TO` | Owner-verified phone number dialed by Twilio (never dials TMS customer phones) | Optional (needed only for Twilio calls) |
 
 ## Judge Endpoints

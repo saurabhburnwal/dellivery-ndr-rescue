@@ -1,4 +1,7 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GoogleGenAI } from "@google/genai";
+import Groq from "groq-sdk";
+import { getEnv } from "@/lib/env";
 import type { ExtractContext } from "@/lib/agent/types";
 import { agentStep, openingMessage } from "@/lib/agent/machine";
 
@@ -26,15 +29,25 @@ const ctx: ExtractContext = {
   today: "2026-12-28",
 };
 
+beforeEach(() => {
+  vi.stubEnv("GEMINI_MODEL", "test-gemini");
+  vi.stubEnv("GROQ_MODEL", "test-groq");
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+});
+
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
   geminiGenerateMock.mockReset();
   groqCreateMock.mockReset();
 });
 
-describe("llm: Gemini -> Groq -> keyword fallback with 6s AbortSignal timeout", () => {
-  it("uses 6000ms timeout and passes AbortSignal to Gemini", async () => {
-    expect(LLM_TIMEOUT_MS).toBe(6000);
+describe("llm: Gemini -> Groq -> keyword fallback", () => {
+  it("uses a 4s timeout and passes AbortSignal to Gemini", async () => {
+    expect(LLM_TIMEOUT_MS).toBe(4000);
     geminiGenerateMock.mockResolvedValueOnce({
       text: JSON.stringify({ intent: "provide_slot", language: "en", dayOffset: 1, slot: "evening" }),
       usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 10 },
@@ -52,7 +65,7 @@ describe("llm: Gemini -> Groq -> keyword fallback with 6s AbortSignal timeout", 
   });
 
   it("falls back from Gemini to Groq with signal, then to keywords on failure", async () => {
-    geminiGenerateMock.mockRejectedValueOnce(new Error("Gemini 503"));
+    geminiGenerateMock.mockRejectedValueOnce({ status: 503 });
     groqCreateMock.mockResolvedValueOnce({
       choices: [{ message: { content: JSON.stringify({ intent: "want_prepaid", language: "en" }) } }],
       usage: { prompt_tokens: 30, completion_tokens: 12 },
@@ -74,7 +87,7 @@ describe("llm: Gemini -> Groq -> keyword fallback with 6s AbortSignal timeout", 
     expect(fallback.usage?.provider).toBe("keyword");
   });
 
-  it("aborts hung calls at 6s without unhandled rejections and falls back", async () => {
+  it("aborts hung calls at 4s without unhandled rejections and falls back", async () => {
     vi.useFakeTimers();
     const unhandled: unknown[] = [];
     const onUnhandled = (err: unknown) => unhandled.push(err);
@@ -106,8 +119,11 @@ describe("llm: Gemini -> Groq -> keyword fallback with 6s AbortSignal timeout", 
       const extract = createLlmExtractor({ geminiKey: "g-key", groqKey: "q-key" });
       const pending = extract("tomorrow morning", ctx);
 
-      await vi.advanceTimersByTimeAsync(6050);
-      await vi.advanceTimersByTimeAsync(6050);
+      await vi.advanceTimersByTimeAsync(3999);
+      expect(groqCreateMock).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(groqCreateMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(4050);
 
       const res = await pending;
       expect(geminiSignal?.aborted).toBe(true);
@@ -119,6 +135,172 @@ describe("llm: Gemini -> Groq -> keyword fallback with 6s AbortSignal timeout", 
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
+  });
+});
+
+const keys = { geminiKey: "private-gemini-key", groqKey: "private-groq-key" };
+const text = '{"intent":"question","language":"en"}';
+const groqAnswer = { choices: [{ message: { content: text } }] };
+
+describe("ordered model lists", () => {
+  it("uses both defaults for empty lists and advances on 5xx or non-JSON without SDK retries", async () => {
+    vi.stubEnv("GEMINI_MODEL", " , , ");
+    vi.stubEnv("GROQ_MODEL", "");
+    expect(getEnv()).toMatchObject({
+      GEMINI_MODEL: "gemini-3.5-flash-lite,gemini-3.1-flash-lite",
+      GROQ_MODEL: "qwen/qwen3.8-27b,openai/gpt-oss-20b",
+    });
+    geminiGenerateMock.mockRejectedValueOnce({ status: 502 }).mockResolvedValueOnce({ text: "bad" });
+    groqCreateMock.mockResolvedValueOnce({ choices: [] }).mockResolvedValueOnce(groqAnswer);
+    const result = await createLlmExtractor(keys)("where is it?", ctx);
+
+    expect(geminiGenerateMock.mock.calls.map(([arg]) => arg.model)).toEqual([
+      "gemini-3.5-flash-lite", "gemini-3.1-flash-lite",
+    ]);
+    expect(geminiGenerateMock.mock.invocationCallOrder[1]).toBeLessThan(groqCreateMock.mock.invocationCallOrder[0]);
+    expect(groqCreateMock.mock.calls.map(([arg]) => arg.model)).toEqual([
+      "qwen/qwen3.8-27b", "openai/gpt-oss-20b",
+    ]);
+    expect(result.usage?.model).toBe("openai/gpt-oss-20b");
+    expect(GoogleGenAI).toHaveBeenCalledWith(expect.objectContaining({
+      httpOptions: expect.objectContaining({ retryOptions: { attempts: 1 } }),
+    }));
+    expect(Groq).toHaveBeenCalledWith(expect.objectContaining({ maxRetries: 0 }));
+  });
+
+  it("trims IDs, drops blanks, skips 429 and 404 immediately, and logs only safe metadata", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("GEMINI_MODEL", " limited , ,gone, ");
+    vi.stubEnv("GROQ_MODEL", " , bad-json,  good ,unused ");
+    expect(getEnv()).toMatchObject({ GEMINI_MODEL: "limited,gone", GROQ_MODEL: "bad-json,good,unused" });
+    const customer = "Maya 9876543210";
+    geminiGenerateMock
+      .mockRejectedValueOnce({ status: 429, message: customer + keys.geminiKey })
+      .mockRejectedValueOnce({ status: 404, error: { message: "private body" } });
+    groqCreateMock.mockResolvedValueOnce({ choices: [{ message: { content: customer } }] })
+      .mockResolvedValueOnce(groqAnswer);
+
+    const result = await createLlmExtractor(keys)(customer, ctx);
+    expect(result.usage?.model).toBe("good");
+    expect(groqCreateMock).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(console.warn).mock.calls).toEqual([
+      ['[llm] provider=gemini model="limited" status=429'],
+      ['[llm] provider=gemini model="gone" status=404'],
+      ['[llm] provider=groq model="bad-json" status=200 invalid-json'],
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("gives the third call only the remaining 2s and stops before the fourth", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("GEMINI_MODEL", "one,two");
+    vi.stubEnv("GROQ_MODEL", "three,four");
+    const hung = () => new Promise(() => {});
+    geminiGenerateMock.mockImplementation(hung);
+    groqCreateMock.mockImplementation(hung);
+    const pending = createLlmExtractor(keys)("tomorrow morning", ctx);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(geminiGenerateMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(4000);
+    const signal = groqCreateMock.mock.calls[0][1].signal;
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(signal.aborted).toBe(true);
+    expect((await pending).usage?.provider).toBe("keyword");
+    expect(groqCreateMock).toHaveBeenCalledTimes(1);
+    expect(console.warn).toHaveBeenCalledTimes(3);
+    expect(console.warn).toHaveBeenLastCalledWith('[llm] provider=groq model="three" status=timeout');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("per-provider model cooldowns", () => {
+  it("shares skips across turns, uses keywords immediately when all are skipped and expires a 404 at 10m", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv("GEMINI_MODEL", "shared");
+    vi.stubEnv("GROQ_MODEL", "shared");
+    geminiGenerateMock.mockRejectedValueOnce({ status: 404 }).mockResolvedValueOnce({ text });
+    groqCreateMock.mockRejectedValueOnce({ status: 429, headers: new Headers({ "Retry-After": "3" }) })
+      .mockResolvedValue(groqAnswer);
+
+    const turn = () => createLlmExtractor(keys)("tomorrow morning", ctx);
+    expect((await turn()).usage?.provider).toBe("keyword");
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(await turn()).toMatchObject({ slot: "morning", usage: { provider: "keyword" } });
+    expect(geminiGenerateMock).toHaveBeenCalledTimes(1);
+    expect(groqCreateMock).toHaveBeenCalledTimes(1);
+    expect(console.warn).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await turn()).usage?.provider).toBe("groq");
+    await vi.advanceTimersByTimeAsync(596_999);
+    expect((await turn()).usage?.provider).toBe("groq");
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await turn()).usage?.provider).toBe("gemini");
+  });
+
+  it.each([
+    { model: "fallback", error: {}, ms: 20_000 },
+    { model: "capped", error: { headers: { "retry-after": "120" } }, ms: 60_000 },
+    { model: "info", error: { errorDetails: [{ retryDelay: "2s" }] }, ms: 2000 },
+    { model: "serialized", error: { message: JSON.stringify({ error: { details: [
+      { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "1.5s" },
+    ] } }) }, ms: 1500 },
+  ])("skips only $model for $ms ms after 429", async ({ model, error, ms }) => {
+    vi.useFakeTimers();
+    vi.stubEnv("GEMINI_MODEL", model + ",backup");
+    geminiGenerateMock.mockRejectedValueOnce({ status: 429, ...error }).mockResolvedValue({ text });
+    const extract = createLlmExtractor(keys);
+    expect((await extract("any news?", ctx)).usage?.model).toBe("backup");
+    await vi.advanceTimersByTimeAsync(ms - 1);
+    expect((await extract("any news?", ctx)).usage?.model).toBe("backup");
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await extract("any news?", ctx)).usage?.model).toBe(model);
+    expect(groqCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("retains an HTTP-date Retry-After when Gemini drops the response headers", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-28T00:00:00Z"));
+    vi.stubEnv("GEMINI_MODEL", "header-date");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, {
+      status: 429, headers: { "Retry-After": new Date(Date.now() + 5000).toUTCString() },
+    })));
+    geminiGenerateMock.mockImplementationOnce(async () => {
+      const options = vi.mocked(GoogleGenAI).mock.calls[0][0]?.httpOptions;
+      await options?.fetch?.("https://example.invalid");
+      throw Object.assign(new Error("rate limited"), { status: 429 });
+    }).mockResolvedValueOnce({ text });
+    const extract = createLlmExtractor({ geminiKey: "fake" });
+    await extract("where?", ctx);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect((await extract("where?", ctx)).usage?.provider).toBe("keyword");
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await extract("where?", ctx)).usage?.provider).toBe("gemini");
+  });
+});
+
+describe("model pricing in INR", () => {
+  it.each([
+    ["gemini-3.5-flash-lite", 0.30, 2.50],
+    ["gemini-3.1-flash-lite", 0.25, 1.50],
+    ["qwen/qwen3.8-27b", 0.59, 0.79],
+    ["openai/gpt-oss-20b", 0.59, 0.79],
+    ["custom", 0.59, 2.50],
+  ] as const)("prices %s including any Gemini thinking tokens", async (model, input, output) => {
+    vi.stubEnv("GEMINI_MODEL", model);
+    vi.stubEnv("GROQ_MODEL", model);
+    geminiGenerateMock.mockResolvedValueOnce({
+      text, usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 150, thoughtsTokenCount: 50 },
+    });
+    groqCreateMock.mockResolvedValueOnce({
+      ...groqAnswer, usage: { prompt_tokens: 1000, completion_tokens: 200 },
+    });
+    const extract = createLlmExtractor(model.startsWith("gemini") ? { geminiKey: "g" } : { groqKey: "q" });
+    const { usage } = await extract("where?", ctx);
+    expect(usage).toMatchObject({ model, inputTokens: 1000, outputTokens: 200 });
+    expect(usage?.costInr).toBeCloseTo((1000 * input + 200 * output) * 85 / 1_000_000, 6);
   });
 });
 
