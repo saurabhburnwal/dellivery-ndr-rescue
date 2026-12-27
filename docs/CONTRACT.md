@@ -117,7 +117,7 @@ sendReminderIfDue(conversationId: string, now: Date): Promise<boolean>;
 
 ## Area B: agent (owner: agy)
 
-Files: `src/lib/agent/**`, `tests/agent/**`. Pure TypeScript. The only network access goes through the injected `deps` (LLM and pincode).
+Files: `src/lib/agent/**`, `tests/agent/**`. `src/lib/agent/types.ts` is the authoritative type file; the block below summarises it. Pure TypeScript. The only network access goes through the injected `deps` (LLM and pincode).
 
 ```ts
 export type Lang = 'en' | 'hinglish' | 'hi' | 'ta' | 'kn';
