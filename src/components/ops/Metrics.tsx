@@ -21,13 +21,13 @@ export function useMetrics() {
 function values(m: Metrics) {
   const minutes = m.medianMinutesToResolve;
   const duration = minutes < 1 ? Math.round(minutes * 60) + " sec" : Math.round(minutes) + " min";
-  const cost = m.costPerRescueInr.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const cost = m.costPerRescueInr?.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return [
     ["Contacted", m.contacted.toLocaleString("en-IN")],
     ["Resolved", m.resolved.toLocaleString("en-IN")],
     ["Rescued", m.contacted ? Number(m.rescuedPct.toFixed(1)) + "%" : "—"],
     ["Median time to resolve", m.resolved ? duration : "—"],
-    ["Cost per rescue", m.resolved ? "₹" + cost : "—"],
+    ["Cost per rescue", cost ? "₹" + cost : "—"],
   ];
 }
 
