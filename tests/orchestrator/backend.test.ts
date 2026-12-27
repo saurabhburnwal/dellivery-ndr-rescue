@@ -31,7 +31,7 @@ import { setDbForTests } from "@/lib/db";
 import { withLease } from "@/lib/db/lease";
 import * as schema from "@/lib/db/schema";
 import {
-  computeMetrics, getConversationDetail, handleCustomerMessage, ingestOpenNdrs,
+  computeMetrics, getConversationDetail, handleCustomerMessage, ingestOpenNdrs, listConversations,
   sendReminderIfDue, setTakeover, startConversation, runTick, tickIfDue,
 } from "@/lib/orchestrator";
 import { listTimeline } from "@/lib/timeline";
@@ -389,6 +389,29 @@ describe("reminders and reporting", () => {
     expect(reminderMessage).not.toHaveBeenCalled();
   });
 
+  it("groups issues by the language in the queue, across statuses and repeated brands", async () => {
+    const entries = [
+      ["hi", "ADDRESS_ISSUE", "active"],
+      ["hi", "ADDRESS_ISSUE", "resolved"],
+      ["hi", "CUSTOMER_REFUSED", "rto"],
+      ["kn", "ADDRESS_ISSUE", "active"],
+    ] as const;
+    for (const [lang, reasonCode, status] of entries) {
+      const { conversationId } = await startConversation({ awb, tmsApiKey: randomUUID(), channel: "web" });
+      await db.update(conversations).set({ lang, reasonCode, status }).where(eq(conversations.id, conversationId));
+    }
+    const { reasonsByLanguage, byLanguage } = await computeMetrics();
+    expect(byLanguage).toEqual({ hi: 3, kn: 1 });
+    expect(reasonsByLanguage).toEqual({
+      hi: { ADDRESS_ISSUE: 2, CUSTOMER_REFUSED: 1 },
+      kn: { ADDRESS_ISSUE: 1 },
+    });
+    expect((await listConversations({ lang: "hi", reason: "ADDRESS_ISSUE" })).total).toBe(reasonsByLanguage.hi.ADDRESS_ISSUE);
+    const cookie = await opsCookie();
+    expect(await (await brands(new NextRequest("https://app.test", { headers: { cookie } }))).json())
+      .toEqual({ brands: [], shipmentBrands: [ndr.brand] });
+  });
+
   it("uses the median from first contact and all usage cost per rescue, including unsuccessful turns", async () => {
     expect(await computeMetrics()).toMatchObject({
       contacted: 0, resolved: 0, rescuedPct: 0, medianMinutesToResolve: 0, costPerRescueInr: null,
@@ -405,6 +428,7 @@ describe("reminders and reporting", () => {
     expect(await computeMetrics()).toEqual({
       contacted: 5, resolved: 4, rescuedPct: 80, medianMinutesToResolve: 5.5, costPerRescueInr: 0.05,
       byStatus: { resolved: 4, rto: 1 }, byReason: { [ndr.reason_code]: 5 }, byLanguage: { en: 5 },
+      reasonsByLanguage: { en: { [ndr.reason_code]: 5 } },
       optedOut: 0, handedOff: 0, awaitingReply: 0, repeatedWritesPrevented: 0,
     });
   });

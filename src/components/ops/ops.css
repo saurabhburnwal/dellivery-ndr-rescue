@@ -30,17 +30,80 @@
   }
 }
 
-.nav-current {
-  position: relative;
+.desk {
+  --chart-indigo: #5554ef;
+  --chart-teal: #0ab59e;
+  --chart-gold: #ffb343;
+  --chart-pink: #f1739c;
+  --chart-sky: #48a2f8;
+  --chart-purple: #9660e5;
+  --chart-slate: #96a5bf;
+  --panel-shadow: 0 2px 5px rgb(32 38 86 / 3%);
 }
 
-.nav-current::before {
+[data-theme="light"] .desk {
+  --color-line: #e3e6f0;
+  --color-surface: #f6f7fb;
+  --color-surface-low: #eeefff;
+  --color-ink-muted: #5a6279;
+  --color-ink: #191e37;
+  --color-primary: #4742eb;
+  --text-color-primary: #4641df;
+  --color-on-primary-soft: #3934bf;
+  --color-primary-soft: #e4e5ff;
+  --background-color-on-primary-soft: #3531cb;
+  --color-success-soft: #e2f8ef;
+  --color-success: #087754;
+  --color-warning-soft: #fff2d8;
+  --color-on-warning-soft: #985100;
+}
+
+.desk-nav [aria-current]::after {
   content: "";
   position: absolute;
-  inset: 22% auto 22% 0;
-  width: 3px;
-  border-radius: 3px;
-  background: var(--text-color-primary);
+  inset: 0 15% auto;
+  height: 3px;
+  border-radius: 0 0 4px 4px;
+  background: currentColor;
+}
+
+@media (width < 48rem) {
+  .desk :is(input[type="text"], input[type="search"], input:not([type])) {
+    font-size: 16px;
+  }
+}
+
+@media (width >= 48rem) {
+  .desk-nav {
+    background-image: none !important;
+  }
+
+  .desk-nav [aria-current]::after {
+    inset: auto 8px 0;
+    border-radius: 4px 4px 0 0;
+  }
+}
+
+.desk-panel {
+  background-color: var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: 1rem;
+  box-shadow: var(--panel-shadow);
+}
+
+.desk-title {
+  font-size: clamp(1.55rem, 3vw, 2rem);
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -.04em;
+}
+
+.desk :is(button, a) {
+  transition: color 150ms, background-color 150ms, border-color 150ms, box-shadow 150ms;
+}
+
+.desk svg {
+  flex-shrink: 0;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -48,7 +111,7 @@
     animation: page-in 240ms ease-out;
   }
 
-  .nav-current::before {
+  .desk-nav [aria-current]::after {
     animation: nav-in 240ms ease-out;
   }
 
@@ -66,7 +129,7 @@
 }
 
 @keyframes nav-in {
-  from { transform: scaleY(0); }
+  from { transform: scaleX(0); }
 }
 
 /* A ring spreads from the pill, so a rescue is noticed across the room. */

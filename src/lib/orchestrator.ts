@@ -343,8 +343,11 @@ async function readMetrics(db: Database) {
   const byStatus: Record<string, number> = {};
   const byReason: Record<string, number> = {};
   const byLanguage: Record<string, number> = {};
+  const reasonsByLanguage: Record<string, Record<string, number>> = {};
   let contacted = 0;
   for (const { status, reason, lang, count } of groups) {
+    const issues = reasonsByLanguage[lang] ??= {};
+    issues[reason] = (issues[reason] ?? 0) + count;
     byLanguage[lang] = (byLanguage[lang] ?? 0) + count;
     byStatus[status] = (byStatus[status] ?? 0) + count;
     byReason[reason] = (byReason[reason] ?? 0) + count;
@@ -368,11 +371,17 @@ async function readMetrics(db: Database) {
   return {
     contacted, resolved, rescuedPct: contacted ? 100 * resolved / contacted : 0,
     medianMinutesToResolve: times.median, costPerRescueInr: resolved ? cost.total / resolved : null,
-    byStatus, byReason, byLanguage, optedOut,
+    byStatus, byReason, byLanguage, reasonsByLanguage, optedOut,
     handedOff: (byStatus.handed_off ?? 0) + (byStatus.no_reply ?? 0),
     awaitingReply: (byStatus.active ?? 0) + (byStatus.awaiting_confirmation ?? 0),
     repeatedWritesPrevented: writes.replays,
   };
+}
+
+export async function listShipmentBrands() {
+  const rows = await getDb().selectDistinct({ brand: conversations.brand })
+    .from(conversations).orderBy(asc(conversations.brand));
+  return rows.map(row => row.brand);
 }
 
 export function listBrands() {

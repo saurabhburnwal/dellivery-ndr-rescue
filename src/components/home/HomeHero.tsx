@@ -5,6 +5,7 @@ import { House, LayoutDashboard, MapPinOff, PackageX } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Logo, secondary } from "@/components/ops/ui";
+import { languageLabel, languageTag } from "../languages";
 import { ThemeToggle } from "../ThemeToggle";
 import { DemoLink, type Access } from "./DemoLink";
 import { SampleChat, Steps } from "./SampleChat";
@@ -44,7 +45,7 @@ export function HomeHero({ samples, signedIn, login }: Access & { samples: Sampl
             Rescue failed <span className="block text-primary">deliveries.</span>
           </h1>
           <p className="mt-4 max-w-md text-base leading-relaxed text-ink-muted sm:text-lg">
-            An AI agent helps customers fix an address or reschedule a cash-on-delivery order. It saves the change only after they confirm.
+            Customers can fix an address or reschedule a cash-on-delivery order in chat. The AI agent confirms every change with them.
           </p>
 
           <fieldset className="mt-6 max-w-[26rem]">
@@ -69,7 +70,7 @@ export function HomeHero({ samples, signedIn, login }: Access & { samples: Sampl
               <input type="hidden" name="reason" value={scenario.reason} />
               {scenario.conversations.map(({ language, name }) => (
                 <button key={language} name="language" value={language} aria-pressed={language === chat.language}
-                  lang={language === "hinglish" ? "hi-Latn" : language}
+                  lang={languageTag(language)} title={languageLabel(language)}
                   onClick={() => choose(scenario.reason, language)}>
                   {name}
                 </button>

@@ -31,6 +31,7 @@ vi.mock("@/components/ops/api", () => ({
 it("shows the latest message and its time in place of the customer's name", () => {
   const html = renderToStaticMarkup(createElement(MetricsProvider, null, createElement(Workspace)));
   expect(html).toContain("Customer · कल सुबह");
+  expect(html).toContain("Hindi / हिन्दी");
   expect(html).toContain("2026-12-27T10:05:00Z");
   expect(html).not.toContain("Private Name");
   expect(html).toMatch(/aria-label="Live conversations"[^>]*tabindex="0"/i);
@@ -72,8 +73,10 @@ it("keeps a separate draft for each conversation and clears only the sent one", 
 
 it("renders language and follow-up totals directly from the metrics response", () => {
   const html = renderToStaticMarkup(createElement(MetricsProvider, null, createElement(MetricsPage)));
+  expect(html).toContain('href="/console?lang=ta"');
+  expect(html).toContain('href="/console?reason=COD_NOT_READY"');
   const text = html.replace(/<[^>]+>/g, " ");
-  for (const pair of ["Tamil 13", "Hindi 7", "Opted out 2", "Handed off 4", "Awaiting reply 6", "Repeated writes prevented 3"]) {
+  for (const pair of ["Tamil / தமிழ் 13 65%", "Hindi / हिन्दी 7 35%", "Kannada / ಕನ್ನಡ 0 0%", "Opted out 2", "Handed off 4", "Awaiting reply 6", "Repeated writes prevented 3"]) {
     expect(text.replace(/\s+/g, " ")).toContain(pair);
   }
 });

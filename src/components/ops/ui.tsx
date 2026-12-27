@@ -7,9 +7,6 @@ const button = "inline-flex items-center justify-center gap-2 rounded-lg px-4 py
 export const primary = button + " bg-primary text-on-primary shadow-primary enabled:hover:bg-on-primary-soft";
 export const secondary = button + " border border-line bg-card text-ink enabled:hover:bg-surface-low";
 export const field = "w-full min-w-0 rounded-lg border border-line bg-card px-3 py-2 text-sm font-normal focus:border-primary";
-export const tag = "rounded-lg bg-surface px-2 py-1 text-xs/[14px] font-semibold text-ink-muted";
-export const card = "rounded-xl border border-line bg-card p-4 sm:p-6";
-export const subtitle = "mt-1 text-[13px]/[18px] text-ink-muted";
 
 export function Logo({ large = false }) {
   return (
@@ -17,20 +14,6 @@ export function Logo({ large = false }) {
       <Package size={large ? 21 : 18} aria-hidden />
       <span className="absolute top-[26%] right-[29%] size-1.5 rounded-full bg-accent" />
     </span>
-  );
-}
-
-export function PageHeader({ title, description, children }: {
-  title: string; description: string; children?: ReactNode;
-}) {
-  return (
-    <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line bg-card p-4 sm:px-8 sm:py-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-        <p className="mt-1 text-sm text-ink-muted">{description}</p>
-      </div>
-      {children}
-    </header>
   );
 }
 
@@ -54,8 +37,8 @@ export function Notice({ children }: { children: ReactNode }) {
   return <p role="status" className="p-6 text-center text-sm text-ink-muted">{children}</p>;
 }
 
-export function SwitchTrack({ checked, amber }: { checked: boolean; amber?: boolean }) {
-  const color = checked ? (amber ? "bg-accent" : "bg-primary") : "bg-ink-muted/60";
+export function SwitchTrack({ checked }: { checked: boolean }) {
+  const color = checked ? "bg-primary" : "bg-ink-muted/60";
   return (
     <span aria-hidden className={`block h-5 w-9 rounded-full p-0.5 transition-colors duration-120 ${color}`}>
       <span className={`block size-4 rounded-full bg-white shadow-sm transition-transform duration-120 ${checked ? "translate-x-4" : ""}`} />

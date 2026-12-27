@@ -1,4 +1,4 @@
-import type { Lang, ReasonCode } from "@/lib/agent/types";
+import type { BrandConfig, ReasonCode } from "@/lib/agent/types";
 import type { ConversationStatus } from "@/lib/db/schema";
 import type { computeMetrics, getConversationDetail, listConversations } from "@/lib/orchestrator";
 
@@ -14,12 +14,12 @@ export type ConversationDetail = {
   messages: Message[];
   timeline: ShipmentEvent[];
 };
-export type Counts = Record<string, number>;
+export type BrandDirectory = { brands: BrandConfig[]; shipmentBrands: string[] };
 export type Metrics = Awaited<ReturnType<typeof computeMetrics>>;
 
 export const statuses: Record<ConversationStatus, string> = {
   active: "Active", awaiting_confirmation: "Awaiting confirmation", resolved: "Resolved",
-  rto: "RTO", opted_out: "Opted out", handed_off: "Handed off", closed: "Closed", no_reply: "No reply",
+  rto: "Returned", opted_out: "Opted out", handed_off: "Handed off", closed: "Closed", no_reply: "No reply",
 };
 export const reasons: Record<ReasonCode, string> = {
   ADDRESS_ISSUE: "Address issue",
@@ -28,11 +28,11 @@ export const reasons: Record<ReasonCode, string> = {
   CUSTOMER_REFUSED: "Refused",
   FUTURE_DELIVERY_REQUESTED: "Future delivery",
 };
-export const languages: Record<Lang, string> = {
-  en: "English", hi: "Hindi", ta: "Tamil", kn: "Kannada", hinglish: "Hinglish",
-};
-export const languageCodes = Object.keys(languages) as Lang[];
-export const shortLang = (lang: Lang) => lang === "hinglish" ? "Hinglish" : lang.toUpperCase();
+export { languageCodes, languageLabel, languages, languageTag, nativeNames } from "../languages";
+
+export function initials(name: string) {
+  return name.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join("").toUpperCase();
+}
 
 export function maskPhone(phone: string) {
   const digits = phone.replace(/\D/g, "");
