@@ -1,7 +1,9 @@
 import { withTimeout } from "../withTimeout";
 import { recordingToWav } from "./wav";
 
-async function recordClip(context: AudioContext, stream: MediaStream, signal: AbortSignal) {
+type OnLevel = (level: number) => void;
+
+async function recordClip(context: AudioContext, stream: MediaStream, signal: AbortSignal, onLevel?: OnLevel) {
   const recorder = new MediaRecorder(stream);
   const source = context.createMediaStreamSource(stream);
   const analyser = context.createAnalyser();
@@ -27,7 +29,9 @@ async function recordClip(context: AudioContext, stream: MediaStream, signal: Ab
         analyser.getFloatTimeDomainData(samples);
         let energy = 0;
         for (const value of samples) energy += value * value;
-        if (Math.sqrt(energy / samples.length) > 0.018) lastSpeech = performance.now();
+        const level = Math.sqrt(energy / samples.length);
+        onLevel?.(Math.min(1, level * 8));
+        if (level > 0.018) lastSpeech = performance.now();
         if (lastSpeech && performance.now() - lastSpeech >= 1200) stop();
       }, 80);
     }));
@@ -35,6 +39,7 @@ async function recordClip(context: AudioContext, stream: MediaStream, signal: Ab
   } finally {
     clearInterval(listen);
     clearTimeout(limit);
+    onLevel?.(0);
     recorder.ondataavailable = recorder.onstop = recorder.onerror = null;
     source.disconnect();
     analyser.disconnect();
@@ -42,7 +47,7 @@ async function recordClip(context: AudioContext, stream: MediaStream, signal: Ab
   }
 }
 
-export async function record(context: AudioContext, signal: AbortSignal) {
+export async function record(context: AudioContext, signal: AbortSignal, onLevel?: OnLevel) {
   if (signal.aborted) return null;
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
@@ -51,7 +56,7 @@ export async function record(context: AudioContext, signal: AbortSignal) {
   try {
     // Permission may arrive after hang-up.
     if (signal.aborted) return null;
-    clip = await recordClip(context, stream, signal);
+    clip = await recordClip(context, stream, signal, onLevel);
   } finally {
     stream.getTracks().forEach(track => track.stop());
   }

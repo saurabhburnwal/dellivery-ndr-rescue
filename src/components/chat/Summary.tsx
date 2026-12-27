@@ -1,12 +1,30 @@
-import { BellOff, CalendarCheck, Check, CircleCheck, Link2, MapPinCheck, MessageCircle, PackageX, RotateCcw } from "lucide-react";
+import { useLayoutEffect, useRef } from "react";
+import { BellOff, Check, CircleCheck, MessageCircle, Package, PackageX, RotateCcw } from "lucide-react";
 import type { Lang } from "@/lib/agent/types";
 import { formatIstDate } from "@/lib/agent/policy";
 import { slotLabel } from "@/lib/agent/templates";
 import { labels } from "./labels";
 import { clockTime, dayLabel, finalState, type Chat } from "./model";
 
+function RescueMark() {
+  return (
+    <>
+      <svg aria-hidden width="96" height="24" className="parcel-route absolute top-5 right-1/2 opacity-0">
+        <circle cx="8" cy="12" r="3" fill="currentColor" />
+        <path d="M16 12H64" stroke="currentColor" strokeWidth="2" strokeDasharray="3 5" strokeLinecap="round" />
+      </svg>
+      <Package aria-hidden size={28} className="parcel-travel absolute rounded-lg bg-accent-soft p-1 text-on-accent-soft opacity-0" />
+      <svg aria-hidden viewBox="0 0 64 64" className="size-full" fill="none" stroke="currentColor" strokeLinecap="round">
+        <circle className="rescue-circle" cx="32" cy="32" r="30" transform="rotate(-90 32 32)"
+          strokeWidth="3" pathLength="1" strokeDasharray="1" />
+        <path className="rescue-check" d="m19 32 9 9 17-18" strokeWidth="5" strokeLinejoin="round" pathLength="1" strokeDasharray="1" />
+      </svg>
+    </>
+  );
+}
+
 const icons = {
-  reattempt: CalendarCheck, address_update: MapPinCheck, prepaid: Link2, opt_out: BellOff,
+  reattempt: RescueMark, address_update: RescueMark, prepaid: RescueMark, opt_out: BellOff,
   rto: RotateCcw, closed: MessageCircle, resolved: CircleCheck,
 };
 
@@ -22,6 +40,14 @@ export function Summary({ chat, lang, outcome, back }: Props) {
   const t = labels[lang];
   const Icon = icons[outcome];
   const schedule = outcome === "reattempt" && conversation.scheduled;
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const parent = panel.current?.parentElement;
+    if (!parent || parent.dataset.openChat !== conversation.id) return;
+    delete parent.dataset.openChat;
+    if (Icon === RescueMark) panel.current?.classList.add("rescued");
+  }, [conversation.id, Icon]);
+
   const steps = [
     { label: t.failed, time: conversation.attemptedAt, icon: PackageX, style: "bg-danger-soft text-on-danger-soft" },
     ...(messages.length > 1 ? [
@@ -32,9 +58,9 @@ export function Summary({ chat, lang, outcome, back }: Props) {
 
   return (
     <>
-      <div role="region" tabIndex={0} aria-label={t.details} className="relative flex-1 space-y-4 overflow-y-auto px-4 py-6">
+      <div ref={panel} role="region" tabIndex={0} aria-label={t.details} className="relative flex-1 space-y-4 overflow-y-auto px-4 py-6">
         <section role="status" className="card flex flex-col items-center gap-3 p-6 text-center">
-          <div className="grid size-16 place-items-center rounded-full bg-primary-soft text-primary">
+          <div className="relative grid size-16 place-items-center rounded-full bg-primary-soft text-primary">
             <Icon size={32} strokeWidth={2.3} />
           </div>
           <h2 className="text-lg leading-6 font-semibold tracking-[-.2px]">{t[outcome]}</h2>
@@ -53,7 +79,7 @@ export function Summary({ chat, lang, outcome, back }: Props) {
           <h3 className="mb-3 text-[15px] font-semibold">{t.timeline}</h3>
           <ol>
             {steps.map(({ label, time, icon: Step, style }, i) => (
-              <li key={label} className="group flex gap-3">
+              <li key={i} className="group flex gap-3">
                 <div className="flex flex-col items-center">
                   <div className={`grid size-6 place-items-center rounded-full ${style}`}><Step size={14} /></div>
                   <span className="my-1 w-0.5 flex-1 bg-line group-last:hidden" />

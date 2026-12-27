@@ -96,7 +96,7 @@ export function AddressForm({ lang, send, city }: ActionProps & { city: string }
   );
 }
 
-export function ConfirmCard({ lang, send, chat }: ActionProps & { chat: Chat }) {
+export function ConfirmCard({ lang, send, chat, confirming = false }: ActionProps & { chat: Chat; confirming?: boolean }) {
   const t = labels[lang];
   const pendingId = currentPendingId(chat);
   const address = chat.conversation.pending?.type === "address";
@@ -110,11 +110,13 @@ export function ConfirmCard({ lang, send, chat }: ActionProps & { chat: Chat }) 
         {address ? t.address : t.review}
       </h2>
       <p className="rounded-xl border border-line bg-surface-low p-3 font-medium whitespace-pre-wrap">{readbackText(chat, lang)}</p>
-      <button type="button" disabled={!pendingId} onClick={() => pendingId && send(t.yes, { pendingId })}
-        className={button + " bg-accent text-on-accent disabled:opacity-50"}>
-        <Check size={18} />{t.confirm}
+      <button type="button" disabled={!pendingId || confirming} aria-busy={confirming}
+        onClick={() => pendingId && !confirming && send(t.yes, { pendingId })}
+        className={button + (confirming ? " bg-primary-soft text-on-primary-soft" : " bg-accent text-on-accent disabled:opacity-50")}>
+        <Check size={18} className="confirm-check shrink-0" />{confirming ? t.sending : t.confirm}
       </button>
-      <button type="button" onClick={() => send(t.no)} className={button + " border border-line text-primary hover:bg-surface-low"}>
+      <button type="button" disabled={confirming} onClick={() => send(t.no)}
+        className={button + " border border-line text-primary enabled:hover:bg-surface-low disabled:opacity-50"}>
         {t.change}
       </button>
     </section>

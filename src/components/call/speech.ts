@@ -73,6 +73,8 @@ export async function transcribe(audio: Blob, conversationId: string, signal: Ab
 interface Recognition {
   lang: string;
   interimResults: boolean;
+  onsoundstart: (() => void) | null;
+  onsoundend: (() => void) | null;
   onresult: ((event: { results: ArrayLike<{ 0: { transcript: string }; isFinal: boolean }> }) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
@@ -84,7 +86,9 @@ type SpeechWindow = Window & {
   webkitSpeechRecognition?: new () => Recognition;
 };
 
-export async function recognize(lang: Lang, signal: AbortSignal, caption: (text: string) => void) {
+export async function recognize(
+  lang: Lang, signal: AbortSignal, caption: (text: string) => void, onLevel?: (level: number) => void,
+) {
   const browser = window as SpeechWindow;
   const Speech = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
   if (!Speech) throw new Error("Recognition unavailable");
@@ -92,6 +96,9 @@ export async function recognize(lang: Lang, signal: AbortSignal, caption: (text:
   const recognition = new Speech();
   recognition.lang = speechLocale(lang);
   recognition.interimResults = true;
+  // Browser recognition exposes sound activity but no amplitude samples.
+  recognition.onsoundstart = () => onLevel?.(1);
+  recognition.onsoundend = () => onLevel?.(0);
   try {
     return await withTimeout(15000, signal, () => new Promise<string>((resolve, reject) => {
       recognition.onresult = event => {
@@ -113,6 +120,8 @@ export async function recognize(lang: Lang, signal: AbortSignal, caption: (text:
     throw error;
   } finally {
     recognition.onresult = recognition.onend = recognition.onerror = null;
+    recognition.onsoundstart = recognition.onsoundend = null;
+    onLevel?.(0);
     recognition.abort();
   }
 }
