@@ -34,11 +34,7 @@ export async function placeCall({ conversationId, baseUrl, callId }: {
     to: DEMO_CALL_TO,
     from: TWILIO_FROM_NUMBER,
     url: url.href,
-    method: "POST",
-    timeout: 45,
     statusCallback: callback.href,
-    statusCallbackMethod: "POST",
-    statusCallbackEvent: ["ringing", "answered", "completed"],
   });
   return { sid: call.sid };
 }
@@ -61,6 +57,14 @@ export function twimlHangup(audioUrl?: string): string {
   const response = new twilio.twiml.VoiceResponse();
   if (audioUrl) response.play(audioUrl);
   response.hangup();
+  return response.toString();
+}
+
+export function twimlWait(url: string, seconds: number, audioUrl?: string): string {
+  const response = new twilio.twiml.VoiceResponse();
+  if (audioUrl) response.play(audioUrl);
+  response.pause({ length: seconds });
+  response.redirect({ method: "POST" }, url);
   return response.toString();
 }
 
