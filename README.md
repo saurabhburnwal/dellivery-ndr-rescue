@@ -10,7 +10,7 @@ The app opens a web chat for a non-delivery report (NDR) after a failed cash-on-
 2. On `/login?next=demo`, use **Fill credentials** and **Sign in**. The example operator login is `ops@dellivery.test` with password `changeme`. The login page shows the first configured `.test` account.
 3. In `/console/demo`, choose **Not reachable** and **English**, then **Create**. Select **Open chat** or scan the QR code on a device that can reach the app. The customer link `/c/{token}` grants access without a login. Keep it private.
 4. Choose a day and time, select **Send my slot**, check the read-back and select **Confirm**. Use **View conversation** to inspect the shipment timeline in `/console`.
-5. On a fresh, unanswered chat, try **Simulate no reply** for the reminder or **Ring the customer** for a browser call. Use **Take over** in the console to reply manually. **Call my phone** dials only `DEMO_CALL_TO`, which is not set on the live site.
+5. On a fresh, unanswered chat, try **Simulate no reply** for the reminder or **Ring the customer** for a browser call. Use **Take over** in the console to reply manually. **Customer chat** in the console gives a QR code and link for any conversation, so you can answer as that customer. **Call my phone** dials only `DEMO_CALL_TO`, which is not set on the live site.
 
 ## Local Setup
 

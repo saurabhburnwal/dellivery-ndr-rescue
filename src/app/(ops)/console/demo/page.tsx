@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { Download, ExternalLink, QrCode } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { send, useAction, useResource } from "@/components/ops/api";
 import { CallActions } from "@/components/ops/CallActions";
+import { ChatCode } from "@/components/ops/ChatCode";
 import {
   type ConversationDetail, conversationUrl, languages, reasons, shortLang,
 } from "@/components/ops/data";
@@ -15,27 +16,6 @@ import {
 } from "@/components/ops/ui";
 
 type Session = { conversationId: string; chatUrl: string };
-
-function ChatCode({ url }: { url: string }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [state, setState] = useState("loading");
-  useEffect(() => {
-    const target = canvas.current;
-    if (!target) return;
-    import("qrcode")
-      .then(qr => qr.toCanvas(target, url, { width: 312, margin: 4 }))
-      .then(() => setState("ready"))
-      .catch(() => setState("error"));
-  }, [url]);
-  return (
-    <div className="grid size-[158px] shrink-0 place-items-center rounded-lg border border-line bg-card">
-      {state === "loading" && <Notice>Generating QR…</Notice>}
-      {state === "error" && <Feedback error="QR unavailable. Use the chat link." />}
-      <canvas ref={canvas} role="img" aria-label="QR code for customer chat" hidden={state !== "ready"}
-        className="size-[156px]! rounded-lg" />
-    </div>
-  );
-}
 
 function Ingest() {
   const action = useAction();

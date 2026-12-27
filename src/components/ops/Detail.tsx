@@ -4,6 +4,7 @@ import { ArrowLeft, CirclePause, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { send, useAction, useResource } from "./api";
 import { CallDialog } from "./CallActions";
+import { ChatDialog } from "./ChatCode";
 import { type ConversationDetail, conversationUrl, maskPhone, time } from "./data";
 import type { ReplyDraft } from "./drafts";
 import { describeEvent, writeProblem } from "./events";
@@ -88,6 +89,7 @@ function Conversation({ data, refresh, stale, draft }: {
       <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-card px-3 py-3 xl:px-6">
         <Shipment conversation={conversation} />
         <div className="flex flex-wrap items-center gap-2">
+          <ChatDialog token={conversation.token} />
           <CallDialog id={id} refresh={refresh} disabled={optedOut || stale} />
           <button role="switch" aria-checked={taken} onClick={toggle} disabled={disabled}
             className={`inline-flex items-center gap-3 rounded-lg border px-3 py-1.5 text-[13px]/[18px] font-medium ${taken ? "border-accent bg-warning-soft text-on-warning-soft" : "border-line"}`}>
