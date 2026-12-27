@@ -82,6 +82,7 @@ Each process skips the affected model on that provider for 10 minutes after HTTP
 | Access checks | Verified on the live site | The console, ops API, cron and Twilio webhook rejected unauthenticated requests. |
 | Sarvam and Gnani speech | Verified with real API calls from a local machine | Speech to text and text to speech in all five languages on both providers. Gnani took over when Sarvam refused the key. |
 | Twilio phone call | Built, trial-account call not yet verified | Outbound to `DEMO_CALL_TO` only. Switched off on the public site, because anyone could make that phone ring. |
+| Light and dark theme | Checked on screen | Follows the device setting. Colours come from the Stitch design; text contrast is at least 4.5:1 in both. |
 | M1 · Webhook ingestion, open NDR polling and TMS retries | Verified by automated tests | `tests/orchestrator/backend.test.ts`, `tests/tms/client.test.ts` |
 | M2 · Multilingual flows, slot and pincode checks | Verified by automated tests | `tests/agent/machine.test.ts`, `tests/agent/policy.test.ts`, `tests/agent/adversarial.test.ts` |
 | M3 · Write journal, lost responses and recovery | Verified locally against the real sandbox | A proxy dropped the first reply to every write and added random 500 and 429 errors. All 6 scripted customers ended correctly and each write was recorded once. Also `tests/tms/client.test.ts`, `tests/orchestrator/backend.test.ts`. |

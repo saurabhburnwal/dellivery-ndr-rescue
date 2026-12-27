@@ -72,7 +72,7 @@ export function SwitchTrack({ checked, amber }: { checked: boolean; amber?: bool
   const color = checked ? (amber ? "bg-accent" : "bg-primary") : "bg-ink-muted/60";
   return (
     <span aria-hidden className={`block h-5 w-9 rounded-full p-0.5 transition-colors duration-120 ${color}`}>
-      <span className={`block size-4 rounded-full bg-card shadow-sm transition-transform duration-120 ${checked ? "translate-x-4" : ""}`} />
+      <span className={`block size-4 rounded-full bg-white shadow-sm transition-transform duration-120 ${checked ? "translate-x-4" : ""}`} />
     </span>
   );
 }
