@@ -3,7 +3,7 @@ import type { Lang } from "@/lib/agent/types";
 import { formatIstDate } from "@/lib/agent/policy";
 import { slotLabel } from "@/lib/agent/templates";
 import { labels } from "./labels";
-import { amountFor, clockTime, dayLabel, displayText, finalState, lastAgent, scheduledSlot, type Chat } from "./model";
+import { clockTime, dayLabel, displayText, finalState, lastAgent, type Chat } from "./model";
 
 const icons = {
   reattempt: CalendarCheck, address_update: MapPinCheck, prepaid: Link2, opt_out: BellOff,
@@ -22,8 +22,7 @@ export function Summary({ chat, lang, outcome, back }: Props) {
   const t = labels[lang];
   const Icon = icons[outcome];
   const last = lastAgent(messages);
-  const schedule = outcome === "reattempt" && last && scheduledSlot(last.text);
-  const amount = amountFor(chat);
+  const schedule = outcome === "reattempt" && conversation.scheduled;
   const steps = [
     { label: t.failed, time: conversation.attemptedAt, icon: PackageX, style: "bg-danger-soft text-on-danger-soft" },
     ...(messages.length > 1 ? [
@@ -41,7 +40,7 @@ export function Summary({ chat, lang, outcome, back }: Props) {
           </div>
           <div>
             <h2 className="text-lg leading-6 font-semibold tracking-[-.2px]">{t[outcome]}</h2>
-            {last && <p className="mt-1 text-[13px] leading-[18px] text-pretty text-ink-muted">{displayText(last.text, conversation.awb)}</p>}
+            {!schedule && last && <p className="mt-1 text-[13px] leading-[18px] text-pretty text-ink-muted">{displayText(last.text, conversation.awb)}</p>}
           </div>
           {schedule && <dl className="grid w-full grid-cols-2 gap-2 pt-1 text-left">
             <div className="rounded-xl border border-line bg-surface-low p-3">
@@ -55,11 +54,7 @@ export function Summary({ chat, lang, outcome, back }: Props) {
           </dl>}
         </section>
         <section className="card p-4">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <h3 className="text-[15px] font-semibold">{t.timeline}</h3>
-            {amount && outcome !== "prepaid" &&
-              <span className="shrink-0 rounded-full bg-primary-soft px-2 py-1 text-xs font-medium text-on-primary-soft tabular-nums">COD {amount}</span>}
-          </div>
+          <h3 className="mb-3 text-[15px] font-semibold">{t.timeline}</h3>
           <ol>
             {steps.map(({ label, time, icon: Step, style }, i) => (
               <li key={label} className="group flex gap-3">

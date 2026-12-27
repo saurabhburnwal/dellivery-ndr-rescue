@@ -1,20 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Lang } from "@/lib/agent/types";
-import { finalState, lastAgent, type Chat, type IncomingCall } from "../chat/model";
-
-type Action = "start" | "accept" | "decline" | "end";
-type CallResponse = { incomingCall: IncomingCall | null; greeting?: string; lang?: Lang };
-
-async function control(url: string, action: Action, signal?: AbortSignal): Promise<CallResponse | null> {
-  const response = await fetch(url + "/call", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action }), signal, keepalive: action === "end" || action === "decline",
-  });
-  // The voice routes can be available before browser call signalling is deployed.
-  if (action === "start" && [404, 405].includes(response.status)) return null;
-  if (!response.ok) throw new Error("Call unavailable");
-  return response.json();
-}
+import { canAssist, type Chat, type IncomingCall } from "../chat/model";
+import { connectCall, control } from "./api";
 
 function ring(context: AudioContext | null) {
   if (!context || context.state !== "running") return;
@@ -38,17 +25,16 @@ export type Session =
   | { mode: "ready" | "ringing" | "connecting" | "error" }
   | { mode: "live"; greeting: string; lang: Lang; audio: AudioContext | null };
 
-export function usePhone(url: string, chat: Chat | undefined, lang: Lang, openCall: boolean) {
+export function usePhone(
+  url: string, chat: Chat | undefined, openCall: boolean, updateCall: (call: IncomingCall | null) => void,
+) {
   const [session, setSession] = useState<Session | null>(openCall ? { mode: "ready" } : null);
   const [error, setError] = useState(false);
   const context = useRef<AudioContext | null>(null);
-  const dismissed = useRef<string | null>(null);
   const connecting = useRef<AbortController | null>(null);
-  const local = useRef(false);
-  const seenActive = useRef(false);
   const incoming = chat?.incomingCall;
   const mode = session?.mode;
-  const final = chat && finalState(chat.conversation);
+  const done = chat && !canAssist(chat.conversation);
 
   function unlock() {
     if (!window.AudioContext) return;
@@ -70,17 +56,18 @@ export function usePhone(url: string, chat: Chat | undefined, lang: Lang, openCa
   }, []);
 
   useEffect(() => {
+    // Let a live call finish speaking its last reply before useVoice hangs up.
     if (mode === "live") {
-      if (incoming?.status === "active") seenActive.current = true;
-      if (seenActive.current && incoming === null && !final) setSession(null);
-      return;
-    }
-    if (incoming?.status === "ringing" && incoming.id !== dismissed.current && !final) {
+      if (!done && incoming?.status !== "active") setSession(null);
+    } else if (done) {
+      connecting.current?.abort();
+      setSession(null);
+    } else if (incoming?.status === "ringing") {
       if (!mode || mode === "ready") setSession({ mode: "ringing" });
-    } else if (mode === "ringing" || (mode === "ready" && final)) {
+    } else if (mode === "ringing") {
       setSession(null);
     }
-  }, [incoming, mode, final]);
+  }, [incoming, mode, done]);
 
   useEffect(() => {
     if (mode !== "ringing") return;
@@ -99,38 +86,33 @@ export function usePhone(url: string, chat: Chat | undefined, lang: Lang, openCa
   }, [mode]);
 
   const close = useCallback((action: "end" | "decline" = "end") => {
-    dismissed.current = incoming?.id ?? null;
     connecting.current?.abort();
     setSession(null);
     if (openCall) window.history.replaceState(null, "", location.pathname.replace(/\/call\/?$/, ""));
-    if (mode !== "ready" && (action === "decline" || !local.current)) {
+    if (mode !== "ready") {
+      updateCall(null);
       void control(url, action).catch(() => setError(true));
     }
-  }, [incoming?.id, mode, openCall, url]);
+  }, [mode, openCall, updateCall, url]);
 
   async function connect() {
-    if (!chat || mode === "connecting") return;
+    if (!chat || done || connecting.current) return;
     unlock();
     setError(false);
-    local.current = false;
-    seenActive.current = false;
     setSession({ mode: "connecting" });
     const controller = new AbortController();
     connecting.current = controller;
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
-    const accept = incoming?.status === "ringing" && incoming.id !== dismissed.current;
     try {
-      let result = await control(url, accept ? "accept" : "start", signal);
-      local.current = result === null;
-      if (!accept && result?.incomingCall?.status === "ringing") {
-        result = await control(url, "accept", signal);
-      }
+      const ringingId = incoming?.status === "ringing" ? incoming.id : undefined;
+      const { incomingCall, greeting, lang } = await connectCall(url, ringingId, signal);
       signal.throwIfAborted();
-      dismissed.current = result?.incomingCall?.id ?? incoming?.id ?? null;
-      const greeting = result?.greeting || lastAgent(chat.messages)?.text || "Dellivery Assist";
-      setSession({ mode: "live", greeting, lang: result?.lang ?? lang, audio: context.current });
+      updateCall(incomingCall);
+      setSession({ mode: "live", greeting, lang, audio: context.current });
     } catch {
       if (!controller.signal.aborted) setSession({ mode: "error" });
+    } finally {
+      connecting.current = null;
     }
   }
 

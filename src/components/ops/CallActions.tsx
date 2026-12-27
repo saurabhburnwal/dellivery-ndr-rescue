@@ -2,8 +2,7 @@
 
 import { Clock, Phone, PhoneCall, Smartphone, X } from "lucide-react";
 import { useRef, useState } from "react";
-import { send, useAction } from "./api";
-import { conversationUrl } from "./data";
+import { requestCall, requestReminder, useAction } from "./api";
 import { Feedback, primary, secondary } from "./ui";
 
 type CallProps = {
@@ -20,16 +19,16 @@ export function CallActions({ id, refresh, disabled, demo, reminded }: CallProps
   const busy = disabled || !!action.pending;
   function call(kind: "browser" | "twilio") {
     action.run(kind, async () => {
-      await send(conversationUrl(id) + "/call", { kind });
+      const message = await requestCall(id, kind);
       refresh();
-      return kind === "browser" ? "Ringing the customer chat. Open the chat to answer." : "Call requested on the verified demo phone.";
+      return message;
     });
   }
   function remind() {
     action.run("remind", async () => {
-      const result = await send<{ sent?: boolean }>(conversationUrl(id) + "/remind");
+      const { sent } = await requestReminder(id);
       refresh();
-      if (result?.sent === false) throw new Error("No reminder was sent. Check the conversation status.");
+      if (!sent) throw new Error("No reminder was sent. Check the conversation status.");
       setSent(true);
       return "Reminder sent.";
     });

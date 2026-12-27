@@ -416,6 +416,86 @@ async function opsCookie() {
 }
 
 describe("HTTP surfaces", () => {
+  it("projects the NDR and only the customer-facing fields of a proposal into chat", async () => {
+    const { token, conversationId } = await start();
+    const ctx = { params: Promise.resolve({ token }) };
+    const get = async () => (await readChat(request({}), ctx)).json();
+    const opening = await get();
+    expect(opening.conversation).toMatchObject({
+      codAmount: ndr.cod_amount, city: ndr.address.city, attemptedAt: ndr.attempted_at,
+      phase: "collect_slot", pending: null,
+    });
+    const proposal = async (phase: AgentState["phase"], pending: AgentState["pending"]) => {
+      await db.update(conversations).set({
+        status: "awaiting_confirmation",
+        agentState: { ...initial, phase, pending, collected: { line1: "private draft" } },
+      }).where(eq(conversations.id, conversationId));
+      const chat = await get();
+      expect(chat.conversation.phase).toBe(phase);
+      for (const hidden of [ndr.customer.phone, "Customer", tmsApiKey, "private draft", "agentState", "tmsKeyEnc", "internal"]) {
+        expect(JSON.stringify(chat)).not.toContain(hidden);
+      }
+      return chat.conversation.pending;
+    };
+    expect(await proposal("collect_slot", { ...action, date: "", note: "internal" }))
+      .toEqual({ type: "reattempt", slot: action.slot });
+    expect(await proposal("collect_slot", { ...action, note: "internal" }))
+      .toEqual({ type: "reattempt", date: action.date });
+    expect(await proposal("confirm_slot", { ...action, note: "internal" })).toEqual(action);
+    expect(await proposal("confirm_prepaid", { type: "payment_mode", mode: "prepaid" })).toEqual({ type: "payment_mode" });
+    expect(await proposal("confirm_rto", { type: "rto", reason: "internal" })).toEqual({ type: "rto" });
+    const delivery = { type: "address", line1: "Unit 6", landmark: "Library", city: "Mumbai", pincode: "400013" } as const;
+    expect(await proposal("confirm_address", delivery)).toEqual(delivery);
+    expect(await proposal("closed", { type: "opt_out" })).toBeNull();
+  });
+
+  it("shows the saved booking after confirmation clears pending, even after a fresh GET", async () => {
+    const { token } = await start();
+    const ctx = { params: Promise.resolve({ token }) };
+    fetchMock.mockResolvedValueOnce(Response.json({ ...scheduled.body, awb }));
+    await messageChat(request({ text: "Yes" }), ctx);
+    const { conversation } = await (await readChat(request({}), ctx)).json();
+    expect(conversation).toMatchObject({
+      phase: "closed", pending: null, status: "resolved", outcome: "reattempt",
+      scheduled: { date: action.date, slot: action.slot },
+    });
+  });
+
+  it("returns the last row of each thread, capped at 80 Unicode characters, or null", async () => {
+    const cookie = await opsCookie();
+    const { conversationId } = await start();
+    const empty = await startConversation({ awb, tmsApiKey: randomUUID(), channel: "web" });
+    await db.delete(messages).where(eq(messages.conversationId, empty.conversationId));
+    const createdAt = new Date();
+    const text = "📦".repeat(80);
+    await db.insert(messages).values([
+      { conversationId, createdAt, role: "customer", text: "First", channel: "web" },
+      { conversationId, createdAt, role: "ops", text: text + "more", channel: "web" },
+    ]);
+    const response = await listOps(new NextRequest("https://app.test/api/ops/conversations", { headers: { cookie } }));
+    const { conversations: rows } = await response.json();
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: conversationId, lastMessage: { role: "ops", text, createdAt: createdAt.toISOString() } }),
+      expect.objectContaining({ id: empty.conversationId, lastMessage: null }),
+    ]));
+    expect(JSON.stringify(rows)).not.toContain(ndr.customer.phone);
+  });
+
+  it("hides repeated customer contact details in both the chat and queue preview", async () => {
+    const { token, conversationId } = await start();
+    await setTakeover(conversationId, true);
+    const ctx = { params: Promise.resolve({ token }) };
+    await messageChat(request({ text: "Test Customer, +91 90000 00000, 400013" }), ctx);
+    const chat = await (await readChat(request({}), ctx)).json();
+    expect(chat.messages.at(-1).text).toBe("Test ••••, ••••, 400013");
+    const cookie = await opsCookie();
+    const response = await listOps(new NextRequest("https://app.test/api/ops/conversations", { headers: { cookie } }));
+    expect((await response.json()).conversations[0].lastMessage).toMatchObject({
+      role: "customer", text: "Test ••••, ••••, 400013",
+    });
+  });
+
   it("protects ops and console, validates sessions and clears the cookie on logout", async () => {
     const { POST: logout } = await import("@/app/api/auth/logout/route");
     expect((await login(request({ email: "two@test.dev", password: "wrong" }))).status).toBe(401);
@@ -744,6 +824,7 @@ describe("browser calls and follow-up", () => {
     const act = async (action: string) => (await callChat(request({ action }), context)).json();
     const ring = async () => (await callOps(request({ kind: "browser" }, cookie), params(conversationId))).json();
     expect(await act("start")).toMatchObject({ incomingCall: { status: "active" } });
+    expect(await act("accept")).toMatchObject({ incomingCall: { status: "active" }, lang: "en", greeting: "When can we deliver?" });
     expect(await act("end")).toEqual({ incomingCall: null });
     expect(await act("accept")).toEqual({ incomingCall: null });
     expect(await ring()).toMatchObject({ incomingCall: { status: "ringing" } });

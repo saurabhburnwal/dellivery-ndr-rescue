@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { finalState, type ChatInfo } from "../chat/model";
+import { canAssist, type ChatInfo } from "../chat/model";
 import type { SendMessage } from "../chat/useChat";
 import { record } from "./record";
 import { recognize, speak, transcribe } from "./speech";
@@ -23,11 +23,11 @@ export function useVoice(session: Live, info: ChatInfo, send: SendMessage, close
   const [textMode, setTextMode] = useState(false);
   const { audio } = session;
   const id = info.id;
-  const done = !!finalState(info) || info.humanTakeover || info.status === "handed_off";
+  const done = !canAssist(info);
 
   const submit = useCallback(async (message: string) => {
     const text = message.trim();
-    if (!text) return;
+    if (!text || done) return;
     setPartial("");
     setNotice(undefined);
     setStep("thinking");
@@ -42,7 +42,7 @@ export function useVoice(session: Live, info: ChatInfo, send: SendMessage, close
       setQueue(result.replies);
       setStep("speaking");
     }
-  }, [send]);
+  }, [send, done]);
 
   // Finish all replies, including the final confirmation, before hanging up.
   useEffect(() => {

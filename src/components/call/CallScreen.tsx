@@ -36,20 +36,20 @@ function CallHeader({ chat, lang, status }: { chat: Chat; lang: Lang; status?: s
   const amount = amountFor(chat);
   return (
     <>
-      <header className="flex items-center justify-between gap-2 text-xs font-medium">
+      <header className="flex shrink-0 items-center justify-between gap-2 text-xs font-medium">
         <div className="flex items-center gap-1 rounded-full border border-white/20 bg-white/5 px-3 py-1">
-          <Languages size={16} className="shrink-0 text-accent" /> {languages[lang]} · Voice Assist
+          <Languages size={16} className="shrink-0 text-accent" /> {languages[lang]}
         </div>
         <span className="rounded-full bg-primary px-3 py-1 tabular-nums">
-          #{maskedId(chat.conversation.awb)}{amount && " · " + amount}
+          #{maskedId(chat.conversation.awb)} · COD {amount}
         </span>
       </header>
-      <section className="flex flex-col items-center gap-3 py-2 text-center">
-        <div className="relative grid size-[clamp(112px,16dvh,144px)] place-items-center">
+      <section className={`flex shrink-0 items-center justify-center gap-3 text-center ${status ? "flex-col py-2" : ""}`}>
+        <div className={`relative grid place-items-center ${status ? "size-[clamp(112px,16dvh,144px)]" : "size-18"}`}>
           <div className="pulse absolute inset-1 rounded-full border-2 border-accent/50" />
           <div className="pulse absolute inset-2 rounded-full border-2 border-primary/60 [animation-delay:1s]" />
           <div className="relative grid size-[66%] place-items-center rounded-full border-4 border-white/10 bg-primary text-on-primary shadow-lg">
-            <BrandMark size={44} />
+            <BrandMark size={status ? 44 : 28} />
           </div>
         </div>
         <div>
@@ -77,14 +77,14 @@ function LiveCall({ chat, session, close, send }: Omit<Props, "session" | "lang"
   const log = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [captions, partial]);
+  }, [captions, partial, step]);
   const status = step === "failed" ? labels[lang].unsent :
     step === "listening" && muted ? t.muted : partial === "…" ? t.thinking : t[step];
 
   return (
     <>
       <CallHeader chat={chat} lang={lang} />
-      <section lang={locales[lang]} className="flex flex-col gap-3 rounded-[18px] border border-white/20 bg-ink p-4">
+      <section lang={locales[lang]} className="flex min-h-48 flex-col gap-3 overflow-y-auto rounded-[18px] border border-white/20 bg-ink p-4">
         <div className="flex items-center justify-between gap-2 text-xs font-medium">
           <h2 className="tracking-wider text-accent uppercase">{t.captions}</h2>
           <span role="status" className="flex items-center gap-1 text-primary-soft">
@@ -92,7 +92,7 @@ function LiveCall({ chat, session, close, send }: Omit<Props, "session" | "lang"
           </span>
         </div>
         {call.audioError && <p role="alert" className="text-xs text-accent-soft">{t.audioError}</p>}
-        <div ref={log} role="log" aria-live="polite" aria-label={t.captions} className="max-h-[25dvh] space-y-3 overflow-y-auto">
+        <div ref={log} role="log" aria-live="polite" aria-label={t.captions} className="min-h-24 max-h-[30dvh] space-y-3 overflow-y-auto">
           {captions.map(({ mine, text }, i) =>
             <div key={i} className={`rounded-xl p-3 ${mine ? "border border-white/20 text-[13px]" : "bg-white/5"}`}>
               <p className="mb-1 text-xs font-medium text-primary-soft">{mine ? labels[lang].you : "Dellivery Assist"}</p>
@@ -112,7 +112,7 @@ function LiveCall({ chat, session, close, send }: Omit<Props, "session" | "lang"
             className="grid size-11 place-items-center rounded-full bg-primary text-white"><SendHorizontal size={18} /></button>
         </form>}
       </section>
-      <footer className="flex flex-col gap-4 pt-2">
+      <footer className="flex shrink-0 flex-col gap-4 pt-2">
         <div className="grid grid-cols-3 items-center justify-items-center gap-3">
           <button type="button" className={control} aria-pressed={muted} onClick={step === "text" ? call.retryMic : call.toggleMute}>
             <span className={circle}>{muted || step === "text" ? <MicOff /> : <Mic />}</span>
@@ -144,7 +144,7 @@ export function CallScreen({ chat, lang, session, connect, close, send }: Props)
   useEffect(() => { screen.current?.focus(); }, []);
   return (
     <div ref={screen} tabIndex={-1} lang={locales[lang]}
-      className="dock relative flex h-full flex-col justify-between gap-4 overflow-y-auto bg-call-dark px-4 pt-6 text-surface-low outline-none *:shrink-0">
+      className="dock relative flex h-full flex-col justify-between gap-3 overflow-y-auto bg-call-dark px-4 pt-4 text-surface-low outline-none">
       {session.mode === "live" ? (
         <LiveCall chat={chat} session={session} close={close} send={send} />
       ) : (

@@ -15,5 +15,6 @@ export function uniqueMessages(messages: Message[]) {
 // Compare only with new rows. Sending the same answer twice on separate
 // turns (for instance, "Yes") must not hide either message.
 export function received(messages: Message[], outgoing: Outgoing) {
-  return messages.some(m => m.id > outgoing.afterId && m.role === "customer" && m.text === outgoing.text);
+  return messages.some(m => m.id > outgoing.afterId && m.role === "customer" &&
+    (outgoing.state === "sent" || m.text === outgoing.text));
 }

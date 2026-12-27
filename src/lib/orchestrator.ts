@@ -3,10 +3,11 @@ import { nanoid } from "nanoid";
 import {
   agentStep, createLlmExtractor, maskPII, openingMessage, reminderMessage, writeFailedMessage,
   type AgentStepResult, type AgentState, type BrandConfig, type Lang, type LlmUsage, type NdrContext,
-  type Outcome, type ReasonCode,
+  type Outcome, type ReasonCode, type Slot,
 } from "./agent";
 import { extractKeywords } from "./agent/keywords";
 import { formatIstDate } from "./agent/policy";
+import { contactFilter, customerPending } from "./chat-view";
 import { conversationIdFor, decrypt, encrypt } from "./crypto";
 import { getDb, type Database } from "./db";
 import {
@@ -343,9 +344,15 @@ export async function getChat(token: string) {
       lang: conversations.lang, status: conversations.status, reasonCode: conversations.reasonCode,
       humanTakeover: conversations.humanTakeover, outcome: conversations.outcome,
     },
+    ndr: conversations.ndr, state: conversations.agentState,
+    bookedDate: sql<string | null>`${tmsWrites.payload}->>'date'`,
+    bookedSlot: sql<Slot | null>`${tmsWrites.payload}->>'slot'`,
     call: { id: voiceCalls.id, status: voiceCalls.status, startedAt: voiceCalls.startedAt },
   }).from(conversations).leftJoin(voiceCalls, and(
     eq(voiceCalls.conversationId, conversations.id), eq(voiceCalls.kind, "browser"), isNull(voiceCalls.endedAt),
+  )).leftJoin(tmsWrites, and(
+    eq(tmsWrites.idempotencyKey, sql`${conversations.ndrId} || ':reattempt'`),
+    eq(tmsWrites.conversationId, conversations.id), eq(tmsWrites.status, "ok"),
   )).where(eq(conversations.token, token));
   let [chat] = await snapshot();
   if (!chat) throw new NotFoundError("Conversation not found");
@@ -354,13 +361,24 @@ export async function getChat(token: string) {
     await browserCall(chat.conversation.id, "expire");
     [chat] = await snapshot();
   }
-  const { conversation, call } = chat;
+  const { conversation, call, ndr, state, bookedDate, bookedSlot } = chat;
+  const filter = contactFilter(ndr.customer);
   const history = await db.select({
     id: messages.id, role: messages.role, text: messages.text,
     channel: messages.channel, createdAt: messages.createdAt,
   }).from(messages).where(and(eq(messages.conversationId, conversation.id),
     inArray(messages.role, ["agent", "ops", "customer"]))).orderBy(asc(messages.id));
-  return { conversation, messages: history, incomingCall: call ? incoming(call) : null };
+  return {
+    conversation: {
+      ...conversation, codAmount: ndr.cod_amount, city: ndr.address.city, attemptedAt: ndr.attempted_at,
+      phase: state.phase,
+      pending: conversation.humanTakeover || finished(conversation.status) ? null : customerPending(state, filter),
+      scheduled: conversation.outcome === "reattempt" && bookedDate && bookedSlot
+        ? { date: bookedDate, slot: bookedSlot } : null,
+    },
+    messages: history.map(message => ({ ...message, text: filter(message.text) })),
+    incomingCall: call ? incoming(call) : null,
+  };
 }
 
 async function chatId(token: string) {
@@ -383,16 +401,24 @@ export async function handleChatCall(token: string, action: "start" | "accept" |
 
 type Filters = { status?: ConversationStatus; reason?: ReasonCode; brand?: string; lang?: Lang; q?: string };
 
-export function listConversations({ status, reason, brand, lang, q }: Filters = {}) {
+export async function listConversations({ status, reason, brand, lang, q }: Filters = {}) {
   const search = q && `%${q}%`;
-  return getDb().select({
+  const db = getDb();
+  // Use the same message order as the thread, including when timestamps tie.
+  const latest = db.select({
+    role: messages.role, text: messages.text, createdAt: messages.createdAt,
+  }).from(messages).where(eq(messages.conversationId, conversations.id))
+    .orderBy(desc(messages.id)).limit(1).as("latest");
+  const rows = await db.select({
     id: conversations.id, awb: conversations.awb, ndrId: conversations.ndrId,
     reasonCode: conversations.reasonCode, brand: conversations.brand, lang: conversations.lang,
     status: conversations.status, outcome: conversations.outcome, channel: conversations.channel,
     humanTakeover: conversations.humanTakeover, createdAt: conversations.createdAt,
     firstContactAt: conversations.firstContactAt, lastCustomerAt: conversations.lastCustomerAt,
     resolvedAt: conversations.resolvedAt, customerName: sql<string>`${conversations.ndr}->'customer'->>'name'`,
-  }).from(conversations).where(and(
+    phone: sql<string>`${conversations.ndr}->'customer'->>'phone'`,
+    lastMessage: { role: latest.role, text: latest.text, createdAt: latest.createdAt },
+  }).from(conversations).leftJoinLateral(latest, sql`true`).where(and(
     status ? eq(conversations.status, status) : undefined,
     reason ? eq(conversations.reasonCode, reason) : undefined,
     brand ? eq(conversations.brand, brand) : undefined,
@@ -402,6 +428,12 @@ export function listConversations({ status, reason, brand, lang, q }: Filters = 
       ilike(sql`${conversations.ndr}->'customer'->>'name'`, search),
     ) : undefined,
   )).orderBy(desc(conversations.createdAt), asc(conversations.id));
+  return rows.map(({ phone, lastMessage, ...row }) => {
+    if (!lastMessage) return { ...row, lastMessage: null };
+    const filter = contactFilter({ name: row.customerName, phone });
+    const text = Array.from(filter(lastMessage.text)).slice(0, 80).join("");
+    return { ...row, lastMessage: { ...lastMessage, text } };
+  });
 }
 
 export async function getConversationDetail(conversationId: string) {

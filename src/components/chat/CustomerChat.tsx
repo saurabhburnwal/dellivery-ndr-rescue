@@ -8,7 +8,7 @@ import { usePhone } from "../call/usePhone";
 import { voiceLabels } from "../call/labels";
 import { ChatHeader, ParcelPattern } from "./Brand";
 import { labels, locales } from "./labels";
-import { amountFor, finalState } from "./model";
+import { amountFor, canAssist, finalState } from "./model";
 import { Summary } from "./Summary";
 import { Thread } from "./Thread";
 import { useChat } from "./useChat";
@@ -34,11 +34,11 @@ function ChatStatus({ problem, retry }: { problem?: "missing" | "offline"; retry
 }
 
 export function CustomerChat({ token, openCall = false }: { token: string; openCall?: boolean }) {
-  const { chat, url, outgoing, send, sending, problem, refresh, editFailed } = useChat(token);
+  const { chat, url, outgoing, send, sending, problem, refresh, editFailed, updateCall } = useChat(token);
   const [selection, select] = useState<Lang>();
   const [viewed, setViewed] = useState<string>();
   const lang = selection ?? chat?.conversation.lang ?? "en";
-  const phone = usePhone(url, chat, lang, openCall);
+  const phone = usePhone(url, chat, openCall, updateCall);
   if (!chat || problem === "missing") {
     return <><ParcelPattern /><ChatStatus problem={problem} retry={refresh} /></>;
   }
@@ -47,7 +47,7 @@ export function CustomerChat({ token, openCall = false }: { token: string; openC
   const outcome = finalState(conversation);
   const showSummary = outcome && viewed !== outcome;
   const back = () => setViewed(outcome ?? undefined);
-  const canCall = !outcome && !conversation.humanTakeover && conversation.status !== "handed_off" && !sending && !outgoing;
+  const canCall = canAssist(conversation) && !sending && !outgoing;
   const t = labels[lang];
 
   return (
