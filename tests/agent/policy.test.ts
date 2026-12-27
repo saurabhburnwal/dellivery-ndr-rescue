@@ -154,3 +154,40 @@ it.each([
   const { parseTimeSlot } = await import("@/lib/agent/policy");
   expect(parseTimeSlot(text)).toBe(slot);
 });
+
+describe("calendar dates", () => {
+  const now = new Date("2026-12-28T05:00:00Z");
+  const resolve = async (text: string) => {
+    const { parseDayWord, resolveReattemptDate } = await import("@/lib/agent/policy");
+    return resolveReattemptDate(parseDayWord(text), now);
+  };
+
+  it.each(["29 Dec evening", "Dec 29 evening", "Tue, 29 Dec, evening", "29th December", "29 Dec 2026", "29 Dec 7 pm", "29th evening", "29th", "Dec 29", "29/12 evening", "29-12, shaam",
+    "29 tareekh shaam ko", "29 दिसंबर शाम", "२९ दिसंबर", "29 டிசம்பர் மாலை", "29 ಡಿಸೆಂಬರ್ ಸಂಜೆ", "not 30 Dec, 29 Dec"])(
+    "reads the date the way our own messages write it — %s", async text => {
+      expect(await resolve(text)).toMatchObject({ valid: true, date: "2026-12-29" });
+    });
+
+  it.each([["5 Jan", "2027-01-05", "too_far"], ["21 Dec", "2026-12-21", "past"], ["29 Dec 2027", "2027-12-29", "too_far"]])(
+    "does not move a date outside the booking window — %s", async (text, date, reason) => {
+      expect(await resolve(text)).toMatchObject({ valid: false, date, reason });
+    });
+
+  it.each(["12 26 January Marg", "15 August Road", "7th Main Road", "Flat 29 MG Road", "I may 5 minutes late", "560029",
+    "29", "flat 29", "29 MG Road", "29/12 MG Road", "29/12", "after 2", "30/31 evening"])(
+    "does not read an address or a number as a date — %s", async text => expect(await resolve(text)).toBeNull());
+
+  it("reports a Sunday instead of booking it", async () => {
+    const { parseDayWord, resolveReattemptDate } = await import("@/lib/agent/policy");
+    expect(resolveReattemptDate(parseDayWord("3 Jan morning"), new Date("2026-12-31T05:00:00Z")))
+      .toMatchObject({ valid: false, date: "2027-01-03", reason: "sunday" });
+  });
+
+  it("accepts a yes that repeats the date and refuses a yes for another date", async () => {
+    const { checkExplicitConsent } = await import("@/lib/agent/consent");
+    const pending = { type: "reattempt", date: "2026-12-29", slot: "evening" } as const;
+    expect(checkExplicitConsent("Yes, Tue, 29 Dec, evening", pending, now).allowed).toBe(true);
+    expect(checkExplicitConsent("yes 30 Dec", pending, now).allowed).toBe(false);
+    expect(checkExplicitConsent("yes 29 Jan", pending, now).allowed).toBe(false);
+  });
+});
