@@ -434,3 +434,22 @@ it.each(["yes return it", "ok cancel and return", "haan wapas bhej do", "हा�
   "still accepts a clear return — %s", raw => {
     expect(checkExplicitConsent(raw, { type: "rto", reason: "Customer refused" }).allowed).toBe(true);
   });
+
+it.each(["Text me the date", "yes text me the date", "send the date", "time bhejo", "समय भेज दो", "share the time"])(
+  "does not book a delivery when asked for information — %s", raw => {
+    const pending = { type: "reattempt", date: "2026-12-29", slot: "evening" } as const;
+    expect(checkExplicitConsent(raw, pending, new Date("2026-12-28T05:00:00Z")).allowed).toBe(false);
+  });
+
+it.each(["haan usi time bhej do", "yes send it", "book it", "send the parcel"])("still books on a clear answer — %s", raw => {
+  const pending = { type: "reattempt", date: "2026-12-29", slot: "evening" } as const;
+  expect(checkExplicitConsent(raw, pending, new Date("2026-12-28T05:00:00Z")).allowed).toBe(true);
+});
+
+it("ends contact for good even when another sentence says today", () => {
+  expect(isExplicitStop("Stop messaging me forever. I was home today.")).toBe(true);
+  expect(isExplicitStop("Don't message me today, message me tomorrow")).toBe(false);
+});
+
+it.each(["No, I want to change it.", "Nahi, mujhe ise badalna hai.", "नहीं, मुझे इसे बदलना है।", "இல்லை, இதை மாற்ற விரும்புகிறேன்.", "ಇಲ್ಲ, ಇದನ್ನು ಬದಲಾಯಿಸಲು ಬಯಸುತ್ತೇನೆ."])(
+  "withdraws a return from the Change button — %s", raw => expect(isCancelWithdrawal(raw, "confirm_rto")).toBe(true));
