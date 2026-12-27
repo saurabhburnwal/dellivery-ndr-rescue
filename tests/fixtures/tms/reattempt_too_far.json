@@ -1,0 +1,10 @@
+{
+  "status": 422,
+  "headers": {},
+  "body": {
+    "error": {
+      "code": "BAD_DATE",
+      "message": "date must be between 2026-12-27 and 2026-12-30"
+    }
+  }
+}

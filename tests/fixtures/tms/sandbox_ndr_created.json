@@ -1,0 +1,32 @@
+{
+  "status": 201,
+  "headers": {},
+  "body": {
+    "ndr_id": "NDRS72DCEE8C",
+    "awb": "DLVSA4A3A327",
+    "brand": "Wakefit",
+    "reason_code": "CUSTOMER_NOT_REACHABLE",
+    "courier_remark": "Phone switched off, no answer at door",
+    "attempt_no": 2,
+    "attempted_at": "2026-12-27T08:42:00.244Z",
+    "payment_mode": "COD",
+    "cod_amount": 399,
+    "customer": {
+      "name": "Test Customer",
+      "phone": "9000000000",
+      "preferred_language": "hi"
+    },
+    "address": {
+      "line1": "Flat 1, Test Street",
+      "city": "Mumbai",
+      "pincode": "400013"
+    },
+    "items": [
+      {
+        "sku": "SKU8413",
+        "name": "Test Customer",
+        "qty": 1
+      }
+    ]
+  }
+}

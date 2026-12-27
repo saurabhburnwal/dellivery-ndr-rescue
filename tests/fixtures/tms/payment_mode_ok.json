@@ -1,0 +1,18 @@
+{
+  "status": 200,
+  "headers": {},
+  "body": {
+    "awb": "DLVS52D41BEA",
+    "status": "NDR",
+    "next_attempt": null,
+    "address": {
+      "line1": "Flat 1, Test Street",
+      "landmark": "Near Park",
+      "city": "Chennai",
+      "pincode": "400013"
+    },
+    "payment_mode": "PREPAID_PENDING",
+    "payment_link": "https://pay.dellivery.example/DLVS52D41BEA",
+    "opted_out": false
+  }
+}

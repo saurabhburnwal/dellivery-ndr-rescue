@@ -1,0 +1,10 @@
+{
+  "status": 422,
+  "headers": {},
+  "body": {
+    "error": {
+      "code": "NOT_SERVICEABLE",
+      "message": "We do not deliver to this pincode"
+    }
+  }
+}

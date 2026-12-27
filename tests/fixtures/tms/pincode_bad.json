@@ -1,0 +1,9 @@
+{
+  "status": 200,
+  "headers": {},
+  "body": {
+    "pincode": "000000",
+    "valid": true,
+    "serviceable": false
+  }
+}

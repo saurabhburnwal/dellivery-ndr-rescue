@@ -1,0 +1,33 @@
+{
+  "status": 200,
+  "headers": {},
+  "body": {
+    "awb": "DLVSA4A3A327",
+    "brand": "Wakefit",
+    "status": "REATTEMPT_SCHEDULED",
+    "payment_mode": "COD",
+    "cod_amount": 399,
+    "address": {
+      "line1": "Flat 1, Test Street",
+      "city": "Mumbai",
+      "pincode": "400013"
+    },
+    "next_attempt": {
+      "date": "2026-12-28",
+      "slot": "evening"
+    },
+    "opted_out": false,
+    "timeline": [
+      {
+        "at": "2026-12-27T08:42:00.244Z",
+        "event": "DELIVERY_FAILED",
+        "detail": "CUSTOMER_NOT_REACHABLE"
+      },
+      {
+        "at": "2026-12-27T08:42:00.284Z",
+        "event": "REATTEMPT_SCHEDULED",
+        "detail": "2026-12-28 evening: probe"
+      }
+    ]
+  }
+}

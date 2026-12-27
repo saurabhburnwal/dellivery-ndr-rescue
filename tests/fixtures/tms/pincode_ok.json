@@ -1,0 +1,9 @@
+{
+  "status": 200,
+  "headers": {},
+  "body": {
+    "pincode": "400013",
+    "valid": true,
+    "serviceable": true
+  }
+}

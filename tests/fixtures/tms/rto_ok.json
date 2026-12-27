@@ -1,0 +1,10 @@
+{
+  "status": 409,
+  "headers": {},
+  "body": {
+    "error": {
+      "code": "OPTED_OUT",
+      "message": "Customer opted out of messages"
+    }
+  }
+}

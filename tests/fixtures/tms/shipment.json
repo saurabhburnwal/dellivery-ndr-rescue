@@ -1,0 +1,25 @@
+{
+  "status": 200,
+  "headers": {},
+  "body": {
+    "awb": "DLV0F92100000",
+    "brand": "Wakefit",
+    "status": "NDR",
+    "payment_mode": "COD",
+    "cod_amount": 399,
+    "address": {
+      "line1": "Flat 1, Test Street",
+      "city": "Mumbai",
+      "pincode": "400013"
+    },
+    "next_attempt": null,
+    "opted_out": false,
+    "timeline": [
+      {
+        "at": "2026-12-24T01:05:35.142Z",
+        "event": "DELIVERY_FAILED",
+        "detail": "CUSTOMER_NOT_REACHABLE"
+      }
+    ]
+  }
+}

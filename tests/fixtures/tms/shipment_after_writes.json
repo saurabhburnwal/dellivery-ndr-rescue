@@ -1,0 +1,42 @@
+{
+  "status": 200,
+  "headers": {},
+  "body": {
+    "awb": "DLVS52D41BEA",
+    "brand": "Wakefit",
+    "status": "NDR",
+    "payment_mode": "PREPAID_PENDING",
+    "cod_amount": 399,
+    "address": {
+      "line1": "Flat 1, Test Street",
+      "landmark": "Near Park",
+      "city": "Chennai",
+      "pincode": "400013"
+    },
+    "next_attempt": null,
+    "opted_out": true,
+    "timeline": [
+      {
+        "at": "2026-12-27T08:42:00.451Z",
+        "event": "DELIVERY_FAILED",
+        "detail": "ADDRESS_ISSUE"
+      },
+      {
+        "at": "2026-12-27T08:42:00.517Z",
+        "event": "ADDRESS_UPDATED",
+        "detail": "Flat 1, Test Street, 400013"
+      },
+      {
+        "at": "2026-12-27T08:42:00.553Z",
+        "event": "PAYMENT_LINK_SENT",
+        "detail": "https://pay.dellivery.example/DLVS52D41BEA"
+      },
+      {
+        "at": "2026-12-27T08:42:00.592Z",
+        "event": "CUSTOMER_OPTED_OUT",
+        "detail": ""
+      }
+    ],
+    "payment_link": "https://pay.dellivery.example/DLVS52D41BEA"
+  }
+}
