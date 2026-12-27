@@ -792,7 +792,7 @@ it("records one Kannada reminder across simultaneous and subsequent ticks", asyn
     const db = drizzle(pg, { schema });
     setDbForTests(db);
     await db.insert(schema.conversations).values({
-      id: "unanswered", token: "offline", channel: "eval", tmsKeyEnc: "unused",
+      id: "unanswered", token: "offline", channel: "web", tmsKeyEnc: "unused",
       awb: ndr.awb, ndrId: ndr.ndr_id, brand: ndr.brand, reasonCode: ndr.reason_code,
       lang: state.lang, agentState: state, ndr, firstContactAt,
     });
