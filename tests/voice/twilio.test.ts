@@ -1,21 +1,28 @@
-import { NextRequest } from "next/server";
+import { after, NextRequest } from "next/server";
 import { POST as start } from "@/app/api/voice/twilio/start/route";
 import { POST as twiml } from "@/app/api/voice/twilio/twiml/route";
 import { POST as gather } from "@/app/api/voice/twilio/gather/route";
+import { POST as wait } from "@/app/api/voice/twilio/wait/route";
 import { POST as status } from "@/app/api/voice/twilio/status/route";
+import * as agent from "@/lib/agent";
 import { login, sessionCookie } from "@/lib/auth";
 import { encrypt } from "@/lib/crypto";
-import { conversations, messages, voiceCalls } from "@/lib/db/schema";
+import { conversations, messages, tmsWrites, voiceCalls } from "@/lib/db/schema";
 import { setTakeover } from "@/lib/orchestrator";
 import * as calls from "@/lib/voice/calls";
 import { voiceDatabase } from "./database";
 import optedOut from "../fixtures/tms/opt_out_ok.json";
+import booked from "../fixtures/tms/reattempt_ok.json";
 import twilio from "twilio";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   isValidTwilioRequest, placeCall, twimlHangup, twimlSay,
 } from "@/lib/voice/twilio";
 import { handleGather, type GatherDeps } from "@/lib/voice/twilio-flow";
+
+vi.mock("next/server", async importOriginal => ({
+  ...await importOriginal<typeof import("next/server")>(), after: vi.fn(),
+}));
 
 // Keep the SDK's actual XML serializer and webhook validator. Stub only the dialer.
 const create = vi.fn();
@@ -25,6 +32,8 @@ vi.mock("twilio", async (importOriginal) => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.clearAllMocks();
 });
@@ -41,10 +50,9 @@ describe("Twilio", () => {
     });
     expect(twilio).toHaveBeenCalledWith("ACtest", "test-token");
     expect(create).toHaveBeenCalledWith({
-      from: "+15555550100", to: "+15555550101", method: "POST",
+      from: "+15555550100", to: "+15555550101",
       url: "https://rescue.example/api/voice/twilio/twiml?conversationId=a%26b&callId=7",
       statusCallback: "https://rescue.example/api/voice/twilio/status?conversationId=a%26b&callId=7",
-      statusCallbackMethod: "POST", statusCallbackEvent: ["ringing", "answered", "completed"], timeout: 45,
     });
     expect(call).toEqual({ sid: "CAexample" });
   });
@@ -152,6 +160,9 @@ describe("Twilio HTTP callbacks", () => {
     vi.stubEnv("TWILIO_AUTH_TOKEN", token);
     vi.stubEnv("TWILIO_FROM_NUMBER", "+15555550100");
     vi.stubEnv("DEMO_CALL_TO", "+15555550101");
+    vi.stubEnv("GEMINI_API_KEY", undefined);
+    vi.stubEnv("GROQ_API_KEY", undefined);
+    vi.stubGlobal("fetch", vi.fn());
     await db.update(conversations).set({ tmsKeyEnc: encrypt("temporary-key") });
     await db.insert(messages).values({ conversationId: "demo", role: "agent", channel: "web", text: "Hello" });
   });
@@ -177,8 +188,232 @@ describe("Twilio HTTP callbacks", () => {
     });
   }
 
+  function link(xml: string, pattern: RegExp) {
+    const match = xml.match(pattern);
+    expect(match).toBeTruthy();
+    return new URL(match![1].replaceAll("&amp;", "&"), base);
+  }
+
+  const audio = (xml: string) => link(xml, /<Play>([^<]+)<\/Play>/).searchParams;
+  const action = (xml: string) => link(xml, /action="([^"]+)"/).href;
+  const redirect = (xml: string) => link(xml, /<Redirect method="POST">([^<]+)<\/Redirect>/).href;
+  const speak = (url: string, SpeechResult: string) => gather(signed(url, { CallSid: sid, SpeechResult }));
+
+  async function openCall() {
+    vi.useFakeTimers({ now: new Date("2026-12-27T06:00:00Z"),
+      toFake: ["Date", "setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const { url, statusCallback } = await dial();
+    const opening = await twiml(signed(url, { CallSid: sid }));
+    return { first: action(await opening.text()), statusCallback };
+  }
+
+  async function poll(xml: string) {
+    const delay = Number(xml.match(/<Pause length="(\d+)"\/>/)?.[1]);
+    expect(delay).toBeGreaterThan(0);
+    await vi.advanceTimersByTimeAsync(delay * 1000);
+    const response = await wait(signed(redirect(xml), { CallSid: sid, SpeechResult: "Ignore this" }));
+    expect(response.status).toBe(200);
+    return response.text();
+  }
+
+  async function slowBooking(lang: agent.Lang = "en") {
+    const { first } = await openCall();
+    const slot = await (await speak(first, "Tomorrow evening")).text();
+    return confirmBooking(action(slot), lang);
+  }
+
+  async function confirmBooking(second: string, lang: agent.Lang) {
+    const [row] = await db.select().from(conversations);
+    expect(row.status).toBe("awaiting_confirmation");
+    await db.update(conversations).set({ lang, agentState: { ...row.agentState, lang } });
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const write = vi.fn(async () => {
+      started.resolve();
+      await finish.promise;
+      return Response.json({ ...booked.body, awb: row.awb });
+    });
+    vi.stubGlobal("fetch", write);
+    const start = Date.now();
+    const response = speak(second, "Yes");
+    await started.promise;
+    await vi.advanceTimersByTimeAsync(2_999);
+    const hold = await (await response).text();
+    expect(hold).toContain('</Play><Pause length="4"/><Redirect');
+    expect(hold).not.toContain("<Gather");
+    expect(new URL(redirect(hold)).pathname).toBe("/api/voice/twilio/wait");
+    expect(redirect(hold)).not.toContain("Yes");
+    expect(after).toHaveBeenCalledOnce();
+    async function complete() {
+      finish.resolve();
+      await vi.mocked(after).mock.calls[0][0];
+    }
+    return { hold, complete, write, start, second };
+  }
+
+  it("answers a fast turn immediately and replays a retry without processing it again", async () => {
+    const { first } = await openCall();
+    const step = vi.spyOn(agent, "agentStep");
+    const response = await speak(first, "Tomorrow evening");
+    const xml = await response.text();
+    expect(response.headers.get("content-type")).toBe("text/xml");
+    expect(action(xml)).toContain("turn=2");
+    expect(xml).not.toContain("<Redirect");
+    expect(await (await speak(first, "Tomorrow evening")).text()).toBe(xml);
+    expect(step).toHaveBeenCalledOnce();
+    expect(after).not.toHaveBeenCalled();
+    const history = await db.select().from(messages).orderBy(messages.id);
+    expect(history).toHaveLength(3);
+    expect(history[1]).toMatchObject({ role: "customer", clientId: expect.any(String), queuedTurn: null });
+    expect(history[2].replyToId).toBe(history[1].id);
+  });
+
+  it("deduplicates simultaneous Gather requests in the inbox", async () => {
+    const { first } = await openCall();
+    const step = vi.spyOn(agent, "agentStep");
+    const [one, two] = await Promise.all([speak(first, "Tomorrow evening"), speak(first, "Tomorrow evening")]);
+    const answer = await one.text();
+    expect(answer).toContain("<Gather");
+    expect(await two.text()).toBe(answer);
+    expect(step).toHaveBeenCalledOnce();
+    expect(await db.select().from(messages)).toHaveLength(3);
+  });
+
+  it("plays the slow turn's ordered replies in the new language on the first wait", async () => {
+    const { first } = await openCall();
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const step = vi.spyOn(agent, "agentStep").mockImplementationOnce(async state => {
+      started.resolve();
+      await resume.promise;
+      return { state: { ...state, lang: "ta" }, replies: ["சரி.", "எப்போது?"], actions: [] };
+    });
+    const response = speak(first, "Tomorrow");
+    await started.promise;
+    await vi.advanceTimersByTimeAsync(2_999);
+    const hold = await (await response).text();
+    expect(audio(hold).get("text")).toBe("One moment, please.");
+    resume.resolve();
+    await vi.mocked(after).mock.calls[0][0];
+    await db.insert(messages).values({ conversationId: "demo", role: "agent", channel: "web", text: "Unrelated" });
+    const answer = await poll(hold);
+    expect(audio(answer).get("text")).toBe("சரி. எப்போது?");
+    expect(answer).toContain('language="ta-IN"');
+    expect(action(answer)).toContain("turn=2");
+    expect(step).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a slow booking alive across retries and reads its final confirmation on a later wait", async () => {
+    const { hold, second, complete, write } = await slowBooking();
+    const retry = await (await speak(second, "Yes")).text();
+    expect(redirect(retry)).toBe(redirect(hold));
+    const pending = await poll(hold);
+    expect(pending).toContain("<Redirect");
+    expect(pending).not.toContain("<Gather");
+    await complete();
+    const answer = await poll(pending);
+    expect(answer).toContain("</Play><Hangup/>");
+    const history = await db.select().from(messages).orderBy(messages.id);
+    expect(history).toHaveLength(5);
+    expect(history[1].clientId).not.toBe(history[3].clientId);
+    expect(audio(answer).get("text")).toBe(history[4].text);
+    expect(write).toHaveBeenCalledOnce();
+    expect(after).toHaveBeenCalledOnce();
+    expect(await db.select().from(tmsWrites)).toMatchObject([{ status: "ok", attempts: 1 }]);
+  });
+
+  it("stays below 10 hops, times out near 60s and still books once after the completed callback", async () => {
+    const { first, statusCallback } = await openCall();
+    const extracting = Promise.withResolvers<void>();
+    const step = agent.agentStep;
+    vi.spyOn(agent, "agentStep").mockImplementationOnce(async (...args) => {
+      extracting.resolve();
+      await new Promise(resolve => setTimeout(resolve, 10_000));
+      return step(...args);
+    });
+    const response = speak(first, "Tomorrow evening");
+    await extracting.promise;
+    await vi.advanceTimersByTimeAsync(2_999);
+    let xml = await (await response).text();
+    let hops = 1;
+    while (xml.includes("<Redirect")) {
+      expect(++hops).toBeLessThan(10);
+      xml = await poll(xml);
+    }
+    expect(hops).toBe(3);
+    await vi.mocked(after).mock.calls[0][0];
+    vi.mocked(after).mockClear();
+    const { hold, start, complete, write } = await confirmBooking(action(xml), "en");
+    hops++;
+    xml = hold;
+    while (xml.includes("<Redirect")) {
+      expect(++hops).toBeLessThan(10);
+      xml = await poll(xml);
+    }
+    expect(hops).toBe(9);
+    expect(Date.now() - start).toBeGreaterThanOrEqual(60_000);
+    expect(Date.now() - start).toBeLessThan(61_000);
+    expect(audio(xml).get("text")).toContain("follow up by message");
+    expect(xml).toContain("</Play><Hangup/>");
+    expect(await db.select().from(tmsWrites)).toMatchObject([{ status: "pending" }]);
+    await status(signed(statusCallback, { CallSid: sid, CallStatus: "completed" }));
+    expect(await db.select().from(voiceCalls)).toMatchObject([{ status: "completed", endedAt: expect.any(Date) }]);
+    await complete();
+    expect(write).toHaveBeenCalledOnce();
+    expect(await db.select().from(conversations)).toMatchObject([{ status: "resolved" }]);
+    expect(await db.select().from(tmsWrites)).toMatchObject([{ status: "ok", attempts: 1 }]);
+  });
+
+  it.each([
+    ["en", "One moment", "follow up by message"],
+    ["hinglish", "ek pal", "message karegi"],
+    ["hi", "एक पल", "संदेश"],
+    ["ta", "காத்திருங்கள்", "குறுஞ்செய்தி"],
+    ["kn", "ಒಂದು ಕ್ಷಣ", "ಸಂದೇಶ"],
+  ] as const)("uses %s for both the hold and follow-up audio", async (lang, moment, followUp) => {
+    const { start, hold, complete } = await slowBooking(lang);
+    expect(audio(hold).get("lang")).toBe(lang);
+    expect(audio(hold).get("text")).toContain(moment);
+    await vi.advanceTimersByTimeAsync(start + 60_000 - Date.now());
+    const end = await (await wait(signed(redirect(hold), { CallSid: sid }))).text();
+    expect(audio(end).get("lang")).toBe(lang);
+    expect(audio(end).get("text")).toContain(followUp);
+    expect(end).toContain("</Play><Hangup/>");
+    await complete();
+  });
+
+  it("rejects a tampered wait URL and ignores a different SID", async () => {
+    const { hold, complete } = await slowBooking();
+    const url = redirect(hold);
+    const request = signed(url, { CallSid: sid });
+    expect((await wait(new Request(request.url + "&extra=1", request))).status).toBe(403);
+    const wrong = await wait(signed(url, { CallSid: "CA-other" }));
+    expect(await wrong.text()).toBe(twimlHangup());
+    await complete();
+  });
+
+  it.each(["takeover", "opt-out", "finished"] as const)("stops waiting silently on %s", async reason => {
+    const { hold, complete } = await slowBooking();
+    if (reason === "takeover") await setTakeover("demo", true);
+    if (reason === "opt-out") await db.update(conversations).set({ optedOut: true });
+    if (reason === "finished") await db.update(conversations).set({ status: "closed", finishedAt: new Date() });
+    expect(await poll(hold)).toBe(twimlHangup());
+    if (reason === "takeover") {
+      await setTakeover("demo", false);
+      expect(await poll(hold)).toBe(twimlHangup());
+    }
+    await complete();
+  });
+
+  it("closes a ringing call with only the default completed callback", async () => {
+    const { statusCallback } = await dial();
+    const result = await status(signed(statusCallback, { CallStatus: "completed", CallSid: sid }));
+    expect(result.status).toBe(204);
+    expect(await db.select().from(voiceCalls)).toMatchObject([{ status: "completed", endedAt: expect.any(Date) }]);
+  });
+
   it("rejects unsigned callbacks before making any state change", async () => {
-    for (const route of [twiml, gather, status]) {
+    for (const route of [twiml, gather, wait, status]) {
       expect((await route(new Request(base, { method: "POST" }))).status).toBe(403);
     }
     expect(await db.select().from(voiceCalls)).toHaveLength(0);

@@ -1,5 +1,5 @@
 import type { Lang } from "@/lib/agent/types";
-import { twimlHangup, twimlPath, twimlSay } from "./twilio";
+import { twimlHangup, twimlPath, twimlSay, twimlWait } from "./twilio";
 
 const goodbye: Record<Lang, string> = {
   en: "Thank you for your time. Goodbye!",
@@ -7,6 +7,22 @@ const goodbye: Record<Lang, string> = {
   hi: "आपके समय के लिए धन्यवाद। नमस्ते!",
   ta: "உங்கள் நேரத்திற்கு நன்றி. வணக்கம்!",
   kn: "ನಿಮ್ಮ ಸಮಯಕ್ಕಾಗಿ ಧನ್ಯವಾದಗಳು. ನಮಸ್ಕಾರ!",
+};
+
+const oneMoment: Record<Lang, string> = {
+  en: "One moment, please.",
+  hinglish: "Bas ek pal, please.",
+  hi: "कृपया एक पल रुकिए।",
+  ta: "தயவுசெய்து ஒரு நிமிடம் காத்திருங்கள்.",
+  kn: "ದಯವಿಟ್ಟು ಒಂದು ಕ್ಷಣ ಕಾಯಿರಿ.",
+};
+
+const followUp: Record<Lang, string> = {
+  en: "Our team will follow up by message. Thank you.",
+  hinglish: "Hamari team aapko message karegi. Dhanyavaad.",
+  hi: "हमारी टीम आपको संदेश भेजेगी। धन्यवाद।",
+  ta: "எங்கள் குழு உங்களுக்கு குறுஞ்செய்தி அனுப்பும். நன்றி.",
+  kn: "ನಮ್ಮ ತಂಡ ನಿಮಗೆ ಸಂದೇಶ ಕಳುಹಿಸುತ್ತದೆ. ಧನ್ಯವಾದಗಳು.",
 };
 
 const maxTurns = 6;
@@ -21,37 +37,61 @@ export interface GatherParams {
   status?: string;
 }
 
+interface TurnResult {
+  messages: { text: string }[];
+  /** Include the resulting status to end immediately after a final reply. */
+  status?: string;
+  finished?: boolean;
+}
+
 export interface GatherDeps {
-  handle(conversationId: string, text: string, channel: "twilio"): Promise<{
-    messages: { text: string }[];
-    /** Include the resulting status to end immediately after a final reply. */
-    status?: string;
-    finished?: boolean;
-  }>;
-  langOf(conversationId: string): Promise<Lang>;
+  handle(conversationId: string, text: string, channel: "twilio"): Promise<TurnResult>;
+  /** Null if speech was disabled while the turn was running. */
+  langOf(conversationId: string, resultStatus?: string): Promise<Lang | null>;
   ttsUrl(text: string, lang: Lang): string;
+}
+
+export function validTurn(turn: number) {
+  return Number.isInteger(turn) && turn >= 1 && turn <= maxTurns;
 }
 
 export async function handleGather(params: GatherParams, deps: GatherDeps): Promise<string> {
   const { conversationId, status } = params;
   const text = params.SpeechResult?.trim();
   const turn = Number(params.turn ?? 1);
-  if (!text || !Number.isInteger(turn) || turn < 1 || turn > maxTurns ||
-      (status && finalStatuses.has(status))) {
+  if (!text || !validTurn(turn) || (status && finalStatuses.has(status))) {
     const lang = await deps.langOf(conversationId);
-    return twimlHangup(deps.ttsUrl(goodbye[lang], lang));
+    return twimlHangup(lang ? deps.ttsUrl(goodbye[lang], lang) : undefined);
   }
 
   const result = await deps.handle(conversationId, text, "twilio");
   // The customer may have switched languages during this turn.
-  const lang = await deps.langOf(conversationId);
+  const lang = await deps.langOf(conversationId, result.status);
+  return lang ? turnReply(conversationId, turn, result, lang, deps.ttsUrl) : twimlHangup();
+}
+
+export function turnReply(
+  conversationId: string, turn: number, result: TurnResult, lang: Lang, ttsUrl: GatherDeps["ttsUrl"],
+) {
   const reply = result.messages.map(({ text }) => text.trim()).filter(Boolean).join(" ");
   if (!reply) return twimlHangup();
   if (result.finished || (result.status && finalStatuses.has(result.status))) {
-    return twimlHangup(deps.ttsUrl(reply, lang));
+    return twimlHangup(ttsUrl(reply, lang));
   }
   if (turn === maxTurns) {
-    return twimlHangup(deps.ttsUrl(`${reply} ${goodbye[lang]}`, lang));
+    return twimlHangup(ttsUrl(`${reply} ${goodbye[lang]}`, lang));
   }
-  return twimlSay(lang, deps.ttsUrl(reply, lang), twimlPath(conversationId, turn + 1));
+  return twimlSay(lang, ttsUrl(reply, lang), twimlPath(conversationId, turn + 1));
+}
+
+export function waitForReply(
+  url: string, startedAt: number, first: boolean, lang: Lang, ttsUrl: GatherDeps["ttsUrl"],
+) {
+  const remaining = Math.ceil((startedAt + 60_000 - Date.now()) / 1000);
+  if (remaining <= 0) return twimlHangup(ttsUrl(followUp[lang], lang));
+
+  // Trial limit is 10 hops. 4 + 4 × 14 = 60 seconds in at most 5 redirects.
+  // 2 Gather actions + 2 waits covering the 10s slot extractor + 5 for a slow booking = 9.
+  const pause = Math.min(remaining, first ? 4 : 14);
+  return twimlWait(url, pause, first ? ttsUrl(oneMoment[lang], lang) : undefined);
 }
