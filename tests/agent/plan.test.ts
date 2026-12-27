@@ -270,3 +270,63 @@ describe("safety across plan changes", () => {
     expect((await turn(text, { intent: "stop", language: "en" })).actions).toEqual([]);
   });
 });
+
+const readBacks = [
+  {
+    reason: "COD_NOT_READY", request: "switch to prepaid",
+    accept: [
+      "yes I'll pay online now with PhonePe", "yes remove cash on delivery and make it online",
+      "haan ji link abhi bhejo, main GPay se pay kar dunga", "haan COD hata do aur online kar do",
+      "हाँ लिंक अभी भेज दें मैं यूपीआई से भुगतान कर दूँगा", "हाँ सीओडी हटा दो और ऑनलाइन कर दो",
+      "சரி இப்பவே லிங்க் அனுப்புங்க", "ஆமாம் நான் இப்போ ஜிபே மூலம் பணம் செலுத்துகிறேன்",
+      "ಹೌದು ಈಗಲೇ ಲಿಂಕ್ ಕಳುಹಿಸಿ", "ಸರಿ ನಾನು ಈಗ ಯುಪಿಐ ಮೂಲಕ ಪಾವತಿ ಮಾಡುತ್ತೇನೆ",
+      "சரி சிஓடி நீக்கி ஆன்லைனுக்கு மாற்றுங்கள்", "ಸರಿ ಸಿಒಡಿ ತೆಗೆದು ಆನ್ಲೈನ್ ಮಾಡಿ",
+      "seri ippo GPay la pay panren", "haudu eega PhonePe alli pay maadtini",
+    ],
+    refuse: [
+      "yes remove prepaid and keep cash on delivery", "send link later", "haan abhi link mat bhejo",
+      "हाँ अभी भुगतान नहीं करूँगा", "இப்போ லிங்க் அனுப்ப வேண்டாம்", "ಈಗ ಲಿಂಕ್ ಕಳಿಸಬೇಡಿ",
+    ],
+  },
+  {
+    reason: "FUTURE_DELIVERY_REQUESTED", request: "tomorrow evening",
+    accept: [
+      "yup I'll take it tmrw evng", "yes tomorrow evening I will collect it", "yes I'll be at home tomorrow evening",
+      "haan kal shaam main le lunga", "हाँ कल शाम मैं ले लूँगा", "हाँ कल शाम घर पर रहूँगा",
+      "நாளை மாலை அனுப்புங்கள்", "சரி நாளை மாலை நான் வீட்டில் இருப்பேன்",
+      "ನಾಳೆ ಸಂಜೆ ಕಳುಹಿಸಿ", "ಹೌದು ನಾಳೆ ಸಂಜೆ ನಾನು ತೆಗೆದುಕೊಳ್ಳುತ್ತೇನೆ",
+    ],
+    refuse: [
+      "yes I'll take it tomorrow morning", "yes I'll be away tmrw evng", "हाँ परसों शाम ले लूँगा",
+      "நாளை காலை அனுப்புங்க", "ನಾಳೆ ಸಂಜೆ ಕಳುಹಿಸಬೇಡಿ", "yes I will collect it from the office",
+    ],
+  },
+  {
+    reason: "CUSTOMER_REFUSED", request: "cancel this order",
+    accept: [
+      "yes return the parcel I don't need it now", "हाँ वापस भेज दो अब नहीं चाहिए", "हाँ रद्द कर दो मुझे अब नहीं चाहिए",
+      "ஆமாம் திருப்பி அனுப்புங்க எனக்கு இப்போ வேண்டாம்", "சரி ரத்து பண்ணுங்க பார்சல் இனி வேண்டாம்",
+      "ಹೌದು ವಾಪಸ್ ಕಳುಹಿಸಿ ನನಗೆ ಈಗ ಬೇಡ", "ಸರಿ ರದ್ದು ಮಾಡಿ ಪಾರ್ಸೆಲ್ ಇನ್ನು ಬೇಡ",
+    ],
+    refuse: [
+      "yes I don't want to return it now", "हाँ अब रिटर्न नहीं चाहिए", "ரிட்டர்ன் இப்போ வேண்டாம்",
+      "ವಾಪಸ್ ಕಳುಹಿಸುವುದು ಬೇಡ", "ಹೌದು ಈಗ ರದ್ದು ಮಾಡಬೇಡಿ", "ஆமாம் ரத்து செய்ய வேண்டாம்",
+    ],
+  },
+] as const;
+
+for (const { reason, request, accept, refuse } of readBacks) {
+  describe(reason + " natural replies", () => {
+    it.each([...accept])("accepts matching intent — %s", async text => {
+      const { turn } = chat(reason);
+      const read = await turn(request);
+      expect(read.state.pending).toBeDefined();
+      expect((await turn(text)).actions).toEqual([read.state.pending]);
+    });
+    it.each([...refuse])("rejects conflicts even on a model yes — %s", async text => {
+      const { turn } = chat(reason);
+      await turn(request);
+      expect((await turn(text, forcedYes)).actions).toEqual([]);
+    });
+  });
+}

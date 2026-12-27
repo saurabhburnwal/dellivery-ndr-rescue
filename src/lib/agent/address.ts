@@ -38,12 +38,58 @@ function door(line: string) {
   return bareUnit.exec(line)?.[0];
 }
 
+const doorId = /(?<![\p{L}\p{M}\p{Nd}])[a-z]?-?\p{Nd}{1,5}[a-z]?(?:[/-][a-z\p{Nd}]+)*(?![\p{L}\p{M}\p{Nd}])/iu;
+
+// A read-back can be confirmed by repeating just one part of the street.
+export function streetParts(line: string) {
+  const unit = door(line) ?? "";
+  const number = doorId.exec(unit)?.[0] ?? "";
+  const parts = [line, ...line.split(","), unit, number];
+  for (const section of line.replace(unit, "").split(",")) {
+    const end = building.exec(section);
+    if (end) {
+      const boundary = end.index + end[0].length;
+      parts.push(section.slice(0, boundary), section.slice(boundary));
+    }
+    parts.push(section);
+  }
+  return [...new Set(parts.map(normalize).filter(Boolean))].sort((a, b) => b.length - a.length);
+}
+
+// In either "12, not 13" or "13 was wrong, use 12", compare with the
+// old door instead of guessing that the last number is the right one.
+export function doorReply(raw: string, line: string, incoming: AddressParts) {
+  const old = doorId.exec(door(line) ?? "")?.[0];
+  if (!old || incoming.landmark || incoming.city || incoming.pincode || streetEnd.test(raw.replace(houseNumber, ""))
+      || landmarkBefore.test(raw) || landmarkAfter.test(raw) || pinLabel.test(raw)) return;
+  const ids = raw.match(new RegExp(doorId, "giu")) ?? [];
+  if (!ids.length || ids.length > 2) return;
+  const different = ids.filter(id => normalize(id) !== normalize(old));
+  if (!different.length) return line;
+  if (different.length !== 1 || /[?？]|\b(?:or|maybe|perhaps|hours?|minutes?|rupees|rs)\b/iu.test(raw)) return line;
+  if (ids.length === 2 && /\bnot\s+/iu.test(raw)) {
+    const rejected = doorId.exec(raw.split(/\bnot\s+/iu)[1])?.[0];
+    if (rejected === different[0]) return line;
+  }
+  return different[0];
+}
+
 // A unit-only correction replaces the old unit, not the street following it.
 export function mergeStreet(previous: string | undefined, incoming: string) {
   const line = incoming.replace(/\s+(?:is|hai|should be)\s+(?=[a-z]?-?\p{Nd})/iu, " ");
   if (!previous) return line;
   const unit = door(line);
   const old = door(previous);
+  // Replacing a single named building or road keeps the other components.
+  if (!unit && old && !line.includes(",") && streetEnd.test(line)) {
+    const parts = previous.split(",");
+    const index = parts.findIndex(part => streetEnd.test(part) && building.test(part) === building.test(line));
+    if (index >= 0) {
+      const label = door(parts[index].trim());
+      parts[index] = label ? label + " " + line : line;
+      return parts.map(clean).join(", ");
+    }
+  }
   // A building and a unit can arrive in separate turns, in either order.
   if (!unit && old === previous && streetEnd.test(line)) return previous + " " + line;
   if (!unit) return line;
@@ -109,8 +155,12 @@ const hindiAddressLead = /^(?:(?:मेरा|हमारा|मेरे|ह�
 
 function withoutIntroduction(value: string) {
   let body = clean(value);
+  // Delivery history can itself mention a street. Start at the explicit
+  // introduction to the new address, before looking for position markers.
+  body = body.replace(/^.*?[,;.!।]\s*(?=(?:(?:please|kindly|pls)\s+)?(?:update|change|use|new address|my address|building is|it is|it's|नया पता|सही पता|புதிய முகவரி|ಹೊಸ ವಿಳಾಸ)\s)/iu, "");
   while (openingYes.test(body)) body = clean(body.replace(openingYes, ""));
-  body = body.replace(/^(?:no|sorry|actually|wait)[,\s]+/iu, "")
+  body = body.replace(/^(?:(?:no|sorry|my bad|actually|wait|oops|forgot to add|maaf karna|माफ़ करना|सॉरी|மன்னிக்கவும்|ಕ್ಷಮಿಸಿ)[,.\s]+)+/iu, "")
+    .replace(/^(?:(?:the|my) )?building(?: name)? is\s+/i, "")
     .replace(/^(?:please |pls |kindly )?(?:use|make it|change (?:it )?to|update|change|note|deliver to|it is|it's)\s+/i, "")
     .replace(hindiAddressLead, "")
     .replace(/^(?:(?:my|mera|என்|ನನ್ನ)\s+)?(?:(?:new|full|correct|naya|nayaa|புது|புதிய|ಹೊಸ)\s+)?(?:address|pata|முகவரி|அட்ரஸ்|ವಿಳಾಸ|ಅಡ್ರೆಸ್)(?:\s+(?:is|hai|to|note k(?:a)?ro|likh lo|update k(?:a)?ro))?(?=[\s:.,-]|$)/iu, "");
@@ -269,10 +319,17 @@ export function parseAddress(text: string, { addressPhase, missing, scheduled }:
   if (prefix && (!suffix || prefix.index < suffix.index)) {
     line = body.slice(0, prefix.index);
     landmark = body.slice(prefix.index + prefix[0].length).replace(/^[\s:.,]*(?:is\s+)?/i, "");
-    const comma = landmark.indexOf(",");
-    const boundary = comma >= 0 ? comma : landmark.search(unit);
+    // "Behind the mall, next to the chemist on Lake Road, Flat 4".
+    // Keep consecutive directions together and move the road into line1.
+    let boundary = landmark.indexOf(",");
+    while (boundary >= 0 && positionStart.test(clean(landmark.slice(boundary + 1)))) {
+      boundary = landmark.indexOf(",", boundary + 1);
+    }
+    const road = /\s+on\s+(?=[^,]+\b(?:road|rd|lane|street|marg)\b)/iu.exec(landmark);
+    if (road && (boundary < 0 || road.index < boundary)) boundary = road.index;
+    if (boundary < 0) boundary = landmark.search(unit);
     if (!street(line, "message") && boundary > 0) {
-      line = clean(landmark.slice(boundary));
+      line = clean(landmark.slice(boundary)).replace(/^on\s+/i, "");
       landmark = landmark.slice(0, boundary);
     }
   } else if (suffix) {
@@ -283,6 +340,14 @@ export function parseAddress(text: string, { addressPhase, missing, scheduled }:
       landmark = before;
     } else {
       [line, landmark] = splitBeforeLandmark(before);
+    }
+  } else {
+    // An unlabelled final landmark, e.g. "Rose Towers, Park Rd, Metro Station".
+    const last = body.lastIndexOf(",");
+    if (last > 0 && streetEnd.test(body.slice(0, last))
+        && /(?:\bstation|\bbus stop|स्टेशन|बस स्टॉप|நிலையம்|பேருந்து நிறுத்தம்|ನಿಲ್ದಾಣ|ಬಸ್ ಸ್ಟಾಪ್)$/iu.test(body)) {
+      line = body.slice(0, last);
+      landmark = body.slice(last + 1);
     }
   }
   if (landmark) {

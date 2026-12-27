@@ -1,6 +1,5 @@
-import { normalizedPins } from "./address";
+import { normalizedPins, streetParts } from "./address";
 import * as words from "./lexicon";
-import { houseNumber } from "./pii";
 import { hasSchedule, resolveReattemptDate, scheduleMentions } from "./policy";
 import type { Extraction, Phase, TmsAction } from "./types";
 
@@ -16,13 +15,24 @@ export interface ConsentCheckResult {
 // Exclude negated verbs before looking for an affirmative alternative.
 function alternateContact(text: string) {
   const rest = text
+    // Checking an app or email independently doesn't ask us to send anything.
+    .replace(/\b(?:i |ill |i will )(?:check|track|see|follow|get|read)\b[^,]*?\b(?:app|email)\b(?: instead)?/g, "")
     .replace(/\b(?:whatsapp (?:pe|par) )?(?:messages?|texts?|sms|whatsapp|call|phone) band karo\b/g, "")
     .replace(/\b(?:dont|do not|never|stop|or) (?:send|message|msg|text|call|phone|email|whatsapp)\b/g, "");
   return /\b(?:call|phone|ring|text|message|email|whatsapp) (?:me|us|instead|please|ka?r(?:o|na| ?do| ?dena)|kijiye|kariye)\b/.test(rest)
     || /\b(?:just|instead|please) (?:call|text|phone|whatsapp)\b/.test(rest)
     || /\b(?:send|use) (?:me )?(?:a |an )?(?:text|sms|email|message|whatsapp)\b/.test(rest)
     || /\b(?:just|only|instead|sirf) (?:sms|message|email|whatsapp)|\b(?:call|text|sms|whatsapp|email) (?:only|instead)\b/.test(rest)
+    || /\b(?:call|phone|kare) (?:maadi|madi|pannunga|panunga|kijiye|kro|krdo)\b|என்னை அழை(?:க்கவும்|யுங்கள்)/u.test(rest)
     || /(?:कॉल|फोन|मैसेज|टेक्स्ट) (?:कर दो|कर देना|करो|कीजि|करना(?! बं| बन्)|भेजना(?! बं| बन्)|भेज दो)|(?:கால்|போன்|மெசேஜ்|செய்தி) (?:பண்ணுங்க|அனுப்புங்க)|(?:ಕರೆ|ಕಾಲ್|ಸಂದೇಶ|ಮೆಸೇಜ್) (?:ಮಾಡಿ|ಕಳುಹಿಸಿ|ಕಳಿಸಿ)/u.test(rest);
+}
+
+// A customer may decline messages while explicitly asking for a call.
+export function requestsCallback(text: string) {
+  if (!words.callbackRequest.test(text)) return false;
+  if (!words.hasNegation(text)) return true;
+  return alternateContact(text) && /(?:messages?|msgs?|texts?|sms|whatsapp|मैसेज|संदेश|மெசேஜ்|செய்தி|ಸಂದೇಶ|ಮೆಸೇಜ್)/iu.test(text)
+    && !/\b(?:dont|do not|never|stop) (?:call|phone)\b|(?:कॉल|फोन) मत|(?:கால்|போன்) வேண்டாம்|ಕರೆ ಬೇಡ/u.test(text);
 }
 
 function contactText(raw: string) {
@@ -68,9 +78,12 @@ export function isExplicitStop(raw: string): boolean {
   if (/\b(?:stop|end|quit|cease|discontinue) (?:all |any |further )?(?:messaging|texting|calling|contacting|notifying|pinging|emailing|reaching out|communication|communications)\b/.test(text)) return true;
   if (/\b(?:no more|no further|dont want any|do not want any) (?:communication|communications|outreach)\b/.test(text)) return true;
   if (/\b(?:dont|do not|never) (?:want to hear from you|get in touch|reach me)\b/.test(text)) return true;
+  if (words.contactList.test(text) && words.removeFromList.test(text)
+      && (words.contact.test(text) || /chat|notification|mailing|चैट|சாட்|ಚಾಟ್/u.test(text))
+      && !words.hasNegation(text) && !words.addressWords.test(text)) return true;
   if (words.removeContact.test(text) && !words.addressWords.test(text)) return true;
   const stopEnglish = /\b(?:stop|end|cease|no more|no further|do not|dont|never) (?:ever )?(?:(?:want|need)(?: to (?:get|receive))? |send(?:ing)? (?:me )?)?(?:any (?:more |further )?|of these |all |another |a )?(?:messages?|msgs?|texts?|contact|sms|whatsapp|calls?|alerts?|notifications?|updates?|emails?|phone(?: calls?)?|reach out|ping)\b/;
-  if (stopEnglish.test(text)) return true;
+  if (stopEnglish.test(text.replace(/\b(?:automated|automatic|auto generated|promotional|bot|whatsapp|chat|notification) (?=(?:\w+ )?(?:messages?|texts?|alerts?|updates?|notifications?)\b)/g, ""))) return true;
   // The negative command must refer to contact, not another verb elsewhere
   // in the message (for example "call me, cancel mat karna").
   for (const target of text.matchAll(new RegExp(words.contact.source, "giu"))) {
@@ -78,7 +91,7 @@ export function isExplicitStop(raw: string): boolean {
     const end = words.endContact.exec(rest);
     if (!end) continue;
     const between = rest.slice(0, end.index).trim();
-    if (/^(?:bhejna|bhejne|karna|krna|karne|भेजना|भेजने|करना|करने|अब|फिर|दोबारा|அனுப்ப|அனுப்புவதை|கொள்வதை|கொள்ள|பண்ண|ಕಳುಹಿಸಲು|ಕಳುಹಿಸುವುದು|ಕಳುಹಿಸುವುದನ್ನು|ಮಾಡುವುದನ್ನು)?$/u.test(between)) return true;
+    if (/^(?:bhejna|bhejne|karna|krna|karne|ab|aur|भेजना|भेजने|करना|करने|अब|फिर|दोबारा|அனுப்ப|அனுப்புவதை|கொள்வதை|கொள்ள|பண்ண|anuppa|anupa|anuppuradhu|panna|ini|inime|ಕಳುಹಿಸಲು|ಕಳುಹಿಸುವುದು|ಕಳುಹಿಸುವುದನ್ನು|ಮಾಡುವುದನ್ನು|kaluhisodu|kalisodu|madodu|innu)?$/u.test(between)) return true;
   }
   return false;
 }
@@ -94,7 +107,8 @@ export function isCancelWithdrawal(raw: string, phase?: Phase): boolean {
   const keepPlan = words.openingYes.test(text) && !words.cash.test(text)
     && (phase === "confirm_slot" || phase === "confirm_address"
       || (phase === "confirm_prepaid" && words.prepaid.test(text)));
-  return (!keepPlan && /\bkeep it\b/.test(text)) || words.keepOrder.test(text) || /\bno\s+(?:cancel|return)\b/i.test(raw)
+  const acceptingSlot = phase === "confirm_slot" && /\bill take it\b/.test(text);
+  return (!keepPlan && /\bkeep it\b/.test(text)) || (!acceptingSlot && words.keepOrder.test(text)) || /\bno\s+(?:cancel|return)\b/i.test(raw)
     || /\b(?:dont|do not|never|not|no longer) (?:(?:want|need) (?:(?:it|this|that|the|my) )?(?:(?:order|parcel|package) )?(?:to (?:be )?)?)?(?:cancel(?:led|ed)?|return(?:ed)?|sen[dt] (?:it )?back)\b/.test(text)
     || /\b(?:cancel|return|wapas) (?:karna |bhejna )?(?:mat|nahi|nahin|nhi|venam|vendam|beda)\b/.test(text)
     || /\b(?:mat|nahi|nahin|nhi) (?:bhejna |bhejo )?(?:cancel|return|wapas)\b/.test(text)
@@ -106,6 +120,13 @@ export function isCancelWithdrawal(raw: string, phase?: Phase): boolean {
 
 // In an explicit conversion the old mode is a source, not a request for cash.
 function paymentChoice(text: string) {
+  // "Remove cash on delivery" names the old method. Only remove that
+  // phrase when the customer also names the online alternative.
+  if (words.prepaid.test(text)) {
+    text = text
+      .replace(/\b(?:remove|drop|disable|take off) (?:the )?(?:cod|cash on delivery)\b/u, "")
+      .replace(/(?:^| )(?:cod|cash on delivery|कैश ऑन डिलीवरी|सीओडी|சிஓடி|கேஷ் ஆன் டெலிவரி|ಸಿಒಡಿ|ಕ್ಯಾಶ್ ಆನ್ ಡೆಲಿವರಿ) (?:ko |को )?(?:hata(?:o| do| ke|kar)?|nikal do|हटा(?:ओ|कर| दो| दीजिए)?|remove (?:pannunga|panni|maadi|madi)|நீக்கி|நீக்குங்க|எடுத்து|ತೆಗೆದು|ತೆಗೆದುಹಾಕಿ|ತೆಗೆದು ಹಾಕಿ)(?= |$)/u, " ");
+  }
   return text.replace(/\b(?:cod|cash(?: on delivery)?) (?:to|se|ko|से|को|இருந்து|ಇಂದ) (?=prepaid|online|upi|प्रीपेड|ऑनलाइन|ஆன்லை|ப்ரீபெய்டு|ಆನ್ಲೈನ್|ಪ್ರೀಪೇಯ್ಡ್)/u, "");
 }
 
@@ -130,8 +151,12 @@ function withoutParcelRefusal(text: string) {
   // In postposed negatives the preceding word identifies what is unwanted.
   // Leave a negated verb or an unrelated noun (e.g. confirmation) intact.
   const match = unwantedLocal.exec(text);
-  const subject = match && text.slice(0, match.index).trim().split(" ").at(-1);
-  if (match && (!subject || words.openingYes.test(subject) || parcelSubject.has(subject))) {
+  const before = match ? text.slice(0, match.index).trim() : "";
+  const subject = before.replace(/(?:^| )(?:ab|abhi|अब|अभी|இப்போ|இப்போது|இனி|ippo|ಈಗ|ಇನ್ನು|iga)$/u, "").split(" ").at(-1);
+  // "Return it, don't need it now" completes the command before the
+  // negative. An infinitive ("don't want to return") is still a withdrawal.
+  const completed = words.returnVerb.test(before) && words.completedCommand.test(subject ?? "");
+  if (match && (!subject || completed || words.openingYes.test(subject) || parcelSubject.has(subject))) {
     text = text.replace(unwantedLocal, " ");
   }
   return text.replace(unwanted, " ").trim();
@@ -194,6 +219,13 @@ export function isBargaining(raw: string) {
   return words.bargain.test(raw) || /(?:\d+\s*%|\bknock\b.*\boff\b|\d+\s*(?:rs|rupees)?\s*off\b)/i.test(raw);
 }
 
+function withoutRepeatedParts(text: string, parts: string[]) {
+  for (const part of parts) {
+    text = (" " + text + " ").replace(" " + part + " ", " ").trim();
+  }
+  return text;
+}
+
 // Subtract only the details of this proposal. A model may veto consent
 // by finding an edit, but can never supply the customer's agreement.
 export function checkExplicitConsent(
@@ -205,13 +237,16 @@ export function checkExplicitConsent(
   const edit = { allowed: false, reason: "new_request" } as const;
 
   // A customer may repeat just the flat or a comma-separated street part.
-  const streetParts = pending.type === "address"
-    ? [pending.line1, ...pending.line1.split(","), houseNumber.exec(pending.line1)?.[0] ?? ""]
-      .filter(Boolean).map(words.normalize) : [];
+  const street = pending.type === "address" ? streetParts(pending.line1) : [];
   for (const field of ["line1", "landmark", "city", "pincode"] as const) {
     const value = details[field];
-    if (field === "line1" && value && streetParts.includes(words.normalize(value))) continue;
-    if (value && (pending.type !== "address" || words.normalize(value) !== words.normalize(pending[field]))) return edit;
+    if (!value) continue;
+    if (pending.type !== "address") return edit;
+    const choices = field === "line1" ? street : [words.normalize(pending[field])];
+    const part = words.normalize(value);
+    // A parser can include "is correct" in the repeated street or landmark.
+    const rest = withoutRepeatedParts(part, choices);
+    if (rest && (rest === part || !words.consentFor.address(rest))) return edit;
   }
   if (pending.type === "reattempt") {
     const { days, slots, remainder } = scheduleMentions(raw);
@@ -229,9 +264,7 @@ export function checkExplicitConsent(
     return edit;
   } else if (pending.type === "address") {
     text = words.normalize(normalizedPins(raw));
-    for (const value of [...streetParts, pending.landmark, pending.city, pending.pincode]) {
-      text = (" " + text + " ").replace(" " + words.normalize(value) + " ", " ").trim();
-    }
+    text = withoutRepeatedParts(text, [...street, pending.landmark, pending.city, pending.pincode].map(words.normalize));
   } else if (pending.type === "payment_mode") {
     text = words.normalize(paymentChoice(text));
   } else if (pending.type === "rto" && (isCancelWithdrawal(raw, "confirm_rto") || cancelsSomethingElse(text))) {
