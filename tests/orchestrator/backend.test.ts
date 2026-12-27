@@ -18,6 +18,7 @@ import { GET as listOps } from "@/app/api/ops/conversations/route";
 import { GET as detailOps } from "@/app/api/ops/conversations/[id]/route";
 import { GET as shipmentOps } from "@/app/api/ops/conversations/[id]/shipment/route";
 import { POST as takeoverOps } from "@/app/api/ops/conversations/[id]/takeover/route";
+import { POST as closeOps } from "@/app/api/ops/conversations/[id]/close/route";
 import { POST as messageOps } from "@/app/api/ops/conversations/[id]/messages/route";
 import { POST as demo } from "@/app/api/ops/demo-ndr/route";
 import { GET as brands, PUT as editBrand } from "@/app/api/ops/brands/route";
@@ -168,6 +169,8 @@ describe("eval and per-conversation secrets", () => {
     expect(other.token).not.toBe(a.token);
     expect(await db.select().from(messages)).toHaveLength(2);
     expect(await listTimeline({ awb, conversationId: a.conversationId })).toHaveLength(2);
+    expect((await getConversationDetail(a.conversationId)).timeline.map(e => e.conversationId))
+      .toEqual([a.conversationId, a.conversationId]);
   });
 
   it("uses random nonces and rejects a modified encrypted credential", () => {
@@ -210,6 +213,10 @@ describe("later delivery attempts", () => {
     expect(second).toMatchObject({ status: "active", ndr: next, channel: source === "eval" ? "eval" : "web" });
     expect(second.id).not.toBe(first.conversationId);
     expect(second.token).not.toBe(first.token);
+    const detail = await getConversationDetail(second.id);
+    expect(detail.timeline.filter(e => e.type === "ndr_received").map(e => e.data.ndrId))
+      .toEqual([ndr.ndr_id, next.ndr_id]);
+    expect(detail.messages).toMatchObject([{ text: "Another attempt?" }]);
     expect(await start()).toEqual({
       conversationId: second.id, token: second.token, messages: [{ text: "Another attempt?" }],
     });
@@ -280,6 +287,19 @@ describe("later delivery attempts", () => {
 });
 
 describe("agent turns", () => {
+  it.each(["९८७६५४३२१०", "௯௮௭௬௫௪௩௨௧௦", "೯೮೭೬೫೪೩೨೧೦"])("masks Indic phones and the previous surname (%s)", async phone => {
+    const { conversationId } = await start();
+    await db.update(conversations).set({ agentState: { ...initial, lastAgentMessage: "Ask Customer to confirm." } });
+    const real = await vi.importActual<typeof import("@/lib/agent")>("@/lib/agent");
+    vi.mocked(agentStep).mockImplementationOnce(real.agentStep);
+    vi.mocked(maskPII).mockImplementation(real.maskPII);
+    const extract = vi.fn(async () => ({ intent: "unclear", language: "hi" } as const));
+    vi.mocked(createLlmExtractor).mockReturnValueOnce(extract);
+    await send(conversationId, `मेरा नंबर ${phone} है`);
+    expect(extract).toHaveBeenCalledWith("मेरा नंबर [PHONE] है",
+      expect.objectContaining({ lastAgentMessage: "Ask [NAME] to confirm." }));
+  });
+
   it("passes the full NDR name for masking and the first name for greetings", async () => {
     const customer = { ...ndr.customer, name: "  Anu Devi Kumar  " };
     fetchMock.mockResolvedValueOnce(Response.json({ data: [{ ...ndr, customer }], next_page: null }));
@@ -569,7 +589,7 @@ describe("reminders and reporting", () => {
         eval: { contacted: 0, replied: 0, resolved: 0 },
       },
       byStatus: { resolved: 4, rto: 1 }, byReason: { [ndr.reason_code]: 5 }, byLanguage: { en: 5 },
-      optedOut: 0, handedOff: 0, awaitingReply: 0, repeatedWritesPrevented: 0,
+      optedOut: 0, handedOff: 0, noReply: 0, awaitingReply: 0, repeatedWritesPrevented: 0,
     });
   });
 });
@@ -583,6 +603,44 @@ async function opsCookie() {
 }
 
 describe("HTTP surfaces", () => {
+  it("closes a handoff only during authenticated takeover, without inventing a rescue", async () => {
+    const { conversationId } = await start();
+    const ctx = params(conversationId);
+    const cookie = await opsCookie();
+    const close = () => closeOps(request({}, cookie), ctx);
+    await db.update(conversations).set({ status: "handed_off", outcome: "handoff" });
+    expect((await close()).status).toBe(409);
+    await setTakeover(conversationId, true);
+    expect((await closeOps(request({}), ctx)).status).toBe(401);
+    await withLease(conversationId, Date.now() + 1000, async () => {
+      expect((await close()).status).toBe(409);
+    });
+    expect(await (await close()).json()).toEqual({ status: "closed", humanTakeover: false });
+    const detail = await getConversationDetail(conversationId);
+    expect(detail.conversation).toMatchObject({
+      status: "closed", humanTakeover: false, takeoverVersion: 2, agentState: { phase: "closed" },
+    });
+    expect(detail.timeline.at(-1)).toMatchObject({ type: "takeover_off", data: { closed: true } });
+    expect(await computeMetrics()).toMatchObject({ handedOff: 0, resolved: 0 });
+    expect(await db.select().from(tmsWrites)).toEqual([]);
+    expect((await close()).status).toBe(409);
+  });
+
+  it("keeps an existing rescue when closing a later handoff and refuses a pending opt-out", async () => {
+    const { conversationId } = await start();
+    const cookie = await opsCookie();
+    const close = () => closeOps(request({}, cookie), params(conversationId));
+    const resolvedAt = new Date();
+    await setTakeover(conversationId, true);
+    await db.update(conversations).set({ optedOut: true });
+    expect((await close()).status).toBe(409);
+    await db.update(conversations).set({ optedOut: false, status: "handed_off", outcome: "reattempt", resolvedAt });
+    expect((await close()).status).toBe(200);
+    expect((await getConversationDetail(conversationId)).conversation)
+      .toMatchObject({ status: "closed", outcome: "reattempt", resolvedAt });
+    expect(await computeMetrics()).toMatchObject({ handedOff: 0, resolved: 1 });
+  });
+
   it("requires ops login and reads only shipment history with the conversation key and a short deadline", async () => {
     const ctx = params((await start()).conversationId);
     const auth = request(undefined, await opsCookie(), "GET");
@@ -819,6 +877,20 @@ describe("HTTP surfaces", () => {
 });
 
 describe("turn leases and recovery", () => {
+  it("records local reuse of a confirmed write without repeating the POST", async () => {
+    const { conversationId } = await start();
+    const { type, ...payload } = action;
+    const idempotencyKey = `${ndr.ndr_id}:${type}`;
+    await db.insert(tmsWrites).values({ conversationId, idempotencyKey, awb, payload, action: type, status: "ok" });
+    expect((await send(conversationId)).status).toBe("resolved");
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect((await computeMetrics()).repeatedWritesPrevented).toBe(1);
+    const { timeline } = await getConversationDetail(conversationId);
+    expect(timeline.filter(e => e.type.startsWith("tms_write"))).toMatchObject([
+      { type: "tms_write_ok", data: { idempotencyKey, action: type, replayed: true, local: true } },
+    ]);
+  });
+
   it("serializes concurrent yes messages with one write, one reply and a released lease", async () => {
     const { conversationId } = await start();
     await db.update(conversations).set({
@@ -966,8 +1038,12 @@ describe("turn leases and recovery", () => {
 
 describe("shared database limits", () => {
   it("atomically spends 28 tokens and pauses only the matching key", async () => {
-    // Pin PostgreSQL now() so a run starting just before :00 cannot straddle windows.
-    await pg.exec("begin");
+    // Each grant opens its own transaction. Give all of them the same DB time.
+    await pg.exec(`
+      create function public.now() returns timestamptz language sql stable
+        as $$ select '2026-12-27T12:00:59Z'::timestamptz $$;
+      set search_path = public, pg_catalog;
+    `);
     try {
       const waits = await Promise.all(Array.from({ length: 30 }, () => takeToken("hash")));
       expect(waits.filter(n => !n)).toHaveLength(28);
@@ -976,7 +1052,7 @@ describe("shared database limits", () => {
       expect(await takeToken("hash")).toBe(60_000);
       expect(await takeToken("other-hash")).toBe(0);
     } finally {
-      await pg.exec("rollback");
+      await pg.exec("reset search_path; drop function public.now()");
     }
   });
 
@@ -1010,7 +1086,7 @@ describe("browser calls and follow-up", () => {
     vi.stubEnv("TMS_API_KEY", undefined);
   });
 
-  it("sends one reminder, rings once, and hands off a missed call at exactly 45 seconds, excluding eval", async () => {
+  it("sends one reminder, rings once, and marks a missed call as no reply at exactly 45 seconds, excluding eval", async () => {
     const { conversationId, token } = await startConversation({ awb, tmsApiKey, channel: "web" });
     const evaluation = await startConversation({ awb, tmsApiKey: randomUUID(), channel: "eval" });
     const context = { params: Promise.resolve({ token }) };
@@ -1034,7 +1110,7 @@ describe("browser calls and follow-up", () => {
     ]);
     expect(await db.select().from(schema.voiceCalls)).toMatchObject([{ status: "missed" }]);
     expect((await getConversationDetail(evaluation.conversationId)).timeline).toHaveLength(2);
-    expect(await computeMetrics()).toMatchObject({ handedOff: 1, awaitingReply: 1 });
+    expect(await computeMetrics()).toMatchObject({ handedOff: 0, noReply: 1, awaitingReply: 1 });
     expect((await (await readChat(request({}), context)).json()).incomingCall).toBeNull();
   });
 
@@ -1053,7 +1129,7 @@ describe("browser calls and follow-up", () => {
     expect(reply.messages.length).toBeGreaterThan(0);
     expect(reply.finished).toBe(false);
     expect((await getConversationDetail(conversationId)).conversation).toMatchObject({ outcome: null, finishedAt: null });
-    expect(await computeMetrics()).toMatchObject({ handedOff: 0 });
+    expect(await computeMetrics()).toMatchObject({ handedOff: 0, noReply: 0 });
     expect(await runTick(new Date(Date.now() + 600_000))).toMatchObject({ reminders: 0, voiceDue: [] });
   });
 
@@ -1343,7 +1419,7 @@ describe("changes after a booking", () => {
     });
     expect(detail.timeline.filter(e => e.type === "handoff")).toHaveLength(1);
     expect(await db.select().from(tmsWrites)).toHaveLength(1);
-    expect(await computeMetrics()).toMatchObject({ ...metrics, handedOff: 1 });
+    expect(await computeMetrics()).toMatchObject({ ...metrics, handedOff: 1, noReply: 0 });
   });
 
   it.each([false, true])("counts both a rescue and a later opt-out (recovery %s)", async recover => {

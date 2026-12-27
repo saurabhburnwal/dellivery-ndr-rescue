@@ -28,7 +28,7 @@ Shipment writes use `POST /v1/shipments/{awb}/{operation}`. The action type sele
 | `rto` | `rto` | `reason` |
 | `opt_out` | `opt-out` | `{}` |
 
-A successful shipment write returns `awb`, `status`, `next_attempt`, `address`, `payment_mode`, `opted_out` and optionally `payment_link`. A replay can carry `idempotent-replay: true`. Registration and sandbox creation use fresh UUIDs for `Idempotency-Key`. Shipment updates use the journal key `${ndrId}:${actionType}`, including the underscore in `payment_mode` and `opt_out`.
+A successful shipment write returns `awb`, `status`, `next_attempt`, `address`, `payment_mode`, `opted_out` and optionally `payment_link`. Only `RTO_CONFIRMED` verifies a return. A replay can carry `idempotent-replay: true`. Registration and sandbox creation use fresh UUIDs for `Idempotency-Key`. Shipment updates use the journal key `${ndrId}:${actionType}`, including the underscore in `payment_mode` and `opt_out`. Reusing an identical confirmed write locally increments the replay count and records `tms_write_ok` with `replayed: true` without another POST.
 
 The PostgreSQL bucket allows 28 requests per hashed key in each clock minute of the database. Customer turns, demo creation, eval calls and operator actions may use all 28. Background work leaves 16 of them free and stops until the next tick instead of waiting. A local bucket covers database errors. The client retries 429, 5xx, network failures, timeouts and invalid success responses within a shared deadline. It honors `Retry-After` and allows up to six attempts of at most 10 seconds each. Other 4xx errors are final. An uncertain write gets one shipment lookup if time remains. An unconfirmed result is `unknown`.
 
@@ -36,13 +36,13 @@ The PostgreSQL bucket allows 28 requests per hashed key in each clock minute of 
 
 The [data model](../ARCHITECTURE.md#data-model) lists the tables and columns in `src/lib/db/schema.ts`. The agent types live in `src/lib/agent/types.ts`. Database channels are `web`, `eval`, `voice` and `twilio`.
 
-`src/lib/db/lifecycle.ts` treats `active` and `awaiting_confirmation` as open. The other statuses are `resolved`, `rto`, `opted_out`, `handed_off`, `closed` and `no_reply`. A late first reply to `no_reply` makes the conversation `active` again. A handoff marks a conversation for attention. The operator must still enable takeover to reply.
+`src/lib/db/lifecycle.ts` treats `active` and `awaiting_confirmation` as open. The other statuses are `resolved`, `rto`, `opted_out`, `handed_off`, `closed` and `no_reply`. A late reply on the latest `no_reply` attempt reopens the chat and can resume a pending proposal. A handoff marks a conversation for attention. The operator must still enable takeover to reply.
 
-- `startConversation({awb, tmsApiKey, channel}, deadline?)` returns `{conversationId, token, messages}`. The same AWB and key reuse the stored opening. A new lookup by AWB rejects missing or closed NDRs. Demo creation and open NDR polling already have snapshots. The app skips snapshots marked opted out.
+- `startConversation({awb, tmsApiKey, channel}, deadline?)` returns `{conversationId, token, messages}`. A repeat start reuses the stored opening. A new open NDR for the same AWB and key can start another chat after the previous attempt finishes unless the customer opted out. A first lookup by AWB rejects missing or closed NDRs. Demo creation and open NDR polling already have snapshots.
 - `handleCustomerMessage({conversationId, text, channel, clientId?, pendingId?}, deadline?)` returns `{messages, status, finished}`. The inbox commits each message before waiting for a **30-second conversation lease**, renewed every **10 seconds** while owned and unexpired. The worker handles queued turns in message ID order.
 - `src/lib/orchestrator/turn.ts` checks the takeover version and opt-out flag around automated work. `src/lib/tms/journal.ts` commits each write before sending it and rechecks eligibility on every attempt. A failed or unknown booking goes to `handed_off` without a success reply. An opt-out remains effective locally even on write failure.
-- `sendReminderIfDue(conversationId, now, manual?)` returns a boolean. Automatic reminders and follow-up browser calls exclude eval conversations. By default they become eligible 2 and 4 minutes after first contact respectively. A customer reply stops this sequence.
-- `runTick` handles reminders and calls, resumes queued turns, checks eligible `pending` or `unknown` writes last updated at least 120 seconds ago and polls open NDRs when configured. Successful chat and ops conversation-list GETs schedule `tickIfDue`, which uses `job_claims` to space those ticks at least 20 seconds apart. The cron endpoint runs a tick directly.
+- `sendReminderIfDue(conversationId, now, manual?)` returns a boolean. Automatic reminders and follow-up browser calls exclude eval conversations. By default they become eligible 2 and 4 minutes after first contact respectively. A reply stops the automatic call. If the chat then goes quiet, the single reminder can follow the last customer message by 2 minutes. Another 4 minutes of silence after that reminder sets `no_reply`.
+- `runTick` handles reminders and calls, resumes queued turns, checks eligible `pending` or `unknown` writes last updated at least 120 seconds ago and polls open NDRs when configured. Successful chat and ops conversation-list GETs schedule `tickIfDue`, which uses `job_claims` to space those ticks at least 20 seconds apart. The cron endpoint runs a tick directly. The schedule in `vercel.json` requests a tick every 15 minutes from 09:00 through 20:45 IST. Page-triggered ticks have no time-of-day restriction.
 
 ## HTTP routes
 
@@ -73,9 +73,10 @@ The browser reuses the same `clientId` UUID on retries. The server returns linke
 | Operator route | Behavior |
 | --- | --- |
 | `GET /api/ops/conversations` | Returns `{conversations, total, page, pageSize}`: 100 rows a page, with handed-off chats and takeovers first, then the newest. `total` counts all matches. Optional filters are `status`, `reason`, `brand`, `lang`, `q` and `page` (from 1). |
-| `GET /api/ops/conversations/{id}` | Returns `{conversation, messages, timeline}`. The conversation omits the encrypted key and lease fields. |
+| `GET /api/ops/conversations/{id}` | Returns `{conversation, messages, timeline}`. The conversation omits the encrypted key and lease fields. Messages belong to this chat. The timeline covers all attempts for the same AWB and TMS key. Only the current chat's latest write result controls its warning. |
 | `GET /api/ops/conversations/{id}/shipment` | Reads the shipment from the TMS and returns `{shipment, timeline, attemptNo, courierRemark}`. `shipment` is `{status, nextAttempt, paymentMode, optedOut}`, where `nextAttempt` is `{date, slot}` or null. `timeline` is a list of `{event, at, detail}` with `detail` as text. Returns 502 with `{error}` when the TMS does not answer in time. |
 | `POST /api/ops/conversations/{id}/takeover` | Takes `{on}` and returns `{humanTakeover}`. Enabling takeover closes open calls. |
+| `POST /api/ops/conversations/{id}/close` | During takeover, close an active, awaiting confirmation, handed-off or no-reply chat and release control. Returns `{status: "closed", humanTakeover: false}` or 409 if ineligible or a turn still holds the lease. This leaves the shipment and any recorded rescue unchanged. |
 | `POST /api/ops/conversations/{id}/messages` | Takes `{text}` and returns `{messages}`. Requires takeover or returns 409. Opted-out chats get no reply. |
 | `POST /api/ops/conversations/{id}/call` | `{"kind":"browser"}` returns `{incomingCall}`. `{"kind":"twilio"}` calls the demo phone and returns `{sid}`. |
 | `POST /api/ops/conversations/{id}/remind` | Requests the single reminder without waiting for the timer. Returns `{sent}`. |
@@ -83,7 +84,9 @@ The browser reuses the same `clientId` UUID on retries. The server returns linke
 | `POST /api/ops/ingest` | Requests at most 3 pages of 50 open NDRs and starts at most 10 new chats. It reads page 1, then continues older pages from a saved cursor. Returns `{started}`. |
 | `GET /api/ops/brands` | Returns `{brands}`. |
 | `PUT /api/ops/brands` | Takes `{brand, tone, allowedActions, languages}` and returns `{brand}` containing the saved configuration. |
-| `GET /api/ops/metrics` | Returns `contacted`, `replied`, `resolved`, `rescuedPct` (of contacted), `rescuedOfRepliedPct`, `bySource`, `medianMinutesToResolve`, `costPerRescueInr`, `byStatus`, `byReason`, `byLanguage`, `optedOut`, `handedOff`, `awaitingReply` and `repeatedWritesPrevented`. |
+| `GET /api/ops/metrics` | Returns `contacted`, `replied`, `resolved`, `rescuedPct` (of contacted), `rescuedOfRepliedPct`, `bySource`, `medianMinutesToResolve`, `costPerRescueInr`, `byStatus`, `byReason`, `byLanguage`, `optedOut`, `handedOff`, `noReply`, `awaitingReply` and `repeatedWritesPrevented`. |
+
+`handedOff` counts only the current status `handed_off`. `noReply` counts only `no_reply`, including chats that went quiet mid-conversation. Neither figure counts takeover events. `awaitingReply` counts active chats and those awaiting confirmation.
 
 `replied` counts conversations with at least one customer message. `bySource` holds `feed`, `demo` and `eval`, each with `{contacted, replied, resolved}`.
 
@@ -98,17 +101,19 @@ The browser reuses the same `clientId` UUID on retries. The server returns linke
 | Starting reason | Initial phase and next step |
 | --- | --- |
 | `CUSTOMER_NOT_REACHABLE`, `FUTURE_DELIVERY_REQUESTED` | `collect_slot` asks for a day and time. |
-| `ADDRESS_ISSUE` | `collect_address` requires a street line, landmark and serviceable six-digit pincode. City defaults to the NDR city. |
+| `ADDRESS_ISSUE` | `collect_address` requires a street line, landmark and serviceable six-digit pincode. The agent uses a supplied city or a pilot pincode prefix, then falls back to the collected or original city. |
 | `COD_NOT_READY` | `offer_prepaid` offers an online payment link. Accepting the offer leads to a separate read-back. |
 | `CUSTOMER_REFUSED` | `clarify_refusal` checks whether the customer still wants delivery. The opening counts as the clarification. |
 
 - A slot must be today through today plus three days in IST, excluding Sundays. Before noon is `morning`, noon through 16:00 inclusive is `afternoon`, and later is `evening`. `checkPincode` is a read. Only a serviceable pincode can reach address read-back.
 - Read back a proposed delivery, address or prepaid change. Accept explicit agreement to that proposal, including agreement that repeats matching details. Read back edits again before committing. A model's `confirm_yes` label alone is insufficient.
 - Clarify a refusal once before proposing a return. In `confirm_rto` accept only a plain yes, an explicit return or cancellation request, an explicit refusal of the parcel or a statement that the customer did not order it. Otherwise repeat the read-back once, then hand off to a person if still unconfirmed.
-- An explicit `STOP` bypasses extraction, takeover and finished states. A request to end contact in other words counts too: the customer's words name the contact to end, or the model reads the message as an opt-out and nothing in it asks for a delivery, an address, a return, a wait or another channel. The first opt-out requests `opt_out` and one acknowledgement. Further outreach is blocked. Abuse closes politely. Refund and discount requests get a refusal. Off-topic turns are redirected. Two consecutive unclear turns lead to handoff.
+- An explicit `STOP` or another locally recognised opt-out bypasses extraction, takeover and finished states. A model-only `stop` label falls back to keyword checks. The first opt-out requests `opt_out` and one acknowledgement. Further outreach is blocked. Abuse closes politely. Refund and discount requests get a refusal. Off-topic turns are redirected. Two consecutive unclear turns lead to handoff.
 - Use `en`, `hinglish` (Latin), `hi` (Devanagari), `ta` (Tamil) or `kn` (Kannada). The opening uses the customer preference, then the first brand language, then English. Replies can switch languages. `allowedActions` restricts writes except opt-out. Tone is `friendly` or `formal`.
-- An address needs a house, flat, plot or door number, or a named building. Ask for it when it is missing.
-- Mask personal details before extraction: phone numbers and email addresses in any script, the customer's full name (`NdrContext.fullName`), and every part of an address, including the pincode. The model sees placeholders, and the agent puts the real words back locally. The [model chain](../ARCHITECTURE.md#interpretation-and-consent) tries Gemini, Groq, Nebius Token Factory, then local keywords. Only the agent can propose actions. The orchestrator sends them.
+- The agent asks for a house number but can accept a street alone as the first line. Outside the ten pilot prefixes the original city may be stale. Keeping the original address can require repeating a slot. A two-digit clock with minutes such as `02:30` uses 24-hour time unless am or pm is explicit.
+- The live orchestrator uses local keywords for address collection, confirmation and recognised address details. It normalises Devanagari, Tamil and Kannada digits for phone masking and checks the full NDR name in the current and previous message before remote extraction. The agent restores recognised house numbers locally. Free text can still contain unrecognised personal data. The offline evaluation harness does not run the orchestrator's extra checks. The [model chain](../ARCHITECTURE.md#interpretation-and-consent) tries Gemini, Groq, Nebius Token Factory, then local keywords. Only the agent can propose actions. The orchestrator sends them.
+
+The remaining pilot requirements are to require a unit number or named building, protect every part of an address and phone number in any script, and recognise model opt-outs when no delivery, address, return, wait or channel change conflicts. These are open gaps.
 
 ## UI and voice
 
@@ -119,8 +124,8 @@ Chat, queue, thread and demo preview poll every 3 seconds. Metrics poll every 15
 | Route | Contract |
 | --- | --- |
 | `POST /api/voice/stt` | Multipart `audio` and `conversationId`. Returns `{text, lang}`. Maximum 1,500,000 bytes. Validated PCM WAV clips can run up to 30 seconds. Other accepted formats reserve 30 seconds. |
-| `POST /api/voice/tts` | `{text, lang, conversationId}` returns WAV audio. |
-| `GET /api/voice/tts` | Twilio playback uses one query field `t`: the text, language and conversation ID, encrypted and authenticated with a key derived from `SESSION_SECRET`. No customer text appears in a URL. |
+| `POST /api/voice/tts` | `{text, lang, conversationId}` returns WAV audio. Detected address read-backs and contact details return 503 with browser fallback before server synthesis. |
+| `GET /api/voice/tts` | Twilio playback uses one encrypted, authenticated query field `t` containing the text, language and conversation ID. Detected private read-backs play a prompt to check chat instead. |
 | `POST /api/voice/twilio/start` | Requires an ops session and `{conversationId}`. Returns `{sid}` on success, 409 for missing configuration or a blocked call, and 502 if dialing fails. |
 | `POST /api/voice/twilio/twiml` | Plays the greeting and gathers speech. |
 | `POST /api/voice/twilio/gather` | Receives `SpeechResult` and returns a reply or redirects to Wait for a pending turn. |

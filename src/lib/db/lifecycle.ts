@@ -5,6 +5,11 @@ export function finished(status: ConversationStatus) {
   return status !== "active" && status !== "awaiting_confirmation";
 }
 
+export function canCloseChat(row: Pick<Conversation, "humanTakeover" | "optedOut" | "status">) {
+  return row.humanTakeover && !row.optedOut
+    && (!finished(row.status) || row.status === "handed_off" || row.status === "no_reply");
+}
+
 const outcomes: Record<Outcome, ConversationStatus> = {
   reattempt: "resolved", address_update: "resolved", prepaid: "resolved",
   rto: "rto", opt_out: "opted_out", close_politely: "closed", no_reply: "no_reply", handoff: "handed_off",

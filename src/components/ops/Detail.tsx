@@ -2,6 +2,7 @@
 
 import { ArrowLeft, CirclePause, TriangleAlert } from "lucide-react";
 import { useState } from "react";
+import { canCloseChat } from "@/lib/db/lifecycle";
 import { send, useAction, useResource } from "./api";
 import { CallDialog } from "./CallActions";
 import { ChatDialog } from "./ChatCode";
@@ -74,17 +75,24 @@ function Conversation({ data, refresh, stale, draft }: {
   const action = useAction();
   const optedOut = conversation.optedOut || status === "opted_out";
   const disabled = !!action.pending || stale || optedOut;
-  const newestFirst = [...timeline].reverse();
+  const newestFirst = timeline.filter(e => e.conversationId === id).reverse();
   const since = newestFirst.find(e => e.type === "takeover_on");
-  const failure = newestFirst.find(e => writeProblem(e.type));
   // Chat polls replace the timeline array. Only a changed result should read the TMS again.
   const lastWrite = newestFirst.find(e => e.type === "tms_write_ok" || writeProblem(e.type));
+  const failure = lastWrite && writeProblem(lastWrite.type) ? lastWrite : undefined;
   const revision = [status, outcome, lastWrite?.id].join("/");
   const shipment = useResource<ShipmentHistory>(conversationUrl(id) + "/shipment", 0, revision);
   const eventCount = timeline.length + (shipment.data?.timeline.length ?? 0);
   function toggle() {
     action.run("takeover", async () => {
       await send(conversationUrl(id) + "/takeover", { on: !taken });
+      await refresh();
+    });
+  }
+
+  function close() {
+    action.run("close", async () => {
+      await send(conversationUrl(id) + "/close");
       await refresh();
     });
   }
@@ -112,6 +120,11 @@ function Conversation({ data, refresh, stale, draft }: {
         <div role="status" className="flex flex-wrap items-center justify-between gap-1 border-b border-accent/40 bg-warning-soft px-3 py-2 text-[13px]/[18px] font-medium text-on-warning-soft xl:px-6">
           <span className="flex items-center gap-2"><CirclePause size={17} aria-hidden />You are replying, bot paused</span>
           {since && <span className="hidden text-xs font-semibold lg:inline">Manual mode active since {time(since.createdAt)} IST</span>}
+          {canCloseChat(conversation) && (
+            <button className="rounded-lg border px-3 py-1.5" disabled={disabled} onClick={close}>
+              Close chat
+            </button>
+          )}
         </div>
       )}
       {failure && (

@@ -14,7 +14,7 @@ import afterWrites from "../fixtures/tms/shipment_after_writes.json";
 import badDate from "../fixtures/tms/reattempt_sunday.json";
 import tooFar from "../fixtures/tms/reattempt_too_far.json";
 import badPin from "../fixtures/tms/address_bad_pincode.json";
-import optedOut from "../fixtures/tms/rto_ok.json";
+import optedOut from "../fixtures/tms/rto_opted_out.json";
 import returned from "../fixtures/tms/rto_confirmed.json";
 import missing from "../fixtures/tms/shipment_not_found.json";
 import pin from "../fixtures/tms/pincode_ok.json";

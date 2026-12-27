@@ -10,7 +10,7 @@ The app opens a web chat for a non-delivery report (NDR) after a failed cash-on-
 2. If you land on `/login` instead, use **Fill credentials** and **Sign in**. The example operator login is `ops@dellivery.test` with password `changeme`. The login page shows the first configured `.test` account.
 3. In `/console/demo`, choose **Not reachable** and **English**, then **Create**. Select **Open chat** or scan the QR code on a device that can reach the app. The customer link `/c/{token}` grants access without a login. Keep it private.
 4. Choose a day and time, select **Send my slot**, check the read-back and select **Confirm**. Use **View conversation** to inspect the shipment timeline in `/console`.
-5. On a fresh, unanswered chat, try **Simulate no reply** for the reminder or **Ring the customer** for a browser call. Use **Take over** in the console to reply manually. **Customer chat** in the console gives a QR code and link for any conversation, so you can answer as that customer. **Call my phone** dials only `DEMO_CALL_TO`, which is not set on the live site.
+5. On a fresh, unanswered chat, try **Simulate no reply** for the reminder or **Ring the customer** for a browser call. Use **Take over** in the console to reply manually. **Close chat** ends the takeover without changing the shipment. **Customer chat** in the console gives a QR code and link for any conversation, so you can answer as that customer. **Call my phone** dials only `DEMO_CALL_TO`, which is not set on the live site.
 
 ## Local Setup
 
@@ -70,7 +70,7 @@ Open `http://localhost:3000`. Run `npm test` in a separate terminal for the Vite
 
 Each process skips the affected model on that provider for 10 minutes after HTTP 404. For 429 it uses `Retry-After` or `retryDelay`, defaulting to 20 seconds and capped at 60 seconds. See [extraction and consent](ARCHITECTURE.md#interpretation-and-consent) for how the agent handles invalid replies.
 
-**Voice.** The app supports English, Hinglish in Latin letters, Hindi, Tamil and Kannada. Browser calls try Sarvam, then Gnani, then the browser's own Web Speech APIs where supported. Twilio gathers speech itself and plays audio from signed URLs. For slow replies it checks `/api/voice/twilio/wait` while the original turn finishes.
+**Voice.** The app supports English, Hinglish in Latin letters, Hindi, Tamil and Kannada. Browser calls try Sarvam, then Gnani, then the browser's own Web Speech APIs where supported. Twilio gathers speech itself and plays audio from encrypted URLs. Detected address read-backs use browser fallback or a prompt to check chat on Twilio. For slow replies it checks `/api/voice/twilio/wait` while the original turn finishes.
 
 **Polling.** Chat, demo preview, queue and conversation detail poll every 3 seconds. Metrics poll every 15 seconds. Polling pauses in hidden tabs or after 10 idle minutes and resumes on return or activity. Chat keeps polling for a ringing or active browser call.
 
@@ -114,7 +114,7 @@ curl -sS -X POST "$BASE_URL/api/eval/conversations/<CONVERSATION_ID>/messages" \
   -d '{"text":"Deliver tomorrow evening"}'
 ```
 
-Starting again with the same AWB and key returns the stored opening. Choose a date from today through three days ahead in IST, skipping Sundays. After the slot read-back, send `{"text":"Yes"}` to the same message URL to book it. A successful response includes `messages` after the turn's write attempts. A busy eval turn returns 503 and can remain queued.
+Starting again for the same attempt and key returns the stored opening. A new open NDR after a finished attempt can start a new chat. Choose a date from today through three days ahead in IST, skipping Sundays. After the slot read-back, send `{"text":"Yes"}` to the same message URL to book it. A successful response includes `messages` after the turn's write attempts. A busy eval turn returns 503 and can remain queued.
 
 ## Evaluation
 
@@ -128,7 +128,7 @@ Results on 27 December 2026:
 
 No scored chat produced a wrong type of write or a repeated write. The held-out figure is the one to trust, because the agent was built on the other two sets. We looked only at its totals, not at the failed chats. Its weakest areas are opt-outs that do not use the word STOP (2 of 4) and addresses (13 of 15).
 
-`npm run eval` replays the 300 chats in `tests/fixtures/samples/sample_conversations.scrubbed.jsonl` offline with keywords. `npm run eval -- --llm` uses configured models and needs at least one model API key. Both modes simulate pincode checks and collect agent actions locally. They make no TMS writes. If a sample ends at a confirmation prompt, the harness adds a yes in the sample language.
+`npm run eval` replays the 300 chats in `tests/fixtures/samples/sample_conversations.scrubbed.jsonl` offline with keywords. `npm run eval -- --llm` uses configured models and needs at least one model API key. Use scrubbed samples only. The standalone harness bypasses the live orchestrator’s extra masking and local address handling. Both modes simulate pincode checks and collect agent actions locally. They make no TMS writes. If a sample ends at a confirmation prompt, the harness adds a yes in the sample language.
 
 `scripts/eval-harness.ts` writes `reports/eval-latest.md` and `reports/eval-latest.json`. It reports accuracy by language and expected action. Scoring checks IST day offsets, slots, final pincodes and required pincode rejections. Repeating a write type in a chat causes a nonzero exit. Only correct reattempts, address updates and prepaid switches count as rescues. The cost estimate covers LLM usage only.
 
@@ -154,4 +154,4 @@ Two issues found during review explain the current safeguards.
 
 ## Limits
 
-The demo shares a private web chat link. It does not send SMS or WhatsApp messages, collect payments or verify final delivery. A change to a completed booking needs an operator. With no page open, reminders and polling run on a 15-minute schedule from 9 am to 9 pm IST.
+The demo shares a private web chat link. It does not send SMS or WhatsApp messages, collect payments or verify final delivery. A change to a completed booking needs an operator. With no page open, reminders and polling depend on authenticated scheduled requests. The configured times are every 15 minutes from 09:00 through 20:45 IST. Open pages can trigger ticks outside those hours.

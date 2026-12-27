@@ -13,7 +13,7 @@ import {
 import { getEnv, requireEnv } from "./env";
 import { appendTimeline, listTimeline } from "./timeline";
 import { NotFoundError, TakeoverRequiredError } from "./db/lease";
-import { statusFor } from "./db/lifecycle";
+import { canCloseChat, statusFor, transition } from "./db/lifecycle";
 import { checkBackgroundKeys, withBackgroundTms, type Priority } from "./tms/bucket";
 import { requestDeadline, TmsClient, TmsDeferred, TmsError, tmsKeyHash } from "./tms/client";
 import { reconcileWrites } from "./tms/journal";
@@ -111,15 +111,6 @@ export async function startConversation({ awb, tmsApiKey, channel }: StartInput,
   } finally {
     starts.delete(id);
   }
-}
-
-async function getConversation(id: string, db = getDb()) {
-  const conversation = await db.query.conversations.findFirst({
-    where: eq(conversations.id, id),
-    columns: { tmsKeyEnc: false, lockToken: false, lockedUntil: false },
-  });
-  if (!conversation) throw new NotFoundError("Conversation not found");
-  return conversation;
 }
 
 export function runTick(now = new Date(), deadline = requestDeadline()) {
@@ -285,13 +276,26 @@ export async function listConversations({ status, reason, brand, lang, q, page =
 }
 
 export async function getConversationDetail(conversationId: string) {
-  const conversation = await getConversation(conversationId);
-  const history = await getDb().select({
+  const db = getDb();
+  const row = await db.query.conversations.findFirst({
+    where: eq(conversations.id, conversationId),
+    columns: { lockToken: false, lockedUntil: false },
+  });
+  if (!row) throw new NotFoundError("Conversation not found");
+  const { tmsKeyEnc, ...conversation } = row;
+  const history = await db.select({
     id: messages.id, conversationId: messages.conversationId, role: messages.role,
     text: messages.text, channel: messages.channel, createdAt: messages.createdAt, clientId: messages.clientId,
   }).from(messages)
     .where(eq(messages.conversationId, conversationId)).orderBy(asc(messages.id));
-  return { conversation, messages: history, timeline: await listTimeline({ conversationId }) };
+  const timeline = await listTimeline({ awb: conversation.awb });
+  if (timeline.every(event => event.conversationId === conversationId)) {
+    return { conversation, messages: history, timeline };
+  }
+  // A second TMS account can use the same waybill number.
+  const attempts = await attemptsFor([conversation.awb], decrypt(tmsKeyEnc));
+  const ids = new Set(attempts.map(attempt => attempt.id));
+  return { conversation, messages: history, timeline: timeline.filter(event => ids.has(event.conversationId)) };
 }
 
 export async function getShipmentHistory(conversationId: string) {
@@ -333,6 +337,22 @@ export async function setTakeover(conversationId: string, on: boolean) {
     if (on) await closeOpenCall(tx, row);
     await appendTimeline({ ...eventRef(row), type: on ? "takeover_on" : "takeover_off" }, tx);
     return { humanTakeover: on };
+  });
+}
+
+export async function closeChat(conversationId: string) {
+  return getDb().transaction(async tx => {
+    const [row] = await tx.select().from(conversations).where(eq(conversations.id, conversationId)).for("update");
+    if (!row) throw new NotFoundError("Conversation not found");
+    if (!canCloseChat(row) || (row.lockedUntil && row.lockedUntil > new Date())) return null;
+    const update = transition(row, {
+      ...row.agentState, phase: "closed", outcome: "close_politely", pending: undefined, slotDraft: undefined,
+    });
+    await tx.update(conversations).set({
+      ...update, humanTakeover: false, takeoverVersion: row.takeoverVersion + 1,
+    }).where(eq(conversations.id, conversationId));
+    await appendTimeline({ ...eventRef(row), type: "takeover_off", data: { closed: true } }, tx);
+    return { status: update.status, humanTakeover: false };
   });
 }
 
@@ -408,7 +428,8 @@ async function readMetrics(db: Database) {
     rescuedOfRepliedPct: replied ? 100 * times.rescuedReplies / replied : 0, bySource,
     medianMinutesToResolve: times.median, costPerRescueInr: resolved ? cost.total / resolved : null,
     byStatus, byReason, byLanguage, optedOut: times.optedOut,
-    handedOff: (byStatus.handed_off ?? 0) + (byStatus.no_reply ?? 0),
+    handedOff: byStatus.handed_off ?? 0,
+    noReply: byStatus.no_reply ?? 0,
     awaitingReply: (byStatus.active ?? 0) + (byStatus.awaiting_confirmation ?? 0),
     repeatedWritesPrevented: writes.replays,
   };

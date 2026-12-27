@@ -18,7 +18,7 @@ const metrics = {
     eval: { contacted: 3, replied: 3, resolved: 3 },
   },
   byReason: {}, byStatus: {}, byLanguage: { ta: 13, hi: 7 },
-  optedOut: 2, handedOff: 4, awaitingReply: 6, repeatedWritesPrevented: 3,
+  optedOut: 2, handedOff: 4, noReply: 5, awaitingReply: 6, repeatedWritesPrevented: 3,
 };
 let noReplies = false;
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(query) }));
@@ -132,7 +132,7 @@ it("keeps a separate draft for each conversation and clears only the sent one", 
 
 it("renders language and follow-up totals directly from the metrics response", () => {
   const text = metricsText();
-  for (const pair of ["Tamil 13", "Hindi 7", "Opted out 2", "Handed off 4", "Awaiting reply 6", "Repeated writes prevented 3"]) {
+  for (const pair of ["Tamil 13", "Hindi 7", "Opted out 2", "Handed off 4", "No reply 5", "Awaiting reply 6", "Repeated writes prevented 3"]) {
     expect(text).toContain(pair);
   }
 });

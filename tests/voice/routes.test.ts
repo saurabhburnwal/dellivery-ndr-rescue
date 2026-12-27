@@ -119,6 +119,31 @@ function wav(seconds: number) {
 }
 
 describe("voice routes", () => {
+  it.each([
+    "42 MG Road, near CMH Hospital, Bengaluru 560038",
+    "Flat 7",
+    "புதிய முகவரி: கமலா இல்லம், சென்னை - ௬௦௦௦௦௧",
+    "मेरा नंबर ९८७६५४३२१० है",
+    "Mail me at test@example.org",
+  ])("keeps private read-backs off server speech providers (%s)", async text => {
+    const data = { ...input, text };
+    const browser = await postJson(data);
+    expect(browser.status).toBe(503);
+    expect(await browser.json()).toEqual({ fallback: "browser" });
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockResolvedValueOnce(Response.json({ audios: ["AAH/"] }));
+    const playback = await GET(new Request(encryptedTtsUrl(origin, data)));
+    expect(playback.status).toBe(200);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).text).toBe("कृपया चैट में जानकारी देखें।");
+  });
+
+  it("can still ask for address details on a call", async () => {
+    const text = "Please share your house/flat & street, landmark, 6-digit pincode so we can update your address.";
+    fetchMock.mockResolvedValueOnce(Response.json({ audios: ["AAH/"] }));
+    expect((await postJson({ ...input, text })).status).toBe(200);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).text).toBe(text);
+  });
+
   it("rejects missing and expired conversations but allows a recent final reply", async () => {
     expect((await postAudio("missing", wav(1))).status).toBe(404);
     expect((await postJson({ ...input, conversationId: "missing" })).status).toBe(404);

@@ -12,9 +12,9 @@ const conversation = {
     address: { city: "Chennai", pincode: "600001" },
   },
 };
-const timeline = [
-  { id: 1, type: "message_received", data: {}, createdAt: "2026-12-27T10:00:00Z" },
-  { id: 2, type: "tms_write_ok", data: { action: "reattempt" }, createdAt: "2026-12-27T10:02:00Z" },
+const timeline: { id: number; conversationId: string; type: string; data: Record<string, unknown>; createdAt: string }[] = [
+  { id: 1, conversationId: conversation.id, type: "message_received", data: {}, createdAt: "2026-12-27T10:00:00Z" },
+  { id: 2, conversationId: conversation.id, type: "tms_write_ok", data: { action: "reattempt" }, createdAt: "2026-12-27T10:02:00Z" },
 ];
 const detail = {
   conversation, timeline,
@@ -107,6 +107,25 @@ it("reads the shipment without polling and changes its revision only for status,
   }
   expect(revision({ ...detail, conversation: { ...conversation, status: "handed_off" } })).not.toBe(initial);
   expect(revision({ ...detail, conversation: { ...conversation, outcome: "prepaid" } })).not.toBe(initial);
+});
+
+it.each(["tms_write_unknown", "tms_write_failed"])("clears the %s warning after recovery, keeping history", type => {
+  const failure = { ...timeline[0], type };
+  const warning = "Check the shipment before promising an update";
+  expect(render({ ...detail, timeline: [failure] })).toContain(warning);
+  const recovered = render({ ...detail, timeline: [failure, timeline[1]] });
+  expect(recovered).not.toContain(warning);
+  expect(recovered).toContain(type === "tms_write_unknown" ? "TMS write uncertain" : "TMS write failed");
+  expect(render({ ...detail, timeline: [{ ...failure, conversationId: "older" }] })).not.toContain(warning);
+});
+
+it("shows Close chat only for eligible takeovers and distinguishes unanswered follow-up", () => {
+  const handoff = { ...conversation, status: "handed_off" };
+  expect(render({ ...detail, conversation: handoff })).toContain("Close chat");
+  expect(render({ ...detail, conversation: { ...handoff, humanTakeover: false } })).not.toContain("Close chat");
+  expect(render()).not.toContain("Close chat");
+  const event = { ...timeline[0], type: "handoff", data: { reason: "no_reply" } };
+  expect(render({ ...detail, timeline: [event] })).toContain("No reply");
 });
 
 it("blocks contact after a booked customer opts out, even during takeover", () => {

@@ -66,7 +66,7 @@ sequenceDiagram
 
 ## Conversation and turn order
 
-1. `src/lib/orchestrator.ts` looks up the conversation by ID. The ID is an HMAC-SHA256 of a version tag, waybill number (AWB) and TMS key, signed with `SESSION_SECRET`. A repeat start returns the saved opening. A new start saves the NDR snapshot, a random chat token, the opening and the first timeline events together.
+1. `src/lib/orchestrator.ts` looks up the conversation by ID. The ID is an HMAC-SHA256 of a version tag, waybill number (AWB) and TMS key, signed with `SESSION_SECRET`. Later attempts on the same AWB and key include the NDR ID in the conversation ID. A repeat start for an attempt returns the saved opening. A new start saves the NDR snapshot, a random chat token, the opening and the first timeline events together.
 2. `src/lib/orchestrator/inbox.ts` briefly locks the conversation row, saves the customer message with `queued_turn` and records `last_customer_at`. The first explicit `STOP` sets `opted_out` and closes any open call immediately, even during takeover. Only that turn requests opt-out and an acknowledgement. The local block survives a TMS failure.
 3. `src/lib/db/lease.ts` claims a **30-second lease** with a new `lock_token`. Every **10 seconds** the worker resets `locked_until` to 30 seconds from database time if the token still matches and the lease has not expired. Waiting requests retry at intervals of up to 200 ms. Recovery skips busy rows. Cleanup stops renewal and releases only the matching token.
 4. The worker processes queued messages in ID order through the requested message. `src/lib/orchestrator/turn.ts` checks status, opt-out and takeover. A change to `takeover_version` invalidates earlier automated work even if the operator has already released control. A stale `pendingId` cannot confirm a different proposal.
@@ -77,7 +77,7 @@ The chat and eval message routes set `maxDuration = 120` seconds. `requestDeadli
 
 ## Interpretation and consent
 
-`src/lib/agent/machine.ts` handles explicit opt-outs locally. For extraction, `src/lib/agent/pii.ts` masks recognized names, phone numbers, email addresses and house numbers while keeping pincodes. The prompt includes masked text, phase, language, reason, IST date and relevant dialogue context. House numbers are restored locally. The NDR snapshot and stored transcript can still contain personal data.
+`src/lib/agent/machine.ts` handles explicit opt-outs locally. For extraction, `src/lib/agent/pii.ts` masks recognized names, phone numbers, email addresses and house numbers while keeping pincodes. The live orchestrator additionally checks both messages against the full customer name, normalises Devanagari, Tamil and Kannada digits and keeps recognised addresses and address phases on the local keyword path. Unrecognised details can still reach a model. The standalone evaluation harness lacks these extra checks. House numbers are restored locally. The NDR snapshot and stored transcript can still contain personal data.
 
 `src/lib/agent/llm.ts` tries configured models in order. `src/lib/env.ts` trims comma-separated lists and supplies these defaults.
 
@@ -99,7 +99,7 @@ A proposed slot, address or prepaid switch needs a read-back and explicit agreem
 
 ## TMS writes and recovery
 
-- `src/lib/tms/journal.ts` commits the key `${ndrId}:${actionType}` and payload to `tms_writes` before sending a shipment update. Retries reuse both. An identical successful write can be reused locally. A different payload for that key produces `PAYLOAD_CONFLICT` and requires an operator.
+- `src/lib/tms/journal.ts` commits the key `${ndrId}:${actionType}` and payload to `tms_writes` before sending a shipment update. Retries reuse both. An identical successful write can be reused locally. The replay counter and timeline event commit together. Only `RTO_CONFIRMED` verifies a return. A different payload for that key produces `PAYLOAD_CONFLICT` and requires an operator.
 - `src/lib/tms/bucket.ts` shares a PostgreSQL request count per hashed key. It allows 28 requests in each clock minute of the database, because the TMS counts its limit of 30 the same way. Customer turns, demo creation, eval calls and operator actions may use all 28. Background work leaves 16 of them free and stops until the next tick instead of waiting. A 429 pauses that key across workers for the specified `Retry-After` delay. Database errors fall back to a process-local bucket.
 - The client makes at most **6 attempts** per request, each limited to 10 seconds or the time left. It retries 429, 5xx, network errors, timeouts and invalid success responses. Other 4xx responses are final. Backoff starts at 500 ms, doubles to 8 seconds and adds 0–249 ms of jitter. A longer `Retry-After` takes precedence.
 - After an uncertain write or mismatched AWB, the client tries `GET /v1/shipments/{awb}` once if time remains. It checks the AWB and the requested change. Without confirmation the write is `unknown`. A failed or unknown booking goes to the desk without a success reply. A TMS opt-out blocks further contact.
@@ -109,13 +109,15 @@ A proposed slot, address or prepaid switch needs a read-back and explicit agreem
 
 `src/components/poll.ts` pauses polling in hidden tabs or after 10 minutes of inactivity. It catches up when the page becomes visible or the user returns. Chat, queue, detail and demo preview poll every 3 seconds. Metrics poll every 15 seconds. Chat continues polling during a ringing or active browser call to support call state and heartbeats.
 
-Successful chat and ops conversation-list GETs schedule `tickIfDue` with `after`. A database claim allows one such tick every 20 seconds. Authenticated `GET /api/cron/tick` calls `runTick` directly. A Vercel Schedule in `vercel.json` calls it every 15 minutes from 9 am to 9 pm IST, so polling and follow-up continue when nobody has the app open. Vercel's free plan allows no shorter interval and can start a run up to 15 minutes late. The night gap keeps the schedule from contacting customers at night and lets the free database sleep.
+Successful chat and ops conversation-list GETs schedule `tickIfDue` with `after`. A database claim allows one such tick every 20 seconds. Authenticated `GET /api/cron/tick` calls `runTick` directly. The schedule in `vercel.json` requests a tick every 15 minutes from 09:00 through 20:45 IST. With no active tabs, progress depends on the deployed scheduler sending the correct bearer secret. Page-triggered ticks can still run overnight.
 
 A tick sends due reminders, checks calls, resumes queued turns, reconciles writes and polls open NDRs if a default TMS key is set. Polling requests at most 3 pages of 50 records and starts at most 10 new conversations per run. It reads page 1 for new events, then continues older pages from a cursor in `job_claims`.
 
-For unanswered conversations outside eval, a tick can send one reminder after 2 minutes and ring the browser after 4 minutes by default. Both thresholds run from first contact. The automatic ring requires a reminder sent at least 2 minutes before and no earlier call. Takeover, opt-out or a finished status stops automatic follow-up.
+For unanswered conversations outside eval, a tick can send one reminder after 2 minutes and ring the browser after 4 minutes by default. Both thresholds run from first contact. The automatic ring requires a reminder sent at least 2 minutes before and no earlier call. A chat that goes quiet after a reply can get its one reminder after 2 minutes, then enter `no_reply` after another 4 minutes without a call. Takeover, opt-out or a finished status stops automatic follow-up.
 
-`src/lib/voice/calls.ts` expires ringing calls after 45 seconds, active browser calls after 60 seconds without a heartbeat and active Twilio calls 10 minutes after starting. Ending an unanswered follow-up while still eligible records `no_reply` and a handoff.
+`src/lib/voice/calls.ts` expires ringing calls after 45 seconds, active browser calls after 60 seconds without a heartbeat and active Twilio calls 10 minutes after starting. Ending an unanswered follow-up while still eligible records `no_reply` and a timeline event with that reason. Metrics counts these chats under **No reply**. **Handed off** counts only chats currently in `handed_off`.
+
+The console combines the TMS shipment history with local events across attempts for the same AWB and key. The transcript and write warning belong to the selected attempt. A later successful write clears the warning. During takeover an operator can close the chat and release control without creating a rescue or changing the shipment.
 
 ## Speech and phone calls
 
@@ -130,7 +132,9 @@ Sarvam unavailability can trigger Gnani. Input errors such as 400 and 422 stop t
 
 `src/lib/voice/budget.ts` reserves at most once per server request across retries and provider switches. Each conversation allows 180 STT seconds and up to 12 TTS requests totaling at most 2,000 characters. Only the provider returning nonempty output gets a cost entry.
 
-Twilio dials only `DEMO_CALL_TO`. It plays signed TTS audio and uses its own `<Gather input="speech">` for up to six turns. `src/lib/voice/twilio-http.ts` validates callback signatures and targets a 2.9-second response for Gather and Wait. The call SID and turn number determine a stable `clientId`.
+For detected address, phone and email read-backs the browser receives a fallback response. Browser speech may use remote services. Twilio gets a short prompt to check chat. Greetings can still send a name and waybill to speech providers, and STT receives the recording.
+
+Twilio dials only `DEMO_CALL_TO`. It plays TTS audio through an encrypted URL and uses its own `<Gather input="speech">` for up to six turns. `src/lib/voice/twilio-http.ts` validates callback signatures and targets a 2.9-second response for Gather and Wait. The call SID and turn number determine a stable `clientId`.
 
 For a slow turn, Gather stops waiting for a direct reply 2.4 seconds after entry. The original work continues via `after`. If still pending, `src/lib/voice/twilio-flow.ts` asks Twilio to play a short prompt, pause up to 4 seconds and POST to `/api/voice/twilio/wait`. Later pauses last up to 14 seconds. `src/lib/voice/twilio-turn.ts` checks stored replies and call eligibility without resubmitting speech. If the turn is still pending at the 60-second cutoff, Twilio plays a follow-up notice and hangs up. The original work can still finish.
 
@@ -140,7 +144,7 @@ For a slow turn, Gather stops waiting for a direct reply 2.4 seconds after entry
 
 | Table | Purpose | Columns |
 | --- | --- | --- |
-| `conversations` | One thread per AWB and TMS key. `id` is the primary key and `token` is unique. | `id`, `token`, `awb`, `ndr_id`, `tms_key_enc`, `reason_code`, `brand`, `lang`, `status`, `outcome`, `opted_out`, `agent_state`, `human_takeover`, `takeover_version`, `channel`, `ndr`, `created_at`, `first_contact_at`, `last_customer_at`, `resolved_at`, `reminder_sent_at`, `voice_call_at`, `finished_at`, `lock_token`, `locked_until`, `tts_calls`, `tts_characters`, `stt_seconds` |
+| `conversations` | One thread per delivery attempt and TMS key. `id` is the primary key and `token` is unique. | `id`, `token`, `awb`, `ndr_id`, `tms_key_enc`, `reason_code`, `brand`, `lang`, `status`, `outcome`, `opted_out`, `agent_state`, `human_takeover`, `takeover_version`, `channel`, `ndr`, `created_at`, `first_contact_at`, `last_customer_at`, `resolved_at`, `reminder_sent_at`, `voice_call_at`, `finished_at`, `lock_token`, `locked_until`, `tts_calls`, `tts_characters`, `stt_seconds` |
 | `messages` | Transcript and pending work. Client UUIDs are unique per conversation. | `id`, `conversation_id`, `role`, `client_id`, `queued_turn`, `reply_to_id`, `text`, `channel`, `created_at` |
 | `timeline_events` | Local history of messages, decisions, writes, calls and takeover | `id`, `awb`, `conversation_id`, `type`, `data`, `created_at` |
 | `tms_writes` | Shipment journal keyed by `idempotency_key` | `idempotency_key`, `conversation_id`, `awb`, `action`, `takeover_version`, `payload`, `status`, `attempts`, `replays`, `last_error`, `created_at`, `updated_at` |
@@ -157,7 +161,7 @@ For a slow turn, Gather stops waiting for a direct reply 2.4 seconds after entry
 ## Trade-offs
 
 - **PostgreSQL for coordination.** Leases, queued messages and the journal survive a worker exit without a separate queue service. Recovery depends on later requests or ticks. Renewal and polling add database traffic.
-- **Polling.** Short HTTP requests keep deployment simple. Updates can lag until the next poll. Without an open page, follow-up waits for the 15-minute schedule.
+- **Polling.** Short HTTP requests keep deployment simple. Updates can lag until the next poll. Without an open page, follow-up waits for the next authenticated scheduled request.
 - **Templates and local consent checks.** The model extracts fields and the agent controls the reply and actions. Unusual phrasing can require another question or an operator.
 - **One key per action type and NDR.** Retries can recover a lost response. A later change to a completed booking needs human review.
 

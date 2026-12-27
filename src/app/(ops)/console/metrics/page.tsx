@@ -31,11 +31,12 @@ function Chart({ title, counts, labels }: { title: string; counts: Counts; label
 function Activity({ metrics }: { metrics: Metrics }) {
   const counts = {
     "Awaiting reply": metrics.awaitingReply,
+    "No reply": metrics.noReply,
     "Handed off": metrics.handedOff,
     "Opted out": metrics.optedOut,
   };
   return (
-    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:col-span-full">
+    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:col-span-full">
       {Object.entries(counts).map(([name, value]) => (
         <div className={card} key={name}>
           <dt className="text-[13px] text-ink-muted">{name}</dt>

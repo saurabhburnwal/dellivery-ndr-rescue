@@ -83,10 +83,12 @@ export function describeEvent(type: string, data: Record<string, unknown>) {
     case "voice_call_ended":
       return event(PhoneOff, "Voice call ended", join(channel, label(data.status)) || "Call finished");
     case "handoff":
+      if (data.reason === "no_reply") return event(PhoneOff, "No reply", "Follow-up ended");
       return event(Headset, "Handed off", "Operator needed", amber);
     case "takeover_on":
       return event(Hand, "Takeover started", "Bot paused", amber);
     case "takeover_off":
+      if (data.closed) return event(CircleCheck, "Chat closed", "Closed by operator");
       return event(Undo2, "Takeover ended", "Manual mode off");
     case "opt_out":
       return event(Ban, "Opted out", "Customer stopped messages");

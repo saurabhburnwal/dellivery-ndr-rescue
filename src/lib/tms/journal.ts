@@ -56,7 +56,11 @@ export async function writeAction(client: TmsClient, conversation: Conversation,
     return "failed";
   }
   if (prior.status === "ok") {
-    await db.update(tmsWrites).set({ replays: sql`${tmsWrites.replays} + 1` }).where(where);
+    await db.transaction(async tx => {
+      await tx.update(tmsWrites).set({ replays: sql`${tmsWrites.replays} + 1` }).where(where);
+      await appendTimeline({ ...ref, type: "tms_write_ok",
+        data: { action: type, idempotencyKey, replayed: true, local: true } }, tx);
+    });
     return "ok";
   }
   if (prior.status === "failed") return "failed";

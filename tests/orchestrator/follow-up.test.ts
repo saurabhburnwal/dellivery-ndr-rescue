@@ -6,6 +6,7 @@ import {
   sendReminderIfDue, setTakeover, startConversation,
 } from "@/lib/orchestrator";
 import byAwb from "../fixtures/tms/ndr_by_awb.json";
+import returned from "../fixtures/tms/rto_confirmed.json";
 import scheduled from "../fixtures/tms/reattempt_ok.json";
 import { voiceDatabase } from "../voice/database";
 
@@ -51,6 +52,36 @@ async function tickAfter(ms: number) {
   expect(result.voiceDue).toEqual([]);
   return result.reminders;
 }
+
+it("writes one confirmed return after clarification and consent, with no retry on a later tick", async () => {
+  const { send, detail } = await open();
+  await send("I never ordered this");
+  expect((await detail()).conversation.agentState.phase).toBe("clarify_refusal");
+  expect((await send("No, cancel it")).status).toBe("awaiting_confirmation");
+  expect(await db.select().from(tmsWrites)).toEqual([]);
+  fetchMock.mockResolvedValueOnce(Response.json({ ...returned.body, awb }));
+  expect((await send("yes")).status).toBe("rto");
+  await tickAfter(3 * minute);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock.mock.calls[1][0]).toBe(`https://tms.test/v1/shipments/${awb}/rto`);
+  expect(await db.select().from(tmsWrites)).toMatchObject([{ action: "rto", status: "ok", attempts: 1 }]);
+});
+
+it("uses only the TMS for an address and preserves the actual street through confirmation", async () => {
+  vi.stubEnv("GROQ_API_KEY", "test-key");
+  const { send, detail } = await open();
+  fetchMock.mockResolvedValueOnce(Response.json({ serviceable: true }));
+  const reply = await send("42 MG Road, near CMH Hospital, Bengaluru 560038");
+  expect(reply.status).toBe("awaiting_confirmation");
+  const pending = (await detail()).conversation.agentState.pending;
+  expect(pending).toMatchObject({ type: "address", line1: "42 MG Road", city: "Bengaluru", pincode: "560038" });
+  fetchMock.mockResolvedValueOnce(Response.json({ ...scheduled.body, awb, address: pending }));
+  expect((await send("yes")).status).toBe("resolved");
+  expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+    "/v1/ndr", "/v1/pincodes/560038", `/v1/shipments/${awb}/address`,
+  ]);
+  expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body))).toMatchObject({ line1: "42 MG Road" });
+});
 
 it("reminds once from the last customer message, hands off once and accepts a late yes for the same slot", async () => {
   const { send, detail, token } = await open();

@@ -4,6 +4,7 @@ import {
   type AgentStepResult, type BrandConfig, type LlmUsage,
 } from "../agent";
 import { isClosedBookingChangeRequest } from "../agent/consent";
+import { pinDigits } from "../agent/address";
 import { extractKeywords } from "../agent/keywords";
 import { decrypt } from "../crypto";
 import { getDb } from "../db";
@@ -12,6 +13,7 @@ import { canAutomate, ownsLease } from "../db/lease";
 import { transition } from "../db/lifecycle";
 import { conversations, llmUsage, messages, type Conversation, type QueuedTurn } from "../db/schema";
 import { getEnv } from "../env";
+import { hasAddressDetails } from "../privacy";
 import { appendTimeline } from "../timeline";
 import type { TmsClient } from "../tms/client";
 import { writeAction } from "../tms/journal";
@@ -56,7 +58,15 @@ async function runAgent(
     brand,
     now: () => new Date(),
     async extract(input, ctx) {
-      const result = await extract(maskPII(input, ndr.fullName).masked, ctx);
+      const { masked } = maskPII(pinDigits(input), ndr.fullName);
+      const last = ctx.lastAgentMessage;
+      const lastAgentMessage = last && maskPII(pinDigits(last), ndr.fullName).masked;
+      // Keep fragmented addresses local too, even a bare building name.
+      const address = ctx.phase === "collect_address" || ctx.phase === "confirm_address"
+        || hasAddressDetails(masked) || hasAddressDetails(lastAgentMessage ?? "");
+      const result = address ? extractKeywords(masked, ctx) : await extract(masked, {
+        ...ctx, lastAgentMessage, pendingRequest: ctx.pendingRequest, missingAddressFields: ctx.missingAddressFields,
+      });
       usage = result.usage;
       if (!await stillCurrent(row)) throw new Interrupted();
       return result;
