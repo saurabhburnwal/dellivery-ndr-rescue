@@ -260,6 +260,30 @@ it.each([16, 17])("defers queued pincode checks at the reserve with %i tokens in
   expect((await customers()).map(m => m.queuedTurn)).toEqual([null, null]);
 });
 
+it.each([true, false])("retries a background pincode failure for at most three ticks (recovers %s)", async recovers => {
+  vi.stubEnv("TMS_API_KEY", undefined);
+  const [ndr] = await seed(1);
+  const conversationId = conversationIdFor(ndr.awb, apiKey);
+  await db.insert(messages).values({
+    conversationId, role: "customer", channel: "web", text: "New address: Flat 3, Main Road near school 400013",
+    queuedTurn: { stop: false, takeoverVersion: 0 },
+  });
+  fetchMock.mockImplementation(async () => new Response(null, { status: 500 }));
+  await runTick();
+  expect(await db.select().from(messages)).toMatchObject([{ queuedTurn: { stop: false } }]);
+  expect(await db.select().from(conversations)).toMatchObject([{ status: "active", lockToken: null }]);
+
+  if (recovers) fetchMock.mockResolvedValueOnce(Response.json({ serviceable: true }));
+  for (let i = 0; i < 3; i++) await runTick();
+  expect(fetchMock).toHaveBeenCalledTimes(recovers ? 2 : 3);
+  expect(await db.select().from(messages).orderBy(messages.id)).toMatchObject([
+    { role: "customer", queuedTurn: null }, { role: "agent" },
+  ]);
+  expect(await db.select().from(conversations)).toMatchObject([
+    { status: recovers ? "awaiting_confirmation" : "handed_off" },
+  ]);
+});
+
 it("scans all 2,000 known NDRs and wraps, always starting at page 1 with at most three reads", async () => {
   const pages = feed(await seed(2_000));
   for (let i = 0; i <= 20; i++) {
