@@ -35,8 +35,9 @@ export function reconcileIntent(model: Extraction, local: Extraction, masked: st
   if (local.intent === "abuse" || local.intent === "off_topic" || local.intent === "refund_or_discount") return local;
   if (local.intent === "want_prepaid") return local;
   if (local.intent === "provide_address" && (local.line1 || local.landmark || local.pincode || local.city)) return local;
-  if (model.intent === "abuse" && words.complaint.test(words.normalize(masked))
-      && local.intent === "provide_slot") return local;
+  // A complaint can sound harsh to a model. Require a local insult or
+  // threat before closing, and preserve a request made alongside it.
+  if (model.intent === "abuse" || words.abuse.test(words.normalize(masked))) return local;
   return model;
 }
 
@@ -52,15 +53,12 @@ export function extractKeywords(
     ({ intent, language, ...fields, usage: KEYWORD_USAGE });
 
   if (isExplicitStop(raw)) return result("stop");
-  if (words.abuse.test(text)) return result("abuse");
   if (isBargaining(raw)) return result("refund_or_discount");
   const question = isQuestion(raw);
   if (offTopic(text, question)) return result("off_topic");
 
-  // In Roman Hindi, "sun" with a verb auxiliary means listen. It cannot
-  // switch a return prompt to a Sunday booking. Retain any real date.
-  const dayText = ctx.phase === "confirm_rto"
-    ? raw.replace(/\bsun(?=\s+(?:rah[aiye]+|rh[aiye]+|lo|lena|liye|liya)\b)/gi, "") : raw;
+  // In Roman Hindi, "sun" with a verb auxiliary means listen, not Sunday.
+  const dayText = raw.replace(/\bsun(?=\s+(?:rah[aiye]+|rh[aiye]+|lo|lena|liye|liya)\b)/gi, "");
   const schedule = { ...parseDayWord(dayText), slot: parseTimeSlot(raw) };
   const scheduled = hasSchedule(schedule);
   if (isCancelWithdrawal(raw, ctx.phase) || isDeclinePrepaid(raw)) {
@@ -80,7 +78,9 @@ export function extractKeywords(
   });
   const addressDetail = address.city || address.pincode || address.landmark || (address.line1 && (!scheduled || collecting));
   const payment = words.prepaid.test(text);
-  if (words.complaint.test(text) && !scheduled && !payment && !addressDetail) return result("abuse");
+  if (words.abuse.test(text) && !scheduled && !payment && !addressDetail && !words.redelivery.test(text)) {
+    return result("abuse");
+  }
 
   const yes = allowConfirmation && words.affirmative.test(text) && !question;
   const no = words.isNegative(text) && !question;

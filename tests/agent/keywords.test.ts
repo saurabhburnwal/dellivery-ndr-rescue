@@ -94,6 +94,15 @@ describe("keywords: extractKeywords", () => {
 });
 
 describe("informal multilingual requests", () => {
+  it.each(["call me after 2 hours", "२ घंटे बाद फोन कीजिए", "2 மணி நேரம் கழித்து அழைக்கவும்", "೨ ಗಂಟೆಗಳ ನಂತರ ಕರೆ ಮಾಡಿ"])(
+    "keeps callback durations out of the delivery schedule — %s", text => {
+      const result = extractKeywords(text, baseCtx);
+      expect(result.slot).toBeUndefined();
+      expect(result.dayOffset).toBeUndefined();
+      expect(result.weekday).toBeUndefined();
+    },
+  );
+
   it.each([
     ["tmrw before noon", 1, "morning"],
     ["day after around lunch", 2, "afternoon"],

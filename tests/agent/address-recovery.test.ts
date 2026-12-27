@@ -56,7 +56,16 @@ for (const model of [false, true]) {
   for (const { lang, line, marker, landmark, yes, callback, options, keep, day } of cases) {
     describe(`${lang} address recovery with ${model ? "model" : "keywords"}`, () => {
       const full = `${line}, ${marker}, 500001`;
-      const expected = { type: "address", line1: line, landmark, city: "Hyderabad", pincode: "500021" };
+      const expected = { type: "address", line1: "Flat 17 " + line, landmark, city: "Hyderabad", pincode: "500021" };
+
+      async function supplyHouse(c: ReturnType<typeof chat>, text: string, fields?: Partial<Extraction>) {
+        const incomplete = await c.turn(text, fields);
+        expect(incomplete.state.collected).toMatchObject({ line1: line, landmark, pincode: "500021" });
+        expect(incomplete.state.phase).toBe("collect_address");
+        expect(incomplete.state.pending).toBeUndefined();
+        expect(incomplete.actions).toEqual([]);
+        return c.turn("Flat 17");
+      }
 
       it("offers two choices once, hands off on the third failure and then stays silent", async () => {
         const c = chat(lang, model);
@@ -96,7 +105,7 @@ for (const model of [false, true]) {
         const rejected = await c.turn(full, { intent: "provide_address", landmark: marker });
         expect(rejected.actions).toEqual([]);
         expect(rejected.state.collected).toEqual({ line1: line, landmark });
-        const read = await c.turn("500021", { pincode: "500001", line1: "500021" });
+        const read = await supplyHouse(c, "500021", { pincode: "500001", line1: "500021" });
         expect(read.actions).toEqual([]);
         expect(read.state.phase).toBe("confirm_address");
         expect(read.state.pending).toEqual(expected);
@@ -113,7 +122,7 @@ for (const model of [false, true]) {
           expect(result.actions).toEqual([]);
           expect(result.state.phase).toBe("collect_address");
         }
-        const read = await c.turn("500021");
+        const read = await supplyHouse(c, "500021");
         expect(read.actions).toEqual([]);
         expect(read.state.pending).toEqual(expected);
         expect((await c.turn("500001")).replies[0]).toContain("500001");
@@ -132,7 +141,7 @@ for (const model of [false, true]) {
 
       it("drops a pending edit when the customer opts to use the original address", async () => {
         const c = chat(lang, model);
-        const read = await c.turn(`${line}, ${marker}, 500021`);
+        const read = await supplyHouse(c, `${line}, ${marker}, 500021`);
         expect(read.actions).toEqual([]);
         expect(read.state.pending).toEqual(expected);
         const keepOld = await c.turn(keep[0]);
@@ -155,9 +164,13 @@ describe("street and landmark boundaries", () => {
     "೧ನೇ ಮೇನ್", "2ನೇ ಕ್ರಾಸ್", "4ನೇ ಬ್ಲಾಕ್", "ಸೆಕ್ಟರ್ 5", "ಪ್ಲಾಟ್ 12", "ಮನೆ ನಂ 5-9-22", "ವಾರ್ಡ್ 7",
   ])("keeps the complete line before a postposition without commas — %s", async line => {
     const c = chat("hinglish", false);
-    const read = await c.turn(`${line} Udupi grand ke paas 500021`);
+    const result = await c.turn(`${line} Udupi grand ke paas 500021`);
+    expect(result.state.collected).toMatchObject({ line1: line, landmark: "Udupi grand", pincode: "500021" });
+    const complete = /^(plot|H\.No|door|प्लॉट|मकान|கதவு|ಪ್ಲಾಟ್|ಮನೆ)/u.test(line);
+    expect(result.state.phase).toBe(complete ? "confirm_address" : "collect_address");
+    const read = complete ? result : await c.turn("17");
     expect(read.actions).toEqual([]);
-    expect(read.state.pending).toMatchObject({ line1: line, landmark: "Udupi grand", pincode: "500021" });
+    expect(read.state.pending).toMatchObject({ line1: complete ? line : "17 " + line, landmark: "Udupi grand", pincode: "500021" });
   });
 
   it("keeps an independently supplied landmark intact after a rejected PIN", async () => {
@@ -165,15 +178,18 @@ describe("street and landmark boundaries", () => {
     await c.turn("2nd Cross, 500001");
     const marker = await c.turn("Lake View Hotel ke paas");
     expect(marker.state.collected).toEqual({ line1: "2nd Cross", landmark: "Lake View Hotel" });
-    const read = await c.turn("500021");
-    expect(read.state.pending).toMatchObject({ line1: "2nd Cross", landmark: "Lake View Hotel", pincode: "500021" });
+    expect((await c.turn("500021")).state.pending).toBeUndefined();
+    const read = await c.turn("17");
+    expect(read.state.pending).toMatchObject({ line1: "17 2nd Cross", landmark: "Lake View Hotel", pincode: "500021" });
     expect(read.actions).toEqual([]);
   });
 
   it("does not substitute a model-selected sector number for the PIN", async () => {
     const c = chat("en", true);
     const read = await c.turn("sector 5, near Museum, 500021", { intent: "provide_address", pincode: "5" });
-    expect(read.state.pending).toMatchObject({ line1: "sector 5", landmark: "Museum", pincode: "500021" });
+    expect(read.state.collected).toEqual({ line1: "sector 5", landmark: "Museum", pincode: "500021" });
+    expect(read.state.pending).toBeUndefined();
+    expect((await c.turn("17")).state.pending).toMatchObject({ line1: "17 sector 5", landmark: "Museum", pincode: "500021" });
     expect(read.actions).toEqual([]);
     expect(c.checkPincode.mock.calls).toEqual([["500021"]]);
   });
@@ -181,7 +197,9 @@ describe("street and landmark boundaries", () => {
   it("keeps words like Park in the landmark after a complete street", async () => {
     const c = chat("hinglish", false);
     const read = await c.turn("2nd Cross, Park View Hotel ke paas, 500021");
-    expect(read.state.pending).toMatchObject({ line1: "2nd Cross", landmark: "Park View Hotel" });
+    expect(read.state.collected).toMatchObject({ line1: "2nd Cross", landmark: "Park View Hotel" });
+    expect(read.state.pending).toBeUndefined();
+    expect((await c.turn("17")).state.pending).toMatchObject({ line1: "17 2nd Cross", landmark: "Park View Hotel" });
   });
 
   it.each(["main aapko batata hu", "main abhi yahan hoon"])("does not mistake a pronoun for Main — %s", async text => {
@@ -202,9 +220,10 @@ describe("PIN retry accounting", () => {
     c.checkPincode.mockImplementationOnce(unavailable);
     expect((await c.turn("500021")).replies[0]).toMatch(/check/i);
     expect((await c.turn("500001")).replies[0]).toMatch(/call you back/i);
-    const read = await c.turn("500021");
+    expect((await c.turn("500021")).state.pending).toBeUndefined();
+    const read = await c.turn("17");
     expect(read.actions).toEqual([]);
-    expect(read.state.pending).toMatchObject({ line1: "1st Main", landmark: "Mall", pincode: "500021" });
+    expect(read.state.pending).toMatchObject({ line1: "17 1st Main", landmark: "Mall", pincode: "500021" });
   });
 
   it("counts malformed attempts locally and never submits them to the TMS", async () => {
@@ -217,7 +236,17 @@ describe("PIN retry accounting", () => {
     expect(c.checkPincode).not.toHaveBeenCalled();
   });
 
-  it.each(["500O01", "pin 5000O1", "500 021", "500-021"])("keeps a malformed PIN out of the street — %s", async text => {
+  it.each(["500 021", "500-021"])("checks a spaced PIN as six digits — %s", async text => {
+    const c = chat("en", false);
+    await c.turn("1st main, near Library, 500001");
+    const read = await c.turn(text);
+    expect(read.state.collected).toEqual({ line1: "1st main", landmark: "Library", pincode: "500021" });
+    expect(read.state.pending).toBeUndefined();
+    expect(c.checkPincode.mock.calls).toEqual([["500001"], ["500021"]]);
+    expect((await c.turn("17")).state.pending).toMatchObject({ line1: "17 1st main", landmark: "Library", pincode: "500021" });
+  });
+
+  it.each(["500O01", "pin 5000O1"])("keeps a malformed PIN out of the street — %s", async text => {
     const c = chat("en", false);
     await c.turn("1st main, near Library, 500001");
     const result = await c.turn(text);

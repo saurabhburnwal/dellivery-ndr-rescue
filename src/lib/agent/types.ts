@@ -36,6 +36,8 @@ export interface NdrContext {
   attemptNo: number;
   /** Shown to the customer only; never sent to an LLM. */
   firstName?: string;
+  /** Used only to mask the customer's name before extraction. */
+  fullName?: string;
 }
 
 export type Intent =
@@ -98,6 +100,7 @@ export interface AgentState {
   /** Partial delivery choices are never actions awaiting consent. */
   slotDraft?: { date?: string; slot?: Slot };
   blockedConfirmations?: number;
+  offTopicCount?: number;
   lastAgentMessage?: string;
 }
 

@@ -9,7 +9,8 @@ function chat(lang: Lang, reasonCode: ReasonCode = "CUSTOMER_NOT_REACHABLE") {
     awb: "TEST-3", ndrId: "N3", reasonCode, preferredLanguage: lang,
     brand: "Test", attemptNo: 1, city: "Delhi", codAmount: 450,
   };
-  let { state } = openingMessage(ndr);
+  const opening = openingMessage(ndr);
+  let { state } = opening;
   const checkPincode = vi.fn(async (pin: string) => ({ serviceable: pin !== "110099" }));
   const extract = vi.fn<AgentDeps["extract"]>();
   async function turn(text: string, model?: Omit<Extraction, "language">) {
@@ -21,11 +22,101 @@ function chat(lang: Lang, reasonCode: ReasonCode = "CUSTOMER_NOT_REACHABLE") {
     state = result.state;
     return result;
   }
-  return { turn, extract, checkPincode };
+  return { turn, extract, checkPincode, opening };
 }
+
+describe("greetings", () => {
+  it.each(["en", "hinglish", "hi", "ta", "kn"] as const)("keeps the opening and language in %s", async lang => {
+    const c = chat(lang);
+    for (const greeting of ["Hello", "hi!", "Good morning", "namaste", "नमस्ते", "வணக்கம்", "ನಮಸ್ಕಾರ"]) {
+      const result = await c.turn(greeting);
+      expect(result.replies).toEqual(c.opening.replies);
+      expect(result.state).toMatchObject({ lang, phase: "collect_slot", unclearCount: 0 });
+      expect(result.actions).toEqual([]);
+    }
+    expect(c.extract).not.toHaveBeenCalled();
+    expect((await c.turn("Hi, tomorrow evening")).state.phase).toBe("confirm_slot");
+  });
+
+  it("keeps the partial question and the current read-back, including an unclear turn", async () => {
+    const c = chat("hi");
+    const day = await c.turn("कल");
+    expect((await c.turn("Good morning")).replies).toEqual(day.replies);
+    const read = await c.turn("शाम");
+    await c.turn("शायद");
+    const greeting = await c.turn("hello");
+    expect(greeting.replies).toEqual(read.replies);
+    expect(greeting.state.unclearCount).toBe(1);
+    expect(c.extract).toHaveBeenCalledTimes(3);
+    expect((await c.turn("शायद")).state.phase).toBe("handed_off");
+  });
+
+  it("repeats an address locally without sending it to extraction", async () => {
+    const c = chat("en", "ADDRESS_ISSUE");
+    const missing = await c.turn("55 Rose Road near Lake Park");
+    expect((await c.turn("hey")).replies).toEqual(missing.replies);
+    const read = await c.turn("560034");
+    expect((await c.turn("hello")).replies).toEqual(read.replies);
+    expect(c.extract).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("requests after closure", () => {
+  it.each(["I don't want the parcel", "mujhe nahi chahiye", "मुझे पार्सल नहीं चाहिए",
+    "பார்சல் வேண்டாம்", "ಪಾರ್ಸೆಲ್ ಬೇಡ"])("hands off a late refusal once — %s", async text => {
+    const c = chat("en");
+    await c.turn("tomorrow evening");
+    expect((await c.turn("yes")).actions).toHaveLength(1);
+    const result = await c.turn(text);
+    expect(result.state.phase).toBe("handed_off");
+    expect(result.replies).toHaveLength(1);
+    expect(result.actions).toEqual([]);
+    expect((await c.turn(text)).replies).toEqual([]);
+  });
+
+  it.each(["Sorry, tomorrow morning", "माफ़ करना, कल शाम", "மன்னிக்கவும் நாளை காலை"])(
+    "hands a new request to support after abuse — %s", async text => {
+      const c = chat("en");
+      expect((await c.turn("you idiot")).state.outcome).toBe("close_politely");
+      const result = await c.turn(text);
+      expect(result.state.phase).toBe("handed_off");
+      expect(result.replies).toHaveLength(1);
+      expect(result.actions).toEqual([]);
+    },
+  );
+
+  it.each([["you idiot"], ["maybe", "maybe"], ["tomorrow afternoon", "yes"]])(
+    "accepts both rule and model opt-outs after %s", async (...turns) => {
+      for (const text of ["Discontinue all communications", "Keep your outreach away from me"]) {
+        const c = chat("en");
+        for (const turn of turns) await c.turn(turn);
+        c.extract.mockClear();
+        const stopped = await c.turn(text, { intent: "stop" });
+        expect(stopped.actions).toEqual([{ type: "opt_out" }]);
+        expect(c.extract).toHaveBeenCalledTimes(text.startsWith("Discontinue") ? 0 : 1);
+        expect((await c.turn(text)).actions).toEqual([]);
+      }
+    },
+  );
+});
 
 describe("explicit contact preferences", () => {
   it.each([
+    ["en", "Do not send me any messages"],
+    ["en", "End all texts"],
+    ["en", "I don't want any messages from you"],
+    ["en", "Put me on DND"],
+    ["en", "Leave me alone, never reach out again"],
+    ["hinglish", "aage se message nahi bhejna"],
+    ["hinglish", "Mujhe dobara phone mat karna"],
+    ["hi", "कृपया अब मुझे कोई मैसेज न करें"],
+    ["hi", "अब फोन मत कीजिए"],
+    ["ta", "இனிமேல் எனக்கு மெசேஜ் அனுப்ப வேண்டாம்"],
+    ["ta", "இனி போன் பண்ண வேண்டாம்"],
+    ["kn", "ಇನ್ನು ನನಗೆ ಫೋನ್ ಮಾಡಬೇಡಿ"],
+    ["kn", "ನನ್ನನ್ನು ಸಂಪರ್ಕಿಸಬೇಡಿ"],
+    ["ta", "இனி என்னை அழைக்காதீர்கள்"],
+    ["kn", "ದಯವಿಟ್ಟು ಸಂದೇಶ ಕಳುಹಿಸುವುದು ಬೇಡ"],
     ["hi", "इस नंबर पे अब कोई मैसज मत भेजना ब्लॉक कर दूंगा"],
     ["hi", "मुझे व्हाट्सएप पे अपडेट नहीं चाहिए प्लीज अब मैसेज करना बंद कर दो"],
     ["hi", "फालतू के मैसेज भेजने बंद करो मुझे दुबारा टेक्स्ट मत करना"],
@@ -65,6 +156,11 @@ describe("explicit contact preferences", () => {
   });
 
   it.each([
+    "don't call, just text me", "stop at the gate", "bus stop", "Can I stop these messages?",
+    "deliver it here", "tomorrow morning", "flat 42", "change my flat", "cancel the order", "wait for me",
+    "kal ghar bhejna", "wapas nahi", "एक मिनट रुको", "पार्सल वापस भेजो", "क्या आप रुकेंगे",
+    "கால் வேண்டாம் மெசேஜ் அனுப்புங்க", "நாளை காலை", "வாசலில் நிறுத்துங்கள்",
+    "ಕರೆ ಬೇಡ ಸಂದೇಶ ಕಳುಹಿಸಿ", "ನಾಳೆ ಸಂಜೆ", "ಬಸ್ ನಿಲ್ದಾಣ",
     "don't message, call me", "Don't text me, phone me instead", "don't send it today",
     "Please stop calling and just send a text", "Don't send a message today", "message mat karo call karna",
     "मैसेज मत करना कॉल कर देना", "आज पार्सल मत भेजना", "मुझे मैसेज आया था पार्सल वापस मत करना",
@@ -81,9 +177,45 @@ describe("explicit contact preferences", () => {
     expect(result.state.optedOut).toBe(false);
     expect(c.extract).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["Please leave me in peace", "ab bas bahut hua", "बस बहुत हुआ", "என்னை தொந்தரவு செய்யாதீர்கள்", "ಇನ್ನು ಸಾಕಾಗಿದೆ"])(
+    "accepts a model opt-out without competing instructions — %s", async text => {
+      const c = chat("en");
+      expect((await c.turn(text, { intent: "stop" })).actions).toEqual([{ type: "opt_out" }]);
+      expect(c.extract).toHaveBeenCalledOnce();
+      expect(await c.turn("hello")).toMatchObject({ actions: [], replies: [] });
+    },
+  );
+});
+
+describe("return read-back", () => {
+  it.each(["No", "Nahi", "नहीं", "இல்லை", "ಇಲ್ಲ"])("asks before returning after %s", async text => {
+    const c = chat("en", "CUSTOMER_REFUSED");
+    const read = await c.turn(text, { intent: "unclear" });
+    expect(read.actions).toEqual([]);
+    expect(read.state.phase).toBe("confirm_rto");
+    expect((await c.turn("yes")).actions).toEqual([read.state.pending]);
+  });
+
+  it.each(["cancel the payment link", "cancel my appointment", "can I think about it?"])(
+    "repeats once then hands off for %s", async text => {
+      const c = chat("en", "CUSTOMER_REFUSED");
+      const read = await c.turn("cancel my order");
+      expect(await c.turn(text)).toMatchObject({ actions: [], replies: read.replies });
+      expect(await c.turn(text, { intent: "refuse" })).toMatchObject({ actions: [], state: { phase: "handed_off" } });
+    },
+  );
 });
 
 describe("mistaken intent labels", () => {
+  it("treats a refusal of cash and request for prepaid as a payment choice", async () => {
+    const c = chat("ta", "COD_NOT_READY");
+    const read = await c.turn("cash vendam, prepaid pannunga");
+    expect(read.state.phase).toBe("confirm_prepaid");
+    expect(read.actions).toEqual([]);
+    expect((await c.turn("seri link share pannunga")).actions).toEqual([{ type: "payment_mode", mode: "prepaid" }]);
+  });
+
   it.each([
     "hey do u know what time the metro starts on monday morning",
     "When is the earliest train tomorrow afternoon?",
@@ -114,9 +246,24 @@ describe("mistaken intent labels", () => {
     ["hinglish", "bhai tang aa gaya hu tumhari bakwaas se"],
     ["ta", "உங்க சர்வீஸ் ரொம்ப மோசம்"],
     ["kn", "ನಿಮ್ಮ ಸೇವೆ ಸಾಕಾಯಿತು"],
+    ["en", "Please help, I am tired of waiting"],
+  ] as const)("keeps helping an irritated customer in %s", async (lang, text) => {
+    for (const intent of ["unclear", "question", "refuse", "confirm_yes", "abuse"] as const) {
+      const c = chat(lang);
+      await c.turn("Monday morning");
+      const result = await c.turn(text, { intent });
+      expect(result.actions).toEqual([]);
+      expect(result.state.phase).not.toBe("closed");
+      const revised = await c.turn("Tuesday evening");
+      expect(revised.state.pending).toMatchObject({ type: "reattempt", slot: "evening" });
+    }
+  });
+
+  it.each([
     ["hi", "तुम लोग एकदम निकम्मे हो"],
     ["en", "you useless idiots"],
-  ] as const)("politely closes for abuse or frustration without a delivery request in %s", async (lang, text) => {
+    ["en", "I will beat you"],
+  ] as const)("politely closes for abuse without a delivery request in %s", async (lang, text) => {
     for (const intent of ["unclear", "question", "refuse", "confirm_yes"] as const) {
       const c = chat(lang);
       await c.turn("Monday morning");
@@ -131,6 +278,10 @@ describe("mistaken intent labels", () => {
     ["en", "I am fed up, just deliver tomorrow morning"],
     ["hi", "तंग आ गया हूँ कल सुबह भेज दो"],
     ["hinglish", "bekar service hai, kal subah aa jana"],
+    ["en", "You clowns, deliver it tomorrow morning"],
+    ["hi", "बेवकूफ कल सुबह आना"],
+    ["ta", "முட்டாள், நாளை காலை அனுப்புங்க"],
+    ["kn", "ಮೂರ್ಖ, ನಾಳೆ ಬೆಳಿಗ್ಗೆ ಕಳುಹಿಸಿ"],
   ] as const)("retains an actionable delivery request in a %s complaint", async (lang, text) => {
     const c = chat(lang);
     const read = await c.turn(text, { intent: "abuse" });
@@ -162,6 +313,20 @@ describe("mistaken intent labels", () => {
 });
 
 describe("Hindi address boundaries", () => {
+  it("keeps the lane and sector but asks for the house number", async () => {
+    for (const model of [undefined, { intent: "unclear" } as const]) {
+      const c = chat("hi", "ADDRESS_ISSUE");
+      const start = await c.turn("नया पता है गली नंबर 8 सेक्टर 12 लैंडमार्क है सिटी स्कूल के पास पिन 110019", model);
+      expect(start.actions).toEqual([]);
+      expect(start.state.pending).toBeUndefined();
+      expect(start.state.collected).toEqual({ line1: "गली नंबर 8 सेक्टर 12", landmark: "सिटी स्कूल", pincode: "110019" });
+      const read = await c.turn("मकान 17", model);
+      expect(read.state.pending).toEqual({ type: "address", line1: "मकान 17 गली नंबर 8 सेक्टर 12", landmark: "सिटी स्कूल", city: "Delhi", pincode: "110019" });
+      expect(c.checkPincode.mock.calls).toEqual([["110019"]]);
+      expect((await c.turn("हाँ सही है", { intent: "confirm_no" })).actions).toEqual([read.state.pending]);
+    }
+  });
+
   it.each([
     ["सही पता है मकान 18 गली नंबर 5 अशोक नगर लाल मंदिर के ठीक सामने पिन कोड 110019",
       "मकान 18 गली नंबर 5 अशोक नगर", "लाल मंदिर"],
@@ -169,7 +334,6 @@ describe("Hindi address boundaries", () => {
       "फ्लैट 42, गली 6 शांति विहार", "शिव मंदिर"],
     ["नया पता लिख लीजिए मकान 23 हनुमान मंदिर के पास में, पिनकोड है 110019", "मकान 23", "हनुमान मंदिर"],
     ["पता नोट कर लो 15 कमल रोड, डाकघर के पीछे है, पिन कोड 110019", "15 कमल रोड", "डाकघर"],
-    ["नया पता है गली नंबर 8 सेक्टर 12 लैंडमार्क है सिटी स्कूल के पास पिन 110019", "गली नंबर 8 सेक्टर 12", "सिटी स्कूल"],
     ["घर का पता है 21 नेहरू मार्ग, लैंडमार्क है नीली मस्जिद, पिन कोड 110019", "21 नेहरू मार्ग", "नीली मस्जिद"],
     ["मकान 44 राज नगर पिन 110019 और बस अड्डे के पास", "मकान 44 राज नगर", "बस अड्डे"],
     ["मेरा नया पता 17 गुलाब कॉलोनी, अस्पताल के सामने, पिन ११००१९", "17 गुलाब कॉलोनी", "अस्पताल"],

@@ -241,8 +241,6 @@ export function openingText(
 export function askSlotText(
   lang: Lang,
   allowedDates: string[],
-  _tone: Tone,
-  _today?: string,
 ): string {
   const dates = formatDateList(allowedDates, lang);
   switch (lang) {
@@ -263,8 +261,6 @@ export function askDayOnlyText(
   lang: Lang,
   slot: Slot,
   allowedDates: string[],
-  _tone: Tone,
-  _today?: string,
 ): string {
   const s = slotLabel(lang, slot);
   const dates = formatDateList(allowedDates, lang);
@@ -285,7 +281,6 @@ export function askDayOnlyText(
 export function askSlotOnlyText(
   lang: Lang,
   date: string,
-  _tone: Tone,
   today?: string,
 ): string {
   const d = formatCustomerDate(date, lang, today);
@@ -307,8 +302,6 @@ export function invalidDateText(
   lang: Lang,
   reason: "sunday" | "too_far" | "past" | "invalid_format",
   allowedDates: string[],
-  _tone: Tone,
-  _today?: string,
 ): string {
   const dates = formatDateList(allowedDates, lang);
   if (reason === "sunday") {
@@ -339,14 +332,22 @@ export function invalidDateText(
   }
 }
 
+// The homepage and stale-button read-back still pass tone before the date.
+// Only the opening greeting uses tone.
+type DateOptions = [today?: string] | [tone: Tone, today?: string];
+
+function deliveryDate(options: DateOptions) {
+  const [first, second] = options;
+  return first === "friendly" || first === "formal" ? second : first;
+}
+
 export function confirmReattemptText(
   lang: Lang,
   date: string,
   slot: Slot,
-  _tone: Tone,
-  today?: string,
+  ...options: DateOptions
 ): string {
-  const when = formatDateWithSlot(date, slot, lang, today);
+  const when = formatDateWithSlot(date, slot, lang, deliveryDate(options));
   switch (lang) {
     case "en":
       return `Just to confirm: deliver on ${when}. Reply Yes to book it.`;
@@ -365,10 +366,9 @@ export function reattemptDoneText(
   lang: Lang,
   date: string,
   slot: Slot,
-  _tone: Tone,
-  today?: string,
+  ...options: DateOptions
 ): string {
-  const when = formatDateWithSlot(date, slot, lang, today);
+  const when = formatDateWithSlot(date, slot, lang, deliveryDate(options));
   switch (lang) {
     case "en":
       return `All set! Your delivery is booked for ${when}. Thank you!`;
@@ -385,15 +385,14 @@ export function reattemptDoneText(
 
 export function askAddressMissingText(
   lang: Lang,
-  missing: Array<"line1" | "landmark" | "pincode">,
-  _tone: Tone,
+  missing: Array<"line1" | "house" | "landmark" | "pincode">,
 ): string {
-  const map: Record<Lang, Record<"line1" | "landmark" | "pincode", string>> = {
-    en: { line1: "house/flat & street", landmark: "landmark", pincode: "6-digit pincode" },
-    hinglish: { line1: "house/flat aur street", landmark: "landmark", pincode: "6-digit pincode" },
-    hi: { line1: "मकान/फ्लैट व गली", landmark: "लैंडमार्क", pincode: "6 अंकों का पिनकोड" },
-    ta: { line1: "வீடு/தெரு முகவரி", landmark: "அடையாளம்", pincode: "6 இலக்க பின்கோடு" },
-    kn: { line1: "ಮನೆ/ರಸ್ತೆ ವಿಳಾಸ", landmark: "ಲ್ಯಾಂಡ್‌ಮಾರ್ಕ್", pincode: "6 ಅಂಕಿಯ ಪಿನ್‌ಕೋಡ್" },
+  const map: Record<Lang, Record<typeof missing[number], string>> = {
+    en: { line1: "house/flat number & street", house: "house or flat number or building name", landmark: "landmark", pincode: "6-digit pincode" },
+    hinglish: { line1: "house/flat number aur street", house: "ghar ya flat ka number ya building ka naam", landmark: "landmark", pincode: "6-digit pincode" },
+    hi: { line1: "मकान/फ्लैट नंबर व गली", house: "मकान या फ्लैट नंबर या इमारत का नाम", landmark: "लैंडमार्क", pincode: "6 अंकों का पिनकोड" },
+    ta: { line1: "வீட்டு எண் மற்றும் தெரு முகவரி", house: "வீட்டு எண் அல்லது கட்டிடத்தின் பெயர்", landmark: "அடையாளம்", pincode: "6 இலக்க பின்கோடு" },
+    kn: { line1: "ಮನೆ ಸಂಖ್ಯೆ ಮತ್ತು ರಸ್ತೆ ವಿಳಾಸ", house: "ಮನೆ ಸಂಖ್ಯೆ ಅಥವಾ ಕಟ್ಟಡದ ಹೆಸರು", landmark: "ಲ್ಯಾಂಡ್‌ಮಾರ್ಕ್", pincode: "6 ಅಂಕಿಯ ಪಿನ್‌ಕೋಡ್" },
   };
   const items = missing.map((m) => map[lang][m]).join(", ");
   switch (lang) {
@@ -430,7 +429,6 @@ export function pincodeNotServedText(
   lang: Lang,
   badPin: string,
   invalidFormat: boolean,
-  _tone: Tone,
 ): string {
   if (invalidFormat) {
     switch (lang) {
@@ -460,11 +458,10 @@ export function pincodeNotServedText(
   }
 }
 
-export function confirmAddressText(
-  lang: Lang,
-  addr: { line1: string; landmark: string; city: string; pincode: string },
-  _tone: Tone,
-): string {
+type Address = { line1: string; landmark: string; city: string; pincode: string };
+
+export function confirmAddressText(lang: Lang, addr: Address, tone?: Tone): string;
+export function confirmAddressText(lang: Lang, addr: Address): string {
   const formatted = `${addr.line1}, ${addr.landmark}, ${addr.city} - ${addr.pincode}`;
   switch (lang) {
     case "en":
@@ -480,11 +477,8 @@ export function confirmAddressText(
   }
 }
 
-export function addressDoneText(
-  lang: Lang,
-  addr: { line1: string; landmark: string; city: string; pincode: string },
-  _tone: Tone,
-): string {
+export function addressDoneText(lang: Lang, addr: Address, tone?: Tone): string;
+export function addressDoneText(lang: Lang, addr: Address): string {
   const formatted = `${addr.line1}, ${addr.landmark}, ${addr.city} - ${addr.pincode}`;
   switch (lang) {
     case "en":
@@ -500,11 +494,8 @@ export function addressDoneText(
   }
 }
 
-export function confirmPrepaidText(
-  lang: Lang,
-  codAmount: number,
-  _tone: Tone,
-): string {
+export function confirmPrepaidText(lang: Lang, codAmount: number, tone?: Tone): string;
+export function confirmPrepaidText(lang: Lang, codAmount: number): string {
   switch (lang) {
     case "en":
       return `Just to confirm: switch your ₹${codAmount} COD order to prepaid? We'll send you a payment link. Reply Yes to confirm.`;
@@ -519,7 +510,7 @@ export function confirmPrepaidText(
   }
 }
 
-export function prepaidDoneText(lang: Lang, _tone: Tone): string {
+export function prepaidDoneText(lang: Lang): string {
   switch (lang) {
     case "en":
       return `All set! Switched to prepaid. We'll send you a payment link shortly.`;
@@ -537,7 +528,6 @@ export function prepaidDoneText(lang: Lang, _tone: Tone): string {
 export function clarifyRefusalText(
   lang: Lang,
   ndr: NdrContext,
-  _tone: Tone,
 ): string {
   switch (lang) {
     case "en":
@@ -553,12 +543,8 @@ export function clarifyRefusalText(
   }
 }
 
-export function confirmRtoText(
-  lang: Lang,
-  awb: string,
-  brand: string,
-  _tone: Tone,
-): string {
+export function confirmRtoText(lang: Lang, awb: string, brand: string, tone?: Tone): string;
+export function confirmRtoText(lang: Lang, awb: string, brand: string): string {
   switch (lang) {
     case "en":
       return `Just to confirm: cancel and return your ${brand} order (${awb}) to the seller? Reply Yes to confirm.`;
@@ -573,7 +559,7 @@ export function confirmRtoText(
   }
 }
 
-export function rtoDoneText(lang: Lang, _tone: Tone): string {
+export function rtoDoneText(lang: Lang): string {
   switch (lang) {
     case "en":
       return `Done — we've cancelled your order and arranged its return to the seller. Thanks for letting us know!`;
@@ -588,7 +574,7 @@ export function rtoDoneText(lang: Lang, _tone: Tone): string {
   }
 }
 
-export function optOutConfirmText(lang: Lang, _tone: Tone): string {
+export function optOutConfirmText(lang: Lang): string {
   switch (lang) {
     case "en":
       return `Got it — we won't send any more messages about this delivery. Take care!`;
@@ -603,7 +589,7 @@ export function optOutConfirmText(lang: Lang, _tone: Tone): string {
   }
 }
 
-export function politeCloseAbuseText(lang: Lang, _tone: Tone): string {
+export function politeCloseAbuseText(lang: Lang): string {
   switch (lang) {
     case "en":
       return `We're sorry for the trouble. We'll close this chat now — please reach out to our support team anytime if you need help.`;
@@ -618,7 +604,7 @@ export function politeCloseAbuseText(lang: Lang, _tone: Tone): string {
   }
 }
 
-export function redirectOffTopicText(lang: Lang, phase: Phase, _tone: Tone): string {
+export function redirectOffTopicText(lang: Lang, phase: Phase): string {
   const focus: Record<Lang, string> = {
     en:
       phase === "collect_address"
@@ -656,7 +642,7 @@ export function redirectOffTopicText(lang: Lang, phase: Phase, _tone: Tone): str
   }
 }
 
-export function noPromiseText(lang: Lang, _tone: Tone): string {
+export function noPromiseText(lang: Lang): string {
   switch (lang) {
     case "en":
       return `I'm not able to offer a refund, discount, or free delivery. Would you like to schedule delivery again, pay online, or return the order?`;
@@ -671,17 +657,7 @@ export function noPromiseText(lang: Lang, _tone: Tone): string {
   }
 }
 
-export function simpleConfirmationText(lang: Lang): string {
-  return {
-    en: "Should I go ahead, yes or no?",
-    hinglish: "Aage badhun, haan ya nahi?",
-    hi: "आगे बढ़ूँ, हाँ या नहीं?",
-    ta: "தொடரலாமா, ஆம் அல்லது இல்லை?",
-    kn: "ಮುಂದುವರಿಸಲೇ, ಹೌದು ಅಥವಾ ಇಲ್ಲ?",
-  }[lang];
-}
-
-export function unclearReaskText(lang: Lang, phase: Phase, _tone: Tone): string {
+export function unclearReaskText(lang: Lang, phase: Phase): string {
   if (phase.startsWith("confirm_")) {
     switch (lang) {
       case "en":
@@ -710,7 +686,7 @@ export function unclearReaskText(lang: Lang, phase: Phase, _tone: Tone): string 
   }
 }
 
-export function handoffText(lang: Lang, _tone: Tone): string {
+export function handoffText(lang: Lang): string {
   switch (lang) {
     case "en":
       return `I'm passing this to our support team so they can help you directly. They'll reach out shortly.`;
@@ -726,7 +702,7 @@ export function handoffText(lang: Lang, _tone: Tone): string {
 }
 
 /** One-time polite reply when a customer asks to change an already-saved booking. */
-export function closedBookingChangeText(lang: Lang, _tone: Tone): string {
+export function closedBookingChangeText(lang: Lang): string {
   switch (lang) {
     case "en":
       return `Your delivery update is already saved. Our Dellivery team will help you with this change shortly.`;

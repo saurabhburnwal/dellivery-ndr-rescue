@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { agentStep, openingMessage } from "@/lib/agent/machine";
 import { extractKeywords } from "@/lib/agent/keywords";
+import { scheduleMentions } from "@/lib/agent/policy";
 import type { AgentDeps, Extraction, NdrContext, ReasonCode } from "@/lib/agent/types";
 
 const now = new Date("2027-02-01T11:00:00+05:30"); // Monday
@@ -26,6 +27,43 @@ function chat(reasonCode: ReasonCode = "FUTURE_DELIVERY_REQUESTED") {
 }
 
 describe("consent for a specific read-back", () => {
+  it.each(["call me after 2 hours", "2 ghante baad call karna", "दो घंटे बाद कॉल करिए",
+    "இரண்டு மணி நேரம் கழித்து அழைக்கவும்", "ಎರಡು ಗಂಟೆ ನಂತರ ಕರೆ ಮಾಡಿ"])(
+    "hands a callback to a person even if the model infers a date — %s", async text => {
+      const { turn } = chat();
+      await turn("tomorrow morning");
+      const result = await turn(text, { language: "en", intent: "provide_slot", weekday: "sunday" });
+      expect(result.state.phase).toBe("handed_off");
+      expect(result.actions).toEqual([]);
+      expect(result.replies[0]).not.toMatch(/Sunday/i);
+    },
+  );
+
+  it("does not count a duration as a delivery time or day", () => {
+    expect(scheduleMentions("after 2 hours")).toMatchObject({ days: [], slots: [] });
+  });
+
+  it.each([
+    "Yes, I am unavailable tomorrow evening", "Yes I am not free", "Yes, busy then", "I won't be home",
+    "haan ghar pe nahi rahunga", "हाँ कल मैं घर पर नहीं हूँ", "சரி வீட்டில் இருக்க மாட்டேன்", "ಹೌದು ನಾಳೆ ಇರಲ್ಲ",
+  ])("rejects the slot despite a model yes — %s", async text => {
+    const { turn } = chat();
+    await turn("tomorrow evening");
+    const rejected = await turn(text, forcedYes);
+    expect(rejected.state.phase).toBe("collect_slot");
+    expect(rejected.state.pending).toBeUndefined();
+    expect(rejected.actions).toEqual([]);
+    expect((await turn("yes")).actions).toEqual([]);
+  });
+
+  it("reads back a specific alternative after a conflict", async () => {
+    const { turn } = chat();
+    await turn("tomorrow evening");
+    const changed = await turn("Busy tomorrow evening, come Wednesday morning");
+    expect(changed.actions).toEqual([]);
+    expect(changed.state.pending).toMatchObject({ date: "2027-02-03", slot: "morning" });
+  });
+
   it.each([
     "yes evening day after is perfect", "haan shaam wala final", "yes Wednesday",
     "ok at 6 pm", "हाँ परसों शाम को", "ஆமா மாலை", "ಹೌದು ಸಂಜೆ",
@@ -70,7 +108,7 @@ describe("consent for a specific read-back", () => {
     expect((await turn(text, forcedYes)).actions).toEqual([]);
   });
 
-  it("escalates after three blocked model confirmations without writing", async () => {
+  it("escalates after two unclear model confirmations without writing", async () => {
     const { turn } = chat();
     const read = await turn("Thursday at noon");
     const first = await turn("neat", forcedYes);
@@ -78,7 +116,7 @@ describe("consent for a specific read-back", () => {
     expect(first.actions).toEqual([]);
     const second = await turn("lovely", forcedYes);
     expect(second.replies).toHaveLength(1);
-    expect(second.replies[0]).toMatch(/yes or no\?$/i);
+    expect(second.state.phase).toBe("handed_off");
     expect(second.actions).toEqual([]);
     const third = await turn("brilliant", forcedYes);
     expect(third.state.phase).toBe("handed_off");
@@ -89,15 +127,51 @@ describe("consent for a specific read-back", () => {
   it("resets the count for a new plan, then allows an explicit yes", async () => {
     const { turn } = chat();
     await turn("Tuesday morning");
-    await turn("nice", forcedYes);
-    await turn("excellent", forcedYes);
+    expect((await turn("nice", forcedYes)).state.unclearCount).toBe(1);
     const revised = await turn("yes Wednesday", forcedYes);
     expect(revised.actions).toEqual([]);
-    expect(revised.state.blockedConfirmations).toBe(0);
+    expect(revised.state.unclearCount).toBe(0);
     const again = await turn("great", forcedYes);
     expect(again.replies).toEqual(revised.replies);
     expect((await turn("yes")).actions).toEqual([revised.state.pending]);
   });
+
+  it.each([
+    ["FUTURE_DELIVERY_REQUESTED", "tomorrow evening", "maybe", "I guess so"],
+    ["ADDRESS_ISSUE", "Flat 17 TTK Road near Library, 600001", "not sure", "शायद"],
+    ["COD_NOT_READY", "pay online", "ஒருவேளை", "தெரியல"],
+    ["CUSTOMER_REFUSED", "cancel", "ಬಹುಶಃ", "not sure"],
+  ] as const)("hands off at the second unclear read-back for %s", async (reason, request, a, b) => {
+    const { turn } = chat(reason);
+    const read = await turn(request);
+    expect(read.state.pending).toBeDefined();
+    const first = await turn(a);
+    expect(first.state.pending).toEqual(read.state.pending);
+    expect(first.actions).toEqual([]);
+    const second = await turn(b);
+    expect(second.state.phase).toBe("handed_off");
+    expect(second.actions).toEqual([]);
+  });
+
+  it("redirects twice, resets on a valid request, then hands off on a third aside", async () => {
+    const { turn } = chat();
+    for (const message of ["IPL score?", "मौसम कैसा है?", "tomorrow morning", "வானிலை?", "ಕ್ರಿಕೆಟ್ ಸ್ಕೋರ್?"]) {
+      const step = await turn(message);
+      expect(step.actions).toEqual([]);
+      expect(step.state.phase).not.toBe("handed_off");
+    }
+    const done = await turn("Who won the match?");
+    expect(done.state.phase).toBe("handed_off");
+    expect(done.actions).toEqual([]);
+  });
+
+  it.each(["Are there trains to Lucknow", "சாதம் எப்படி சமைப்பது"])(
+    "counts off-topic questions without question marks — %s", async text => {
+      const { turn } = chat();
+      for (const count of [1, 2]) expect((await turn(text)).state.offTopicCount).toBe(count);
+      expect((await turn(text)).state.phase).toBe("handed_off");
+    },
+  );
 
   it("replaces an old plan before taking consent to a different action", async () => {
     const { turn } = chat();
@@ -110,6 +184,14 @@ describe("consent for a specific read-back", () => {
 });
 
 describe("address edits", () => {
+  it.each(["yes Flat 73", "haan Spring Lane", "हाँ Flat 73, Spring Lane"])(
+    "accepts matching parts of the address — %s", async text => {
+      const { turn } = chat("ADDRESS_ISSUE");
+      const read = await turn("Flat 73, Spring Lane near Library, 600018");
+      expect((await turn(text)).actions).toEqual([read.state.pending]);
+    },
+  );
+
   it.each(["ok go ahead with the change", "right please update it", "bilkul save kar lo", "yes, pin 600018"])(
     "accepts approval of the checked address: %s", async text => {
       const { turn } = chat("ADDRESS_ISSUE");

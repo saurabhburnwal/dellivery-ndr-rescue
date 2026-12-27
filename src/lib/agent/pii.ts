@@ -1,23 +1,18 @@
-// PII masking: strips phone numbers, emails, house/flat numbers (all 5 scripts),
-// and customer/recipient names (including surnames) before text is sent to any LLM.
-// Explicitly preserves 6-digit Indian pincodes needed for serviceability checks.
+import * as words from "./lexicon";
+import type { AgentState } from "./types";
 
-const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
-
-// Indian phone numbers: parenthesized STD codes "(080) 2345 6789", hyphen/space landlines
-// "080-26-560071", contiguous trunk-0 numbers "08023456789"/"09876543210", mobiles with
-// +91/0091/91/0 prefix, and grouped 10-13 digit numbers. Digit-count check (10..13)
-// guarantees 5- or 6-digit pincodes and ISO dates are never touched.
-const PHONE_RE =
-  /\(\s*(?:\+?91|0)\d{1,4}\s*\)[\s.-]*\d{2,5}(?:[\s.-]*\d{2,6})+|(?<!\d)0\d{1,4}(?:[\s.-]+\d{2,6}){1,3}(?!\d)|(?<!\d)0[1-9]\d{9,10}(?!\d)|(?<!\d)(?:(?:\+91|0091|91)[\s.-]*|0[\s.-]*)?[6-9]\d(?:[\s.-]*\d){8}(?!\d)|(?:\+\d{1,3}[\s.-]*)?(?<!\d)\d{3,5}[\s.-]\d{5,7}(?!\d)/g;
+const EMAIL_RE = /[\p{L}\p{M}\p{N}._%+'-]+@[\p{L}\p{M}\p{N}.-]+\.[\p{L}\p{M}]{2,}/gu;
+// Count digits across country codes, STD codes, spaces and hyphens.
+// Six-digit PINs and dates stay available to the local parsers.
+const DATE_OR_PHONE = /\b20\d\d-\d\d-\d\d\b|(?<!\p{Nd})\+?\(?\p{Nd}(?:[().\s-]*\p{Nd}){9,12}(?!\p{Nd})|\p{Nd}{8,}/gu;
 
 // Single left-to-right regex for labeled (English/Hinglish/Hindi/Tamil/Kannada) and shorthand
 // house/flat/unit numbers so `houseOriginals` always preserves exact appearance order.
 const HOUSE_NUMBER = String.raw`[A-Za-z]?-?\p{Nd}{1,5}(?!\p{Nd})[A-Za-z]?(?:[/-][A-Za-z\p{Nd}]+)*`;
-const HOUSE_ANY_RE = new RegExp(
+export const houseNumber = new RegExp(
   [
     // English / Hinglish labeled (requires a number so "House no is missing" is untouched)
-    String.raw`\b(?:flat|house|h\.?\s*no\.?|apt\.?|apartment|door|room|plot|villa|bungalow|shop|office|unit|block|tower|quarter|makan|ghar)\s*(?:no\.?|number|#|:)?\s*${HOUSE_NUMBER}`,
+    String.raw`\b(?:flat|house|h\.?\s*no\.?|apt\.?|apartment|door|room|plot|villa|bungalow|shop|office|unit|kiosk|block|tower|quarter|makan|ghar)\s*(?:no\.?|number|#|:)?\s*(?:(?:is|hai|should be)\s+)?${HOUSE_NUMBER}`,
     // Hindi (Devanagari) labeled
     String.raw`(?:मकान|घर|फ्लैट|फ़्लैट|कमरा|प्लॉट|दरवाज़ा|दरवाजा|दुकान)\s*(?:नंबर|नम्बर|नं\.?|सं\.?|संख्या|#|:)?\s*${HOUSE_NUMBER}`,
     // Tamil labeled
@@ -28,7 +23,7 @@ const HOUSE_ANY_RE = new RegExp(
     String.raw`(?:#|\bno\.?\s*)\s*${HOUSE_NUMBER}`,
     String.raw`\b[A-Za-z]-\d{1,4}[A-Za-z]?\b`,
   ].join("|"),
-  "giu",
+  "iu",
 );
 
 // Words that may follow a name or "I am" capitalized at sentence start but are not surnames/names.
@@ -96,7 +91,7 @@ const CAP_NAME_INTRO_RE =
 const INDIC_NAME_INTRO_RE =
   /(मेरा\s+नाम\s+|என்\s+பெயர்\s+|ನನ್ನ\s+ಹೆಸರು\s+)([^\s,।.!?]{2,25}(?:\s+[^\s,।.!?]{2,25})?)/gu;
 
-const MASKED_TOKEN_RE = /\[(?:HOUSE|PHONE|EMAIL|NAME)\]/;
+const MASKED_TOKEN_RE = /\[(?:HOUSE|PHONE|EMAIL|NAME|PLACE|PIN)(?:_\d+)?\]/;
 
 export interface MaskPiiResult {
   masked: string;
@@ -109,15 +104,6 @@ export interface MaskPiiWithMapResult extends MaskPiiResult {
 
 function escapeRegExp(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function countDigits(s: string): number {
-  let c = 0;
-  for (let i = 0; i < s.length; i++) {
-    const code = s.charCodeAt(i);
-    if (code >= 48 && code <= 57) c++;
-  }
-  return c;
 }
 
 function filterNameSpan(rawSpan: string): { namePart: string; suffix: string } {
@@ -209,12 +195,8 @@ function maskKnownCustomerName(
   return masked;
 }
 
-/**
- * Mask PII in customer text before sending to any LLM.
- * Keeps 6-digit pincodes intact; masks emails, Indian phone/landline numbers,
- * house/flat numbers (all 5 scripts), introduced names, and known customer names + surnames.
- */
-export function maskPIIWithMap(
+// For local parsing only. The provider also needs the address mask below.
+export function prepareMessage(
   text: string,
   customerName?: string,
 ): MaskPiiWithMapResult {
@@ -222,37 +204,31 @@ export function maskPIIWithMap(
   const foundSet = new Set<string>();
   const houseOriginals: string[] = [];
 
-  // 1. Emails
   masked = masked.replace(EMAIL_RE, () => {
     foundSet.add("email");
     return "[EMAIL]";
   });
 
-  // 2. Phone & landline numbers (10..13 digits total so 5/6-digit pincodes survive)
-  masked = masked.replace(PHONE_RE, (match) => {
-    const digits = countDigits(match);
-    if (digits >= 10 && digits <= 13) {
-      foundSet.add("phone");
-      return "[PHONE]";
-    }
-    return match;
+  masked = masked.replace(DATE_OR_PHONE, value => {
+    if (/^20\d\d-\d\d-\d\d$/.test(value)) return value;
+    foundSet.add("phone");
+    return "[PHONE]";
   });
 
-  // 3. House / flat / shop numbers in strict left-to-right order
-  masked = masked.replace(HOUSE_ANY_RE, (match) => {
-    const digits = countDigits(match);
-    if (digits === 6 && /^\d{6}$/.test(match.trim())) {
-      return match;
-    }
+  masked = masked.replace(new RegExp(houseNumber, "giu"), (match) => {
     foundSet.add("house");
     houseOriginals.push(match);
-    return "[HOUSE]";
+    return houseOriginals.length === 1 ? "[HOUSE]" : "[HOUSE_" + houseOriginals.length + "]";
   });
 
-  // 4. Introduced names ("My name is Kavya Raman", "My name is Nisha Menon")
   masked = maskIntroducedNames(masked, foundSet);
 
-  // 5. Known customer name (plus any attached surname)
+  masked = masked.replace(/\b([a-z][a-z'-]{1,30})\s+(?=here\b|speaking\b)/gi, (full, name: string) => {
+    if (NON_NAME_WORDS.has(name.toLowerCase()) || words.receive.test(name) || words.dispatch.test(name)
+        || /^(?:it|me|am|im|not|right|come|leave|still|are|is|stay|waiting|stop)$/i.test(name)) return full;
+    foundSet.add("name");
+    return "[NAME] ";
+  });
   if (customerName) {
     masked = maskKnownCustomerName(masked, customerName, foundSet);
   }
@@ -262,6 +238,67 @@ export function maskPIIWithMap(
     found: [...foundSet],
     houseOriginals,
   };
+}
+
+// In address turns even an unfamiliar single word can be a landmark.
+// Leave the delivery vocabulary and the markers separating fields visible.
+const readable = [
+  words.affirmative, words.negative, words.negation, words.question, words.hedge, words.wait,
+  words.deliveryWords, words.parcel, words.recipient, words.dispatch, words.wish, words.receive,
+  words.redelivery, words.refuse, words.prepaid, words.link, words.cash, words.change, words.contact,
+  words.bargain, words.unrelated, words.otherSubjects, words.abuse,
+  words.landmarkBefore, words.landmarkAfter, words.addressWords, words.scheduleWords,
+  words.morning, words.afternoon, words.evening, ...words.days.map(([, pattern]) => pattern),
+  words.phrases(...words.weekdays.flat(), ...words.spokenHours.flatMap(([hours]) => hours)),
+  words.phrases(
+    "hi", "i", "my", "is", "it", "this", "that", "to", "the", "a", "an", "please", "pls", "want", "still", "come",
+    "at", "in", "by", "on", "from", "after", "before", "between", "and", "or", "around", "later", "days",
+    "am", "pm", "baje", "bje", "mani", "gante", "बजे", "மணி", "ಗಂಟೆ", "pin", "city", "no", "missing", "house",
+    "ke", "k", "paas", "pas", "hai", "ka", "ko", "se", "pe", "par", "do", "kar", "baad", "pehle", "aana",
+    "के", "पास", "सामने", "पीछे", "से", "को", "पर", "है", "कर", "दो", "लाओ", "पहले", "बाद", "पिन",
+    "அந்த", "இந்த", "பின்", "பிறகு", "முன்", "வேணும்", "ಪಿನ್", "ನಂತರ", "ಮೊದಲು",
+  ),
+];
+
+const tokens = /\[(?:HOUSE|PLACE|PIN|NAME|EMAIL|PHONE|AWB|ADDRESS)(?:_\d+)?\]|\b20\d\d-\d\d-\d\d\b|\p{Nd}{3}[ -]?\p{Nd}{3}(?!\p{Nd})|[\p{L}\p{M}\p{N}]+/gu;
+
+export function maskAddress(text: string, parts: AgentState["collected"] = {}, addressPhase = false) {
+  const { line1, landmark, city, pincode } = parts;
+  const sensitive = addressPhase || line1 || landmark || city || pincode || /\[HOUSE|\p{Nd}/u.test(text)
+    || words.addressWords.test(text) || words.unitWords.test(text) || words.streetEnd.test(text)
+    || words.landmarkBefore.test(text) || words.landmarkAfter.test(text);
+  const originals = new Map<string, string>();
+  const fieldWords = new Set([line1, landmark, city].join(" ").match(tokens));
+  let places = 0;
+  let pins = 0;
+  const masked = sensitive ? text.replace(tokens, (word, index: number) => {
+    if (word.startsWith("[") || /^20\d\d-\d\d-\d\d$/.test(word)) return word;
+    const pin = /^\p{Nd}{3}[ -]?\p{Nd}{3}$/u.test(word);
+    // A weekday can itself be a place name, as in "Sun Bakery".
+    if (!pin && !fieldWords.has(word)) {
+      if (readable.some(pattern => pattern.exec(word)?.[0] === word)) return word;
+      if (/^\p{Nd}{1,2}(?:[ap]m)?$/iu.test(word)) {
+        const before = text.slice(0, index);
+        const after = text.slice(index + word.length);
+        if (/[ap]m$/i.test(word) || /\b(?:at|by|after|before|around|between|and|in)\s*$|[:.]\d*$/i.test(before)
+            || /^(?:[:.]\d|\s*(?:[ap]m\b|baje|bje|mani|gante|बजे|மணி|ಗಂಟೆ|days?\b|दिन|நாள்|ದಿನ))/iu.test(after)) return word;
+      }
+    }
+    const token = pin ? "[PIN_" + ++pins + "]" : "[PLACE_" + ++places + "]";
+    originals.set(token, word);
+    return token;
+  }) : text;
+  // Only restore address fields, and only from this turn's map.
+  function restore(value?: string) {
+    return value?.replace(/\[(?:PLACE|PIN)_\d+\]/g, token => originals.get(token) ?? token);
+  }
+  return { masked, restore };
+}
+
+export function maskPIIWithMap(text: string, customerName?: string) {
+  const local = prepareMessage(text, customerName);
+  const { masked } = maskAddress(local.masked);
+  return { ...local, masked };
 }
 
 export function maskPII(text: string, customerName?: string): MaskPiiResult {
@@ -282,36 +319,16 @@ export function unmaskHouseNumbers(
   houseOriginals: string[],
 ): string | undefined {
   if (!text || houseOriginals.length === 0) return text;
-  let idx = 0;
-  return text.replace(/\[HOUSE\]/g, () => {
-    const orig = houseOriginals[idx] ?? houseOriginals[houseOriginals.length - 1];
-    idx++;
-    return orig;
-  });
+  return text.replace(/\[HOUSE(?:_(\d+))?\]/g, (token, id) => houseOriginals[Number(id ?? 1) - 1] ?? token);
 }
 
-/**
- * Restore [HOUSE] tokens across multiple address fields (line1, then landmark) using
- * one shared left-to-right cursor so "Flat 8, Mill Road, near Shop 52" maps each
- * placeholder back to its own original value.
- */
+// A landmark may occur before the house in the customer's message.
 export function unmaskHouseSequence(
   fields: { line1?: string; landmark?: string },
   houseOriginals: string[],
 ): { line1?: string; landmark?: string } {
-  if (houseOriginals.length === 0) return fields;
-  let idx = 0;
-  const restore = (value: string | undefined): string | undefined => {
-    if (!value) return value;
-    return value.replace(/\[HOUSE\]/g, () => {
-      if (idx >= houseOriginals.length) return "[HOUSE]";
-      const orig = houseOriginals[idx];
-      idx++;
-      return orig;
-    });
-  };
   return {
-    line1: restore(fields.line1),
-    landmark: restore(fields.landmark),
+    line1: unmaskHouseNumbers(fields.line1, houseOriginals),
+    landmark: unmaskHouseNumbers(fields.landmark, houseOriginals),
   };
 }

@@ -1,5 +1,6 @@
-import { keepsOriginalAddress, missingFields, reconcileAddress, cityForPincode } from "./address";
+import { keepsOriginalAddress, mergeStreet, missingFields, reconcileAddress, cityForPincode, withoutCitySuffix } from "./address";
 import {
+  canAcceptModelStop,
   checkExplicitConsent,
   isCancelWithdrawal,
   isClosedBookingChangeRequest,
@@ -7,8 +8,8 @@ import {
   isExplicitStop,
 } from "./consent";
 import { detectLanguage, extractKeywords, reconcileIntent } from "./keywords";
-import { callbackRequest, differentAddress, hasNegation, normalize, openingYes } from "./lexicon";
-import { maskPIIWithMap } from "./pii";
+import { callbackRequest, differentAddress, greetingOnly, hasNegation, normalize, openingYes, plainNo, slotConflict, streetEnd } from "./lexicon";
+import { maskAddress, prepareMessage } from "./pii";
 import {
   formatIstDate,
   getAllowedReattemptDates,
@@ -41,7 +42,6 @@ import {
   politeCloseAbuseText,
   prepaidDoneText,
   reattemptDoneText,
-  simpleConfirmationText,
   redirectOffTopicText,
   reminderText,
   rtoDoneText,
@@ -144,20 +144,19 @@ function outcomeForAction(type: TmsAction["type"]): Outcome {
 function doneTextForAction(
   action: TmsAction,
   lang: Lang,
-  tone: BrandConfig["tone"],
   today: string,
 ): string {
   switch (action.type) {
     case "reattempt":
-      return reattemptDoneText(lang, action.date, action.slot, tone, today);
+      return reattemptDoneText(lang, action.date, action.slot, today);
     case "address":
-      return addressDoneText(lang, action, tone);
+      return addressDoneText(lang, action);
     case "payment_mode":
-      return prepaidDoneText(lang, tone);
+      return prepaidDoneText(lang);
     case "rto":
-      return rtoDoneText(lang, tone);
+      return rtoDoneText(lang);
     case "opt_out":
-      return optOutConfirmText(lang, tone);
+      return optOutConfirmText(lang);
   }
 }
 
@@ -165,20 +164,19 @@ function readBackPendingText(
   pending: TmsAction,
   lang: Lang,
   ndr: NdrContext,
-  tone: BrandConfig["tone"],
   today: string,
 ): string {
   switch (pending.type) {
     case "reattempt":
-      return confirmReattemptText(lang, pending.date, pending.slot, tone, today);
+      return confirmReattemptText(lang, pending.date, pending.slot, today);
     case "address":
-      return confirmAddressText(lang, pending, tone);
+      return confirmAddressText(lang, pending);
     case "payment_mode":
-      return confirmPrepaidText(lang, ndr.codAmount, tone);
+      return confirmPrepaidText(lang, ndr.codAmount);
     case "rto":
-      return confirmRtoText(lang, ndr.awb, ndr.brand, tone);
+      return confirmRtoText(lang, ndr.awb, ndr.brand);
     case "opt_out":
-      return optOutConfirmText(lang, tone);
+      return optOutConfirmText(lang);
   }
 }
 
@@ -188,9 +186,18 @@ function maskReply(text: string, ndr: NdrContext, pending?: TmsAction) {
   if (pending?.type === "address") {
     const { line1, landmark, city, pincode } = pending;
     text = text.replace(`${line1}, ${landmark}, ${city} - ${pincode}`, "[ADDRESS]");
+    for (const field of [line1, landmark, city, pincode]) {
+      if (field) text = text.replaceAll(field, "[ADDRESS]");
+    }
   }
   if (ndr.awb) text = text.replaceAll(ndr.awb, "[AWB]");
-  return maskPIIWithMap(text, ndr.firstName).masked;
+  // Failed serviceability checks also quote the PIN, without an address action.
+  const reply = prepareMessage(text, ndr.fullName || ndr.firstName).masked
+    .replace(/"[^"]*\p{Nd}[^"]*"|\p{Nd}{3}[ -]?\p{Nd}{3}|\p{Nd}{5,}/gu, "[PIN]");
+  // Older state can contain a street outside the standard read-back.
+  // The opening uses the word "street" only to ask for one.
+  if (reply.includes("[HOUSE]") || (streetEnd.test(reply) && !reply.includes("[AWB]"))) return "[ADDRESS]";
+  return reply;
 }
 
 function describeRequest(state: AgentState) {
@@ -206,9 +213,8 @@ function extractionContext(state: AgentState, ndr: NdrContext, today: string): E
   const ctx: ExtractContext = { phase: state.phase, lang: state.lang, reasonCode: ndr.reasonCode, today };
   // Keep dialogue out of generic logs and object spreads. The prompt explicitly
   // selects these optional fields, leaving the serialized metadata unchanged.
-  const lastAgentMessage = state.reminderSent && state.turns === 0
-    ? maskReply(reminderText(state, ndr), ndr)
-    : state.lastAgentMessage;
+  const last = state.reminderSent && state.turns === 0 ? reminderText(state, ndr) : state.lastAgentMessage;
+  const lastAgentMessage = last && maskReply(last, ndr, state.pending);
   Object.defineProperties(ctx, {
     lastAgentMessage: { value: lastAgentMessage },
     pendingRequest: { value: describeRequest(state) },
@@ -260,6 +266,24 @@ export function writeFailedMessage(lang: Lang): string {
   return writeFailedText(lang);
 }
 
+// Rebuild the question locally. The stored last message can contain masks.
+function currentQuestion(state: ConversationState, ndr: NdrContext, now: Date, brand?: BrandConfig) {
+  const { phase, pending, slotDraft, collected, lang } = state;
+  const today = formatIstDate(now);
+  if (pending) return readBackPendingText(pending, lang, ndr, today);
+  if (slotDraft?.date) return askSlotOnlyText(lang, slotDraft.date, today);
+  if (slotDraft?.slot) return askDayOnlyText(lang, slotDraft.slot, getAllowedReattemptDates(now));
+  if (phase === "collect_address") {
+    if (state.pincodeFailures === 2) return pincodeChoicesText[lang];
+    if (Object.keys(collected).length || ndr.reasonCode !== "ADDRESS_ISSUE") {
+      return askAddressMissingText(lang, missingFields(collected));
+    }
+  }
+  if (phase === initialPhaseForReason(ndr).phase || phase === "opening") return openingText(ndr, lang, brand);
+  if (phase === "clarify_refusal") return clarifyRefusalText(lang, ndr);
+  return askSlotText(lang, getAllowedReattemptDates(now));
+}
+
 export async function agentStep(
   state: AgentState,
   ndr: NdrContext,
@@ -269,46 +293,67 @@ export async function agentStep(
   if (state.optedOut) return { state, replies: [], actions: [] };
   const now = deps.now();
   const today = formatIstDate(now);
-  const tone = deps.brand?.tone ?? "friendly";
   const turns = state.turns + 1;
   const localLang = detectLanguage(customerText, state.lang);
 
-  // An explicit opt-out bypasses extraction, even after a handoff or booking.
-  if (isExplicitStop(customerText)) {
+  function optOut(usage?: AgentStepResult["usage"]): AgentStepResult {
     return {
       state: {
         ...state, turns, lang: localLang, phase: "closed", optedOut: true, outcome: "opt_out",
-        pending: undefined, slotDraft: undefined, unclearCount: 0, blockedConfirmations: 0,
+        pending: undefined, slotDraft: undefined, unclearCount: 0, offTopicCount: 0,
       },
-      replies: [optOutConfirmText(localLang, tone)],
+      replies: [optOutConfirmText(localLang)],
       actions: [{ type: "opt_out" }],
+      usage,
     };
   }
+  // An explicit opt-out bypasses extraction, even after a handoff or booking.
+  if (isExplicitStop(customerText)) return optOut();
+  const text = normalize(customerText);
+  if (greetingOnly.test(text)) {
+    if (state.phase === "closed" || state.phase === "handed_off") return { state, actions: [], replies: [] };
+    const question = currentQuestion(state, ndr, now, deps.brand);
+    return {
+      state: { ...state, turns, lastAgentMessage: maskReply(question, ndr, state.pending) },
+      actions: [], replies: [question],
+    };
+  }
+  const { masked, houseOriginals } = prepareMessage(customerText, ndr.fullName || ndr.firstName);
+  const context = extractionContext(state, ndr, today);
+  const fallback = extractKeywords(masked, context, false);
+  const prompt = maskAddress(masked, fallback, state.phase === "collect_address" || state.phase === "confirm_address");
+  const model = await deps.extract(prompt.masked, context);
+  if (model.intent === "stop" && canAcceptModelStop(customerText, fallback)) return optOut(model.usage);
+
   if (state.phase === "closed" || state.phase === "handed_off") {
     const closed = { ...state, turns, lang: localLang };
-    if (state.phase === "closed" && state.outcome && FINISHED_BOOKING_OUTCOMES.has(state.outcome)
+    const booked = state.outcome && FINISHED_BOOKING_OUTCOMES.has(state.outcome);
+    if (state.phase === "closed" && (booked || state.outcome === "close_politely")
         && isClosedBookingChangeRequest(customerText)) {
       return {
         state: { ...closed, phase: "handed_off", outcome: "handoff" },
-        replies: [closedBookingChangeText(localLang, tone)],
-        actions: [],
+        replies: [booked ? closedBookingChangeText(localLang) : handoffText(localLang)],
+        actions: [], usage: model.usage,
       };
     }
-    return { state: closed, replies: [], actions: [] };
+    return { state: closed, replies: [], actions: [], usage: model.usage };
   }
 
-  const { masked, houseOriginals } = maskPIIWithMap(customerText, ndr.firstName);
-  const context = extractionContext(state, ndr, today);
-  const model = await deps.extract(masked, context);
-  // A model alone cannot opt a customer out.
-  const fallback = extractKeywords(masked, context, false);
-  const proposal = model.intent === "stop" ? extractKeywords(masked, context) : model;
+  // The local keyword extractor can use the original place words and script.
+  const localOnly = model.usage?.provider === "keyword" && prompt.masked !== masked;
+  const proposal = localOnly || model.intent === "stop" ? extractKeywords(masked, context) : {
+    ...model,
+    line1: prompt.restore(model.line1),
+    landmark: prompt.restore(model.landmark),
+    city: prompt.restore(model.city),
+    pincode: prompt.restore(model.pincode),
+  };
   let extracted = reconcileIntent(proposal, fallback, masked);
   const lang = VALID_LANGS.has(proposal.language) ? proposal.language : state.lang;
   const dates = getAllowedReattemptDates(now);
   const pending = state.phase.startsWith("confirm_") ? state.pending : undefined;
   const base: ConversationState = {
-    ...state, turns, lang, pending: undefined, slotDraft: undefined, unclearCount: 0, blockedConfirmations: 0,
+    ...state, turns, lang, pending: undefined, slotDraft: undefined, unclearCount: 0, offTopicCount: 0,
   };
 
   function reply(phase: Phase, message: string, changes: Partial<AgentState> = {}): AgentStepResult {
@@ -318,11 +363,11 @@ export async function agentStep(
   }
 
   function handoff(unclearCount = 0) {
-    return reply("handed_off", handoffText(lang, tone), { outcome: "handoff", unclearCount });
+    return reply("handed_off", handoffText(lang), { outcome: "handoff", unclearCount });
   }
 
   function readBack(action: TmsAction) {
-    return readBackPendingText(action, lang, ndr, tone, today);
+    return readBackPendingText(action, lang, ndr, today);
   }
 
   function commit(action: TmsAction) {
@@ -331,10 +376,10 @@ export async function agentStep(
     if (action.type === "reattempt") {
       const check = validateReattemptDate(action.date, now);
       if (!check.valid) {
-        return reply("collect_slot", invalidDateText(lang, check.reason ?? "past", dates, tone, today));
+        return reply("collect_slot", invalidDateText(lang, check.reason ?? "past", dates));
       }
     }
-    const result = reply("closed", doneTextForAction(action, lang, tone, today), {
+    const result = reply("closed", doneTextForAction(action, lang, today), {
       outcome: outcomeForAction(action.type),
     });
     result.actions = [action];
@@ -342,10 +387,10 @@ export async function agentStep(
   }
 
   function askForSlot(changes: Partial<AgentState> = {}) {
-    return reply("collect_slot", askSlotText(lang, dates, tone, today), changes);
+    return reply("collect_slot", askSlotText(lang, dates), changes);
   }
 
-  const keep = { pending, slotDraft: state.slotDraft, blockedConfirmations: state.blockedConfirmations };
+  const keep = { pending, slotDraft: state.slotDraft };
   function unclear(message: string) {
     const unclearCount = state.unclearCount + 1;
     if (unclearCount >= 2) return handoff(unclearCount);
@@ -353,13 +398,7 @@ export async function agentStep(
   }
 
   function repeat(action: TmsAction) {
-    // Only count blocked confirmations. Answering a question about the plan
-    // or supplying the same field twice should not consume a try.
-    const blocked = model.intent === "confirm_yes";
-    const count = (state.blockedConfirmations ?? 0) + (blocked ? 1 : 0);
-    if (count >= 3) return handoff();
-    const message = blocked && count === 2 ? simpleConfirmationText(lang) : readBack(action);
-    return reply(state.phase, message, { pending: action, blockedConfirmations: count });
+    return unclear(readBack(action));
   }
 
   // Extract the request independently of any yes. Use the same cleaned fields
@@ -367,17 +406,31 @@ export async function agentStep(
   const incoming = reconcileAddress(proposal, fallback, masked, houseOriginals);
   const hasAddress = Object.keys(incoming).length > 0;
   const withdrawing = isCancelWithdrawal(customerText, state.phase) || isDeclinePrepaid(customerText);
-  // Use the customer's words even when the model mistakes a withdrawal
-  // for an interruption or an agreement with the return.
-  if (pending?.type === "rto" && withdrawing) extracted = fallback;
+  if (state.phase === "clarify_refusal" && (plainNo.test(text) || fallback.intent === "refuse")) {
+    extracted = { intent: "refuse", language: lang };
+  }
 
-  const text = normalize(customerText);
+  // Sharing a phone number during address collection is not a timed callback.
+  const sharingNumber = state.phase === "collect_address" && /^(?:call|phone) me (?:on|at) \[PHONE\]$/i.test(masked);
+  if (!sharingNumber && callbackRequest.test(text) && !hasNegation(text)) return handoff();
+
+  const rejectsSlot = pending?.type === "reattempt" && slotConflict.test(text)
+    && !["provide_address", "want_prepaid", "refuse", "not_ordered"].includes(fallback.intent);
+
+  // A return has its own stricter consent rule and only one retry. A
+  // misclassified reply must not start the confirmation loop over again.
+  if (pending?.type === "rto") {
+    extracted = fallback;
+    if (!withdrawing && !["abuse", "refund_or_discount", "off_topic"].includes(fallback.intent)) {
+      const consent = checkExplicitConsent(customerText, pending, now, { ...proposal, ...incoming });
+      return consent.allowed ? commit(pending) : unclear(readBack(pending));
+    }
+  }
   const collectingAddress = state.phase === "collect_address";
   if (collectingAddress && base.pincodeFailures === 2 && !hasNegation(text)
       && !fallback.pincode && !fallback.line1 && !fallback.landmark) {
-    if (callbackRequest.test(text)) return handoff();
     if (differentAddress.test(text)) {
-      return reply("collect_address", askAddressMissingText(lang, missingFields({}), tone), { collected: {} });
+      return reply("collect_address", askAddressMissingText(lang, missingFields({})), { collected: {} });
     }
   }
 
@@ -396,20 +449,13 @@ export async function agentStep(
   const candidate = !interruption && (proposal.intent === "confirm_yes" || leadingYes || restatement);
   const { date, weekday, dayOffset, slot } = proposal;
   const details = { date, weekday, dayOffset, slot, ...incoming };
-  const consent = pending && !withdrawing && (pending.type === "rto" || candidate)
+  const consent = pending && !withdrawing && !interruption && !rejectsSlot
     ? checkExplicitConsent(customerText, pending, now, details) : undefined;
 
-  // Re-read an ambiguous return once, regardless of the model label. Keep
-  // withdrawals, explicit interruptions and new plans on their own paths.
   const ambiguous = fallback.intent === "unclear" || fallback.intent === "question";
-  // A wrong contact can trigger "not_ordered" without denying ownership.
-  const unresolved = ambiguous || (fallback.intent === "not_ordered" && consent?.reason === "not_affirmative");
-  if (pending?.type === "rto" && consent && !consent.allowed && unresolved && !hasAddress && !hasSchedule(details)) {
-    return unclear(readBack(pending));
-  }
 
-  if (pending && consent && !interruption) {
-    if (consent.allowed) return commit(pending);
+  if (pending && consent?.allowed) return commit(pending);
+  if (pending && consent && candidate) {
     if (ambiguous) {
       // The model may have understood a correction in words unknown to the fallback.
       if (hasAddress) {
@@ -427,12 +473,25 @@ export async function agentStep(
     }
   }
 
+  let slotInput = masked;
+  if (rejectsSlot) {
+    // "Busy tomorrow, come Wednesday" still supplies a replacement.
+    slotInput = masked.split(/[,;.!?।]|\b(?:but|instead|lekin)\b|लेकिन|ஆனால்|ಆದರೆ/iu)
+      .filter(part => !slotConflict.test(normalize(part))).join(" ");
+    extracted = { intent: "provide_slot", language: lang, ...parseDayWord(slotInput), slot: parseTimeSlot(slotInput) };
+    if (!hasSchedule(extracted)) return askForSlot();
+  }
+
   if (extracted.intent === "abuse") {
-    return reply("closed", politeCloseAbuseText(lang, tone), { outcome: "close_politely" });
+    return reply("closed", politeCloseAbuseText(lang), { outcome: "close_politely" });
   }
   if (extracted.intent === "refund_or_discount" || extracted.intent === "off_topic") {
+    if (extracted.intent === "off_topic") {
+      base.offTopicCount = (state.offTopicCount ?? 0) + 1;
+      if (base.offTopicCount > 2) return handoff();
+    }
     const phase = openPhaseFromConfirm(state.phase);
-    const message = extracted.intent === "off_topic" ? redirectOffTopicText(lang, phase, tone) : noPromiseText(lang, tone);
+    const message = extracted.intent === "off_topic" ? redirectOffTopicText(lang, phase) : noPromiseText(lang);
     return reply(phase, message);
   }
 
@@ -445,17 +504,16 @@ export async function agentStep(
 
   if (extracted.intent === "confirm_no" && (pending || state.phase === "offer_prepaid")) {
     if (pending?.type === "address") {
-      return reply("collect_address", askAddressMissingText(lang, missingFields({}), tone), { collected: {} });
+      return reply("collect_address", askAddressMissingText(lang, missingFields({})), { collected: {} });
     }
     return askForSlot();
   }
 
   if (extracted.intent === "refuse" || extracted.intent === "not_ordered") {
     if (!state.refusalClarified) {
-      return reply("clarify_refusal", clarifyRefusalText(lang, ndr, tone), { refusalClarified: true });
+      return reply("clarify_refusal", clarifyRefusalText(lang, ndr), { refusalClarified: true });
     }
     if (!isActionAllowed("rto", deps.brand)) return handoff();
-    if (pending?.type === "rto") return repeat(pending);
     const reason = extracted.intent === "not_ordered" ? "Customer reported order was not placed" : "Customer refused delivery";
     const action: TmsAction = { type: "rto", reason };
     return reply("confirm_rto", readBack(action), { pending: action });
@@ -473,12 +531,16 @@ export async function agentStep(
     if (!isActionAllowed("address", deps.brand)) return handoff();
     if (pending?.type === "address" && !hasAddress) {
       // An address change without replacement fields cannot reconfirm the old address.
-      return reply("collect_address", askAddressMissingText(lang, missingFields({}), tone), { collected: {} });
+      return reply("collect_address", askAddressMissingText(lang, missingFields({})), { collected: {} });
     }
     const previous = pending?.type === "address"
       ? { line1: pending.line1, landmark: pending.landmark, city: pending.city, pincode: pending.pincode }
       : state.collected;
     const collected = { ...previous, ...incoming };
+    if (incoming.line1) collected.line1 = mergeStreet(previous.line1, incoming.line1);
+    if (incoming.pincode && previous.pincode && incoming.pincode !== previous.pincode && !incoming.city) {
+      delete collected.city;
+    }
     if (incoming.pincode) {
       const pin = incoming.pincode;
       const malformed = !/^\d{6}$/.test(pin);
@@ -489,16 +551,19 @@ export async function agentStep(
         base.pincodeFailures = (base.pincodeFailures ?? 0) + 1;
         if (base.pincodeFailures >= 3) return handoff();
         const prompt = base.pincodeFailures === 2
-          ? pincodeChoicesText[lang] : pincodeNotServedText(lang, pin, malformed || check?.valid === false, tone);
+          ? pincodeChoicesText[lang] : pincodeNotServedText(lang, pin, malformed || check?.valid === false);
         return reply("collect_address", prompt, { collected });
       }
       delete base.pincodeFailures;
     }
-    const { line1, landmark, pincode } = collected;
     // A new pincode can move the parcel to another city than the failed attempt.
-    const city = incoming.city ?? cityForPincode(pincode) ?? collected.city ?? ndr.city;
-    if (!line1 || !landmark || !pincode) {
-      return reply("collect_address", askAddressMissingText(lang, missingFields(collected), tone), { collected });
+    const city = incoming.city ?? cityForPincode(collected.pincode) ?? collected.city ?? ndr.city;
+    if (collected.line1) collected.line1 = withoutCitySuffix(collected.line1, city);
+    if (collected.landmark) collected.landmark = withoutCitySuffix(collected.landmark, city);
+    const { line1, landmark, pincode } = collected;
+    const missing = missingFields(collected);
+    if (!line1 || !landmark || !pincode || missing.length) {
+      return reply("collect_address", askAddressMissingText(lang, missing), { collected });
     }
     if (pending?.type === "address" && pending.line1 === line1 && pending.landmark === landmark
         && pending.city === city && pending.pincode === pincode) return repeat(pending);
@@ -509,26 +574,23 @@ export async function agentStep(
   if (extracted.intent === "provide_slot" ||
       (extracted.intent === "confirm_yes" && (state.phase === "collect_slot" || state.phase === "clarify_refusal"))) {
     if (!isActionAllowed("reattempt", deps.brand)) return handoff();
-    const { date, slot, error } = scheduleChoice(masked, extracted, now, state);
+    const { date, slot, error } = scheduleChoice(slotInput, extracted, now, state);
     if (error) {
-      return reply("collect_slot", invalidDateText(lang, error, dates, tone, today), { slotDraft: { slot } });
+      return reply("collect_slot", invalidDateText(lang, error, dates), { slotDraft: { slot } });
     }
     if (date && slot) {
-      if (pending?.type === "reattempt" && pending.date === date && pending.slot === slot) return repeat(pending);
+      if (pending?.type === "reattempt" && pending.date === date && pending.slot === slot) {
+        return rejectsSlot ? askForSlot() : repeat(pending);
+      }
       const action: TmsAction = { type: "reattempt", date, slot };
       return reply("confirm_slot", readBack(action), { pending: action });
     }
-    if (date) return reply("collect_slot", askSlotOnlyText(lang, date, tone, today), { slotDraft: { date } });
-    if (slot) return reply("collect_slot", askDayOnlyText(lang, slot, dates, tone, today), { slotDraft: { slot } });
+    if (date) return reply("collect_slot", askSlotOnlyText(lang, date, today), { slotDraft: { date } });
+    if (slot) return reply("collect_slot", askDayOnlyText(lang, slot, dates), { slotDraft: { slot } });
     return askForSlot();
   }
 
-  if (pending) {
-    const reason = checkExplicitConsent(customerText, pending, now).reason;
-    if (extracted.intent === "question" || reason === "wait" || reason === "hedge" || reason === "negation") {
-      return repeat(pending);
-    }
-  }
-  if (extracted.intent === "question") return reply(state.phase, redirectOffTopicText(lang, state.phase, tone), keep);
-  return unclear(unclearReaskText(lang, state.phase, tone));
+  if (pending) return repeat(pending);
+  if (extracted.intent === "question") return reply(state.phase, redirectOffTopicText(lang, state.phase), keep);
+  return unclear(unclearReaskText(lang, state.phase));
 }
