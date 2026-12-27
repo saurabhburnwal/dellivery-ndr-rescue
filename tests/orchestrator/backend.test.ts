@@ -1181,6 +1181,24 @@ describe("turn leases and recovery", () => {
     expect(agentStep).toHaveBeenCalledOnce();
   });
 
+  it.each([["Don't cancel", ["GET"]], ["मुझे पार्सल चाहिए, वापस मत भेजो", ["GET"]],
+    ["return rehne do", ["GET"]], ["keep it", ["GET"]], ["I want it now", ["GET"]], ["no", ["GET"]],
+    ["yes", ["POST"]], ["haan return kar do", ["POST"]], ["Thanks", ["POST"]]])(
+    "resends an uncertain return only while the customer still agrees — %s", async (reply, methods) => {
+      vi.stubEnv("TMS_API_KEY", undefined);
+      const { conversationId } = await start();
+      const step = await vi.mocked(agentStep).getMockImplementation()!({} as never, {} as never, "", {} as never);
+      vi.mocked(agentStep).mockResolvedValueOnce({ ...step, actions: [{ type: "rto", reason: "Customer refused delivery" }] });
+      const returned = { ...shipment.body, awb, status: "RTO_CONFIRMED" };
+      fetchMock.mockImplementation(async () => Response.json({ ...returned, status: "NDR" }));
+      expect((await send(conversationId)).status).toBe("handed_off");
+      await send(conversationId, reply);
+      fetchMock.mockClear();
+      fetchMock.mockImplementation(async () => Response.json(returned));
+      await runTick(new Date(Date.now() + 121_000));
+      expect(fetchMock.mock.calls.map(([, init]) => init?.method)).toEqual(methods);
+    });
+
   it("blocks a recovery POST if withdrawal arrives while waiting to send", async () => {
     vi.stubEnv("TMS_API_KEY", undefined);
     const { conversationId } = await start();
