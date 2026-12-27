@@ -24,6 +24,7 @@ const shipment = {
   shipment: {
     status: "REATTEMPT_SCHEDULED", paymentMode: "COD", optedOut: false,
     nextAttempt: { date: "2026-12-28", slot: "evening" },
+    location: { city: "Bengaluru", pincode: "560034" },
   },
   attemptNo: 2, courierRemark: "Gate locked",
   timeline: [
@@ -150,4 +151,10 @@ it("blocks contact after a booked customer opts out, even during takeover", () =
   expect(enabled).toContain('value="Draft reply"');
   expect(enabled).toContain("Send reply");
   expect(enabled.replace(/<svg.*?<\/svg>/g, "")).not.toMatch(/<button[^>]*disabled=""[^>]*>Send reply/);
+});
+
+it("shows the corrected location from the TMS and falls back to the failed delivery's address", () => {
+  expect(render()).toContain("Bengaluru 560034");
+  expect(render()).not.toContain("Chennai 600001");
+  expect(render(detail, { error: "Unavailable" })).toContain("Chennai 600001");
 });

@@ -20,6 +20,7 @@ export type ShipmentHistory = {
     nextAttempt: { date: string; slot: string } | null;
     paymentMode: string;
     optedOut: boolean;
+    location: { city: string; pincode: string };
   };
   timeline: { event: string; at: string; detail: string }[];
   attemptNo: number;

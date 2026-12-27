@@ -318,11 +318,12 @@ export async function getShipmentHistory(conversationId: string) {
     return null;
   }
   if (shipment.awb !== row.awb) return null;
-  const { status, next_attempt, payment_mode, opted_out, timeline } = shipment;
+  const { status, next_attempt, payment_mode, opted_out, timeline, address } = shipment;
   return {
     shipment: {
       status, nextAttempt: next_attempt && { date: next_attempt.date, slot: next_attempt.slot },
       paymentMode: payment_mode, optedOut: opted_out,
+      location: { city: address.city, pincode: address.pincode },
     },
     timeline: timeline.map(({ event, at, detail }) => ({
       event, at,

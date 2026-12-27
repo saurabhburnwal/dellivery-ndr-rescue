@@ -827,7 +827,10 @@ describe("HTTP surfaces", () => {
     const result = await shipmentOps(auth, ctx);
     expect(result.status).toBe(200);
     expect(await result.json()).toEqual({
-      shipment: { status, nextAttempt: next_attempt, paymentMode: "COD", optedOut: false },
+      shipment: {
+        status, nextAttempt: next_attempt, paymentMode: "COD", optedOut: false,
+        location: { city: shipment.body.address.city, pincode: shipment.body.address.pincode },
+      },
       timeline: [timeline[0], { ...timeline[1], detail: JSON.stringify(next_attempt) }],
       attemptNo: ndr.attempt_no, courierRemark: ndr.courier_remark,
     });

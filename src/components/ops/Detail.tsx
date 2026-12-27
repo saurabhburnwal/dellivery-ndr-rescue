@@ -14,8 +14,12 @@ import { Timeline } from "./Timeline";
 import { IssueIcon } from "./Issue";
 import { Feedback, field, Notice, primary, secondary, Status } from "./ui";
 
-function Shipment({ conversation }: { conversation: ConversationDetail["conversation"] }) {
+function Shipment({ conversation, current }: {
+  conversation: ConversationDetail["conversation"]; current?: ShipmentHistory["shipment"]["location"];
+}) {
   const { awb, brand, ndr, lang, reasonCode } = conversation;
+  // The TMS has the corrected address. The NDR keeps the one that failed.
+  const { city, pincode } = current ?? ndr.address;
   return (
     <section className="grid gap-4 p-5">
       <h2 className="flex items-center gap-2 text-base font-semibold"><Package size={19} className="text-primary" aria-hidden /> Shipment details</h2>
@@ -29,7 +33,7 @@ function Shipment({ conversation }: { conversation: ConversationDetail["conversa
       <dl className="grid gap-3 text-[13px]">
         {[
           { Icon: Package, title: "Brand", value: brand },
-          { Icon: MapPin, title: "Location", value: ndr.address.city + " " + ndr.address.pincode },
+          { Icon: MapPin, title: "Location", value: city + " " + pincode },
           { Icon: Wallet, title: "COD", value: "₹" + ndr.cod_amount.toLocaleString("en-IN") },
           { Icon: Languages, title: "Language", value: languageLabel(lang) },
         ].map(({ Icon, title, value }) => (
@@ -174,12 +178,12 @@ function Conversation({ data, refresh, stale, draft }: {
           </footer>
         </div>
         {history && <div tabIndex={0} role="region" aria-label="Shipment details" className="min-h-0 flex-1 overflow-y-auto min-[1180px]:hidden">
-          <Shipment conversation={conversation} />
+          <Shipment conversation={conversation} current={shipment.data?.shipment.location} />
           <Timeline events={timeline} shipment={shipment} phone={phone} />
         </div>}
       </div>
       {!collapsed && <div tabIndex={0} role="region" aria-label="Shipment details" className="hidden w-[clamp(290px,23vw,360px)] overflow-y-auto border-l border-line bg-card min-[1180px]:block">
-        <Shipment conversation={conversation} />
+        <Shipment conversation={conversation} current={shipment.data?.shipment.location} />
         <Timeline events={timeline} shipment={shipment} phone={phone} />
       </div>}
     </div>
