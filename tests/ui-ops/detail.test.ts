@@ -86,7 +86,7 @@ it("keeps the chat and local timeline available while loading or retrying a fail
   const loading = render(detail, {});
   expect(loading).toContain("Loading shipment");
   const failed = render(detail, { error: "TMS timed out" });
-  expect(failed).toContain("TMS timed out");
+  expect(failed).toContain("The TMS is busy");
   expect(failed).toContain(">Retry</button>");
   for (const html of [loading, failed]) {
     expect(html).toContain("Tomorrow evening");

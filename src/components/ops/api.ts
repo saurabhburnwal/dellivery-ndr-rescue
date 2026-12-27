@@ -63,7 +63,9 @@ export function useResource<T>(path: string | null, interval = 0, revision?: str
   useEffect(() => {
     if (!path) return;
     let pending: AbortController | null = null;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     async function load(url: string) {
+      clearTimeout(retry);
       // One-off reads should show loading again on a new revision or retry.
       if (!interval) setResult(undefined);
       // A manual refresh after a write supersedes any earlier poll.
@@ -75,9 +77,11 @@ export function useResource<T>(path: string | null, interval = 0, revision?: str
         if (!signal.aborted) setResult({ path: url, data });
       } catch (error) {
         // Keep the last successful result on screen during a polling outage.
-        if (!signal.aborted) setResult(previous => ({
+        if (signal.aborted) return;
+        setResult(previous => ({
           path: url, error: errorMessage(error), data: previous?.path === url ? previous.data : undefined,
         }));
+        if (!interval) retry = setTimeout(() => void load(url), 15000);
       } finally {
         if (!signal.aborted) pending = null;
       }
@@ -90,6 +94,7 @@ export function useResource<T>(path: string | null, interval = 0, revision?: str
     return () => {
       reload.current = null;
       pending?.abort();
+      clearTimeout(retry);
       stop?.();
     };
   }, [path, interval, revision]);

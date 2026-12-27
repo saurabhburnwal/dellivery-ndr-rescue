@@ -1,7 +1,7 @@
 import type { useResource } from "./api";
 import { label, maskContact, type ShipmentEvent, type ShipmentHistory, time } from "./data";
 import { mergeEvents, shipmentLabel } from "./events";
-import { Feedback, Notice } from "./ui";
+import { Notice } from "./ui";
 
 function ShipmentSummary({ data, phone }: { data: ShipmentHistory; phone: string }) {
   const { status, nextAttempt, paymentMode } = data.shipment;
@@ -26,7 +26,10 @@ export function Timeline({ events, shipment, phone }: {
     <aside aria-label="Shipment timeline" className="border-t border-line p-5">
       <section className="mb-5 rounded-xl bg-surface p-3 [&_button]:min-h-11 [&_button]:min-w-11">
         <h2 className="font-semibold">Shipment (from the TMS)</h2>
-        <Feedback error={error && "Could not load the shipment. " + error} retry={refresh} />
+        {error && <p role="status" className="flex items-center justify-between gap-2 py-2 text-[13px] text-ink-muted">
+          The TMS is busy. We’ll try again shortly.
+          <button type="button" onClick={refresh} className="font-semibold text-primary underline">Try now</button>
+        </p>}
         {!data && !error && <Notice>Loading shipment…</Notice>}
         {data && <ShipmentSummary data={data} phone={phone} />}
       </section>
