@@ -104,7 +104,7 @@ The browser reuses the same `clientId` UUID on retries. The server returns linke
 - Clarify a refusal once before proposing a return. In `confirm_rto` accept only a plain yes, an explicit return or cancellation request, an explicit refusal of the parcel or a statement that the customer did not order it. Otherwise repeat the read-back once, then hand off to a person if still unconfirmed.
 - An explicit `STOP` bypasses extraction, takeover and finished states. The first opt-out requests `opt_out` and one acknowledgement. Further outreach is blocked. Abuse closes politely. Refund and discount requests get a refusal. Off-topic turns are redirected. Two consecutive unclear turns lead to handoff.
 - Use `en`, `hinglish` (Latin), `hi` (Devanagari), `ta` (Tamil) or `kn` (Kannada). The opening uses the customer preference, then the first brand language, then English. Replies can switch languages. `allowedActions` restricts writes except opt-out. Tone is `friendly` or `formal`.
-- Mask recognized personal details before extraction. The [model chain](../ARCHITECTURE.md#interpretation-and-consent) tries Gemini, then Groq, then local keywords. Only the agent can propose actions. The orchestrator sends them.
+- Mask recognized personal details before extraction. The [model chain](../ARCHITECTURE.md#interpretation-and-consent) tries Gemini, Groq, Nebius Token Factory, then local keywords. Only the agent can propose actions. The orchestrator sends them.
 
 ## UI and voice
 

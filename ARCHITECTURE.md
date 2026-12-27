@@ -23,7 +23,7 @@ flowchart TB
   Inbox --> DB
   Inbox --> Worker["Turn worker"]
   Worker --> Agent["Agent and consent checks"]
-  Agent --> Extract["Gemini, Groq, then keywords"]
+  Agent --> Extract["Gemini, Groq, Nebius, then keywords"]
   Agent -->|Pincode lookup| Client
   Worker --> Journal["Write journal"]
   Journal --> DB
@@ -85,9 +85,10 @@ The chat and eval message routes set `maxDuration = 120` seconds. `requestDeadli
 | --- | --- | --- |
 | 1 | Gemini (`GEMINI_MODEL`) | `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite` |
 | 2 | Groq (`GROQ_MODEL`) | `qwen/qwen3.8-27b`, `openai/gpt-oss-20b` |
-| 3 | Local | `extractKeywords` in `src/lib/agent/keywords.ts` |
+| 3 | Nebius Token Factory (`NEBIUS_MODEL`) | `Qwen/Qwen3.8-27B` with reasoning off |
+| 4 | Local | `extractKeywords` in `src/lib/agent/keywords.ts` |
 
-- A missing key skips the provider. Each attempt gets at most 4 seconds and the chain gets 10 seconds total. Two full timeouts leave at most 2 seconds for the next model.
+- A missing key skips the provider. Each attempt gets at most 4 seconds and the chain gets 10 seconds total. With Nebius configured, earlier providers stop at 6.5 seconds, leaving 3.5 seconds for Nebius. With all three keys, Gemini stops at 4 seconds so Groq also gets a turn.
 - Each process remembers skips per provider and model across turns. HTTP 404 skips for 10 minutes. HTTP 429 uses `Retry-After` in seconds or HTTP-date form, then a provider `retryDelay`, then 20 seconds by default. The cap is 60 seconds. Overlapping failures cannot shorten a skip.
 - Errors, timeouts, malformed JSON or a missing `intent` advance the chain. An object with an `intent` that fails schema validation yields `unclear`. With no usable model or time left, keyword rules extract language, intent, dates, slots and address details.
 - The agent compares the extraction with local rules. `src/lib/agent/consent.ts` checks the customer's actual words against the pending proposal. `src/lib/agent/templates.ts` supplies replies, including refusals of discounts, refunds and free delivery.

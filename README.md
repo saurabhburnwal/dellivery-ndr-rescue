@@ -54,8 +54,8 @@ Open `http://localhost:3000`. Run `npm test` in a separate terminal for the Vite
 | `EVAL_HOOKS_ENABLED` | Only `true` enables the judge routes. The example sets it to `true`. Unset means disabled. |
 | `CRON_SECRET` | Required bearer secret for `GET /api/cron/tick`. |
 | `REMINDER_AFTER_MINUTES`, `VOICE_AFTER_MINUTES` | Default thresholds of 2 and 4 minutes from first contact. The automatic browser call requires a prior reminder and no customer reply. |
-| `GEMINI_API_KEY`, `GROQ_API_KEY` | Optional extraction keys. Providers without a key are skipped. |
-| `GEMINI_MODEL`, `GROQ_MODEL` | Optional comma-separated model lists in priority order. Defaults appear below. |
+| `GEMINI_API_KEY`, `GROQ_API_KEY`, `NEBIUS_API_KEY` | Optional extraction keys. Providers without a key are skipped. |
+| `GEMINI_MODEL`, `GROQ_MODEL`, `NEBIUS_MODEL` | Optional comma-separated model lists in priority order. Defaults appear below. |
 | `SARVAM_API_KEY`, `GNANI_API_KEY` | Either enables server speech. Sarvam has priority. |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, `DEMO_CALL_TO` | All four are required to dial the demo phone. The auth token also verifies Twilio callbacks. |
 
@@ -65,7 +65,7 @@ Open `http://localhost:3000`. Run `npm test` in a separate terminal for the Vite
 
 **Returns.** In `confirm_rto`, accept only a plain yes or a message that explicitly asks to return or cancel, refuses the parcel or says “not my order.” A reply like “yes, I am listening” leaves the return unconfirmed. Repeat the read-back once, then hand off to a person if the answer is still unclear.
 
-**Intent extraction.** The default order is Gemini `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → Groq `qwen/qwen3.8-27b` → `openai/gpt-oss-20b` → local keywords. Each model gets up to 4 seconds within a 10-second total. With no keys, extraction goes straight to keywords.
+**Intent extraction.** The default order is Gemini `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → Groq `qwen/qwen3.8-27b` → `openai/gpt-oss-20b` → Nebius Token Factory `Qwen/Qwen3.8-27B` → local keywords. Each model gets up to 4 seconds within a 10-second total. The chain reserves 3.5 seconds for Nebius when configured. With no keys, extraction goes straight to keywords.
 
 Each process skips the affected model on that provider for 10 minutes after HTTP 404. For 429 it uses `Retry-After` or `retryDelay`, defaulting to 20 seconds and capped at 60 seconds. See [extraction and consent](ARCHITECTURE.md#interpretation-and-consent) for how the agent handles invalid replies.
 

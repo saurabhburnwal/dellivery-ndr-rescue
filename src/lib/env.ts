@@ -9,6 +9,7 @@ const modelList = (defaults: string) => z.string().optional().transform(value =>
 export const modelEnv = z.object({
   GEMINI_MODEL: modelList("gemini-3.5-flash-lite,gemini-3.1-flash-lite"),
   GROQ_MODEL: modelList("qwen/qwen3.8-27b,openai/gpt-oss-20b"),
+  NEBIUS_MODEL: modelList("Qwen/Qwen3.8-27B"),
 });
 
 const schema = z.object({
@@ -19,6 +20,7 @@ const schema = z.object({
   DATABASE_URL: z.url().optional(),
   GEMINI_API_KEY: optional,
   GROQ_API_KEY: optional,
+  NEBIUS_API_KEY: optional,
   SARVAM_API_KEY: optional,
   GNANI_API_KEY: optional,
   TWILIO_ACCOUNT_SID: optional,

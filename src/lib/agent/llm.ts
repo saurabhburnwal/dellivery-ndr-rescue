@@ -6,7 +6,9 @@ import { extractKeywords } from "./keywords";
 import type { AgentDeps, ExtractContext, Extraction, LlmUsage } from "./types";
 
 const USD_TO_INR = 85;
+type ModelProvider = Exclude<LlmUsage["provider"], "keyword">;
 // USD per million tokens.
+const nebiusRates = { input: 0.45, output: 3.00 };
 const rates = new Map<string, { input: number; output: number }>([
   ["gemini-3.5-flash-lite", { input: 0.30, output: 2.50 }],
   ["gemini-3.1-flash-lite", { input: 0.25, output: 1.50 }],
@@ -21,6 +23,8 @@ const highestRates = {
 
 export const LLM_TIMEOUT_MS = 4_000;
 const CHAIN_TIMEOUT_MS = 10_000;
+// Leave some scheduling slack above the 3s minimum.
+const NEBIUS_RESERVE_MS = 3_500;
 // The orchestrator creates a new extractor for each turn.
 const skipUntil = new Map<string, number>();
 
@@ -63,11 +67,12 @@ const { type, properties, required, additionalProperties } = z.toJSONSchema(Extr
 const responseJsonSchema = { type, properties, required, additionalProperties };
 
 function estimateCostInr(
+  provider: ModelProvider,
   model: string,
   inputTokens: number,
   outputTokens: number,
 ): number {
-  const { input, output } = rates.get(model) ?? highestRates;
+  const { input, output } = provider === "nebius" ? nebiusRates : rates.get(model) ?? highestRates;
   return Math.round((inputTokens * input + outputTokens * output) * USD_TO_INR) / 1_000_000;
 }
 
@@ -158,12 +163,12 @@ function parseJsonResponse(raw: string, ctx: ExtractContext): Extraction | null 
 }
 
 function modelResult(
-  raw: string, ctx: ExtractContext, provider: "gemini" | "groq", model: string,
+  raw: string, ctx: ExtractContext, provider: ModelProvider, model: string,
   inputTokens = 0, outputTokens = 0,
 ) {
   const data = parseJsonResponse(raw, ctx);
   if (!data) return null;
-  const costInr = estimateCostInr(model, inputTokens, outputTokens);
+  const costInr = estimateCostInr(provider, model, inputTokens, outputTokens);
   return { ...data, usage: { provider, model, inputTokens, outputTokens, costInr } };
 }
 
@@ -229,29 +234,62 @@ async function callGemini(
   );
 }
 
+function chatRequest(model: string, prompt: string) {
+  return {
+    model,
+    temperature: 0,
+    response_format: { type: "json_object" as const },
+    messages: [
+      {
+        role: "system" as const,
+        content: "Extract structured JSON only. Follow the user schema strictly.",
+      },
+      { role: "user" as const, content: prompt },
+    ],
+  };
+}
+
 async function callGroq(
   apiKey: string, model: string, prompt: string, ctx: ExtractContext, signal: AbortSignal,
 ): Promise<(Extraction & { usage: LlmUsage }) | null> {
   const groq = new Groq({ apiKey, maxRetries: 0, logLevel: "off" });
-  const completion = await groq.chat.completions.create(
-    {
-      model,
-      temperature: 0,
-      response_format: { type: "json_object" },
-      messages: [
-        {
-          role: "system",
-          content: "Extract structured JSON only. Follow the user schema strictly.",
-        },
-        { role: "user", content: prompt },
-      ],
-    },
-    { signal },
-  );
+  const completion = await groq.chat.completions.create(chatRequest(model, prompt), { signal });
 
   return modelResult(
     completion.choices[0]?.message?.content ?? "", ctx, "groq", model,
     completion.usage?.prompt_tokens, completion.usage?.completion_tokens,
+  );
+}
+
+const NebiusCompletion = z.object({
+  choices: z.array(z.object({ message: z.object({ content: z.string() }) })),
+  usage: z.object({
+    prompt_tokens: z.number().int().nonnegative().optional(),
+    completion_tokens: z.number().int().nonnegative().optional(),
+  }).nullish(),
+});
+
+async function callNebius(
+  apiKey: string, model: string, prompt: string, ctx: ExtractContext, signal: AbortSignal,
+): Promise<(Extraction & { usage: LlmUsage }) | null> {
+  const response = await fetch("https://api.tokenfactory.nebius.com/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    // Reasoning made some calls exceed the 4s limit and did not improve the extraction.
+    body: JSON.stringify({ ...chatRequest(model, prompt), chat_template_kwargs: { enable_thinking: false } }),
+    signal,
+  });
+  if (!response.ok) {
+    const { status, headers } = response;
+    const message = status === 429 ? await response.text().catch(() => "") : "";
+    throw Object.assign(new Error(message), { status, headers });
+  }
+  const completion = NebiusCompletion.safeParse(await response.json().catch(() => null));
+  if (!completion.success) return null;
+  const { choices, usage } = completion.data;
+  return modelResult(
+    choices[0]?.message.content ?? "", ctx, "nebius", model,
+    usage?.prompt_tokens, usage?.completion_tokens,
   );
 }
 
@@ -308,18 +346,22 @@ function recordFailure(id: string, err: unknown): string | number {
 }
 
 /**
- * Creates an extractor that tries Gemini -> Groq -> deterministic keyword fallback.
+ * Tries Gemini -> Groq -> Nebius -> deterministic keyword fallback.
  * Receives masked customer text and masked dialogue context.
  */
 export function createLlmExtractor(env: {
   geminiKey?: string;
   groqKey?: string;
+  nebiusKey?: string;
 }): AgentDeps["extract"] {
-  const { GEMINI_MODEL, GROQ_MODEL } = modelEnv.parse(process.env);
+  const { GEMINI_MODEL, GROQ_MODEL, NEBIUS_MODEL } = modelEnv.parse(process.env);
+  const nebiusKey = env.nebiusKey?.trim();
+  const groqKey = env.groqKey?.trim();
   const providers = [
     { provider: "gemini", key: env.geminiKey?.trim(), models: GEMINI_MODEL, call: callGemini },
-    { provider: "groq", key: env.groqKey?.trim(), models: GROQ_MODEL, call: callGroq },
-  ];
+    { provider: "groq", key: groqKey, models: GROQ_MODEL, call: callGroq },
+    { provider: "nebius", key: nebiusKey, models: NEBIUS_MODEL, call: callNebius },
+  ] as const;
 
   const chain = providers.flatMap(({ provider, key, models, call }) =>
     key ? models.split(",").map(model => ({ provider, key, model, call })) : [],
@@ -327,12 +369,22 @@ export function createLlmExtractor(env: {
 
   return async (maskedText: string, ctx: ExtractContext) => {
     if (!chain.length) return extractKeywords(maskedText, ctx);
-    const deadline = Date.now() + CHAIN_TIMEOUT_MS;
+    const start = Date.now();
+    const deadline = start + CHAIN_TIMEOUT_MS;
+    const earlyDeadline = nebiusKey ? deadline - NEBIUS_RESERVE_MS : deadline;
+    // With all three providers, give Gemini its full first call and leave time for Groq.
+    const deadlines = {
+      gemini: nebiusKey && groqKey ? start + LLM_TIMEOUT_MS : earlyDeadline,
+      groq: earlyDeadline,
+      nebius: deadline,
+    };
     const prompt = buildPrompt(maskedText, ctx);
     for (const { provider, key, model, call } of chain) {
       const id = `${provider}:${model}`;
       const now = Date.now();
       if (now >= deadline) break;
+      const providerDeadline = deadlines[provider];
+      if (now >= providerDeadline) continue;
       if ((skipUntil.get(id) ?? 0) > now) continue;
       skipUntil.delete(id);
 
@@ -340,7 +392,7 @@ export function createLlmExtractor(env: {
       try {
         const result = await withAbortTimeout(
           signal => call(key, model, prompt, ctx, signal),
-          Math.min(LLM_TIMEOUT_MS, deadline - now),
+          Math.min(LLM_TIMEOUT_MS, providerDeadline - now),
         );
         if (result) return result;
         status = "200 invalid-json";

@@ -34,7 +34,9 @@ async function runAgent(
   const env = getEnv();
   const local = message.stop || finished(row.status);
   const extract = local ? extractKeywords
-    : createLlmExtractor({ geminiKey: env.GEMINI_API_KEY, groqKey: env.GROQ_API_KEY });
+    : createLlmExtractor({
+      geminiKey: env.GEMINI_API_KEY, groqKey: env.GROQ_API_KEY, nebiusKey: env.NEBIUS_API_KEY,
+    });
   let usage: LlmUsage | undefined;
   const step = agentStep(row.agentState, context(row.ndr), message.text, {
     brand,

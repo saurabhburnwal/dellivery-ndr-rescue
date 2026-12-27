@@ -76,11 +76,11 @@ async function main() {
 
   const samples = await loadSamples(positionals[0], limit);
   const mode = values.llm ? "llm" : "keyword";
-  const { GEMINI_API_KEY: geminiKey, GROQ_API_KEY: groqKey } = process.env;
-  if (values.llm && !geminiKey && !groqKey) {
-    throw new Error("--llm requires GEMINI_API_KEY or GROQ_API_KEY");
+  const { GEMINI_API_KEY: geminiKey, GROQ_API_KEY: groqKey, NEBIUS_API_KEY: nebiusKey } = process.env;
+  if (values.llm && !geminiKey && !groqKey && !nebiusKey) {
+    throw new Error("--llm requires GEMINI_API_KEY, GROQ_API_KEY or NEBIUS_API_KEY");
   }
-  const extract = createLlmExtractor(values.llm ? { geminiKey, groqKey } : {});
+  const extract = createLlmExtractor(values.llm ? { geminiKey, groqKey, nebiusKey } : {});
   const now = new Date();
   const conversations: ConversationScore[] = [];
   // Three workers share a queue. Keep the report in input order even on slow LLM calls.

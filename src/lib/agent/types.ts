@@ -102,7 +102,7 @@ export interface AgentState {
 }
 
 export interface LlmUsage {
-  provider: "gemini" | "groq" | "keyword";
+  provider: "gemini" | "groq" | "nebius" | "keyword";
   model: string;
   inputTokens: number;
   outputTokens: number;
