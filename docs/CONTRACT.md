@@ -182,3 +182,14 @@ Files: `src/app/(ops)/**`, `src/app/c/**`, `src/app/login/**`, `src/components/*
 ## Tool names
 
 The agent's actions are named after the TMS endpoints: `reattempt`, `address`, `payment_mode`, `rto`, `opt_out`, `check_pincode`. Keep these names unchanged.
+
+## Calls between UI, chat and voice (added after the first merge)
+
+- **Never dial a number from TMS data.** Real phone calls go only to `DEMO_CALL_TO` (a number the owner verified in Twilio).
+- `GET /api/chat/{token}` also returns `incomingCall: { id: string; status: "ringing" | "active" } | null`. The chat page polls every 3 s and shows the incoming call screen when it is `ringing`.
+- `POST /api/chat/{token}` accepts `{ text, channel?: "web" | "voice" }` (default `web`).
+- `POST /api/chat/{token}/call` takes `{ action: "start" | "accept" | "decline" | "end" }` and returns `{ incomingCall }`. `start` is the customer tapping the call button. `accept` returns `{ incomingCall, greeting: string, lang }` so the page can speak first.
+- `POST /api/ops/conversations/{id}/call` takes `{ kind: "browser" | "twilio" }`. `browser` makes the customer page ring. `twilio` dials `DEMO_CALL_TO` and returns 409 with a clear message when Twilio is not configured.
+- `POST /api/ops/conversations/{id}/remind` sends the single reminder now (the demo panel's "Simulate no reply").
+- Speech: `POST /api/voice/stt` (multipart `audio`, `conversationId`) and `POST /api/voice/tts` (`{ text, lang, conversationId }`). On `503 { fallback: "browser" }` the page uses the browser's own speech APIs. `conversationId` is the id returned by `GET /api/chat/{token}`.
+- Shared look: brand tokens live in `src/app/globals.css` (`bg-primary`, `text-ink`, `bg-accent`, ...), fonts in `src/app/layout.tsx`, icons from `lucide-react`. Light theme only.

@@ -1,26 +1,47 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* Brand tokens from the Stitch design system (indigo + amber). Light theme only. */
+@theme {
+  --color-primary: #3b3bf5;
+  --color-on-primary: #ffffff;
+  --color-primary-soft: #e1e0ff;
+  --color-on-primary-soft: #05006c;
+  --color-accent: #f59e0b;
+  --color-on-accent: #2a1700;
+  --color-accent-soft: #ffeede;
+  --color-on-accent-soft: #472a00;
+  --color-surface: #f8f7fc;
+  --color-card: #ffffff;
+  --color-surface-low: #f2efff;
+  --color-ink: #1a192e;
+  --color-ink-muted: #46445b;
+  --color-line: #e2e0f6;
+  --color-success: #15803d;
+  --color-success-soft: #dcfce7;
+  --color-warning-soft: #fef3c7;
+  --color-on-warning-soft: #78350f;
+  --color-danger: #ba1a1a;
+  --color-danger-soft: #ffdad6;
+  --color-on-danger-soft: #410002;
+  --color-call-dark: #141324;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --font-sans: var(--font-inter), var(--font-deva), var(--font-taml), var(--font-knda), system-ui, sans-serif;
+  --font-mono: var(--font-code), ui-monospace, monospace;
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
