@@ -1,19 +1,28 @@
 import { GoogleGenAI } from "@google/genai";
 import Groq from "groq-sdk";
 import { z } from "zod";
+import { modelEnv } from "../env";
 import { extractKeywords } from "./keywords";
 import type { AgentDeps, ExtractContext, Extraction, LlmUsage } from "./types";
 
-// Estimated pricing constants (INR per 1M tokens, ~₹85/USD)
 const USD_TO_INR = 85;
-const GEMINI_INPUT_INR_PER_1M = 0.1 * USD_TO_INR;
-const GEMINI_OUTPUT_INR_PER_1M = 0.4 * USD_TO_INR;
-const GROQ_INPUT_INR_PER_1M = 0.59 * USD_TO_INR;
-const GROQ_OUTPUT_INR_PER_1M = 0.79 * USD_TO_INR;
+// USD per million tokens.
+const rates = new Map<string, { input: number; output: number }>([
+  ["gemini-3.5-flash-lite", { input: 0.30, output: 2.50 }],
+  ["gemini-3.1-flash-lite", { input: 0.25, output: 1.50 }],
+  // Conservative estimate for both Groq models until prices are verified.
+  ["qwen/qwen3.8-27b", { input: 0.59, output: 0.79 }],
+  ["openai/gpt-oss-20b", { input: 0.59, output: 0.79 }],
+]);
+const highestRates = {
+  input: Math.max(...Array.from(rates.values(), rate => rate.input)),
+  output: Math.max(...Array.from(rates.values(), rate => rate.output)),
+};
 
-const DEFAULT_GEMINI_MODEL = "gemini-flash-latest";
-const DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile";
-export const LLM_TIMEOUT_MS = 6000;
+export const LLM_TIMEOUT_MS = 4_000;
+const CHAIN_TIMEOUT_MS = 10_000;
+// The orchestrator creates a new extractor for each turn.
+const skipUntil = new Map<string, number>();
 
 const LangSchema = z.enum(["en", "hinglish", "hi", "ta", "kn"]);
 const SlotSchema = z.enum(["morning", "afternoon", "evening"]);
@@ -54,14 +63,12 @@ const { type, properties, required, additionalProperties } = z.toJSONSchema(Extr
 const responseJsonSchema = { type, properties, required, additionalProperties };
 
 function estimateCostInr(
-  provider: "gemini" | "groq",
+  model: string,
   inputTokens: number,
   outputTokens: number,
 ): number {
-  const inRate = provider === "gemini" ? GEMINI_INPUT_INR_PER_1M : GROQ_INPUT_INR_PER_1M;
-  const outRate = provider === "gemini" ? GEMINI_OUTPUT_INR_PER_1M : GROQ_OUTPUT_INR_PER_1M;
-  const cost = (inputTokens * inRate + outputTokens * outRate) / 1_000_000;
-  return Math.round(cost * 1_000_000) / 1_000_000;
+  const { input, output } = rates.get(model) ?? highestRates;
+  return Math.round((inputTokens * input + outputTokens * output) * USD_TO_INR) / 1_000_000;
 }
 
 const instructions = `Extract one intent from the latest customer message about a failed delivery in India.
@@ -156,7 +163,7 @@ function modelResult(
 ) {
   const data = parseJsonResponse(raw, ctx);
   if (!data) return null;
-  const costInr = estimateCostInr(provider, inputTokens, outputTokens);
+  const costInr = estimateCostInr(model, inputTokens, outputTokens);
   return { ...data, usage: { provider, model, inputTokens, outputTokens, costInr } };
 }
 
@@ -170,8 +177,8 @@ async function withAbortTimeout<T>(
 
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
+      reject(new DOMException("Model call timed out", "TimeoutError"));
       controller.abort();
-      reject(new Error(`LLM timeout after ${ms}ms`));
     }, ms);
   });
 
@@ -183,64 +190,121 @@ async function withAbortTimeout<T>(
 }
 
 async function callGemini(
-  apiKey: string,
-  model: string,
-  prompt: string,
-  ctx: ExtractContext,
+  apiKey: string, model: string, prompt: string, ctx: ExtractContext, signal: AbortSignal,
 ): Promise<(Extraction & { usage: LlmUsage }) | null> {
-  const ai = new GoogleGenAI({ apiKey });
-  const response = await withAbortTimeout(
-    (signal) =>
-      ai.models.generateContent({
-        model,
-        contents: prompt,
-        config: {
-          responseMimeType: "application/json",
-          responseJsonSchema,
-          temperature: 0,
-          abortSignal: signal,
-        },
-      }),
-    LLM_TIMEOUT_MS,
-  );
+  // Gemini's ApiError keeps the JSON body in message but drops the headers.
+  let failedResponse: Response | undefined;
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      retryOptions: { attempts: 1 },
+      fetch: async (input, init) => {
+        const response = await fetch(input, init);
+        if (!response.ok) failedResponse = response;
+        return response;
+      },
+    },
+  });
+  const response = await ai.models.generateContent({
+    model,
+    contents: prompt,
+    config: {
+      responseMimeType: "application/json",
+      responseJsonSchema,
+      temperature: 0,
+      abortSignal: signal,
+    },
+  }).catch(error => {
+    if (failedResponse && error instanceof Error) {
+      const { status, headers } = failedResponse;
+      Object.assign(error, { status, headers });
+    }
+    throw error;
+  });
 
+  const usage = response.usageMetadata;
   return modelResult(
-    response.text ?? "", ctx, "gemini", model,
-    response.usageMetadata?.promptTokenCount, response.usageMetadata?.candidatesTokenCount,
+    response.text ?? "", ctx, "gemini", model, usage?.promptTokenCount,
+    (usage?.candidatesTokenCount ?? 0) + (usage?.thoughtsTokenCount ?? 0),
   );
 }
 
 async function callGroq(
-  apiKey: string,
-  model: string,
-  prompt: string,
-  ctx: ExtractContext,
+  apiKey: string, model: string, prompt: string, ctx: ExtractContext, signal: AbortSignal,
 ): Promise<(Extraction & { usage: LlmUsage }) | null> {
-  const groq = new Groq({ apiKey });
-  const completion = await withAbortTimeout(
-    (signal) =>
-      groq.chat.completions.create(
+  const groq = new Groq({ apiKey, maxRetries: 0, logLevel: "off" });
+  const completion = await groq.chat.completions.create(
+    {
+      model,
+      temperature: 0,
+      response_format: { type: "json_object" },
+      messages: [
         {
-          model,
-          temperature: 0,
-          response_format: { type: "json_object" },
-          messages: [
-            {
-              role: "system",
-              content: "Extract structured JSON only. Follow the user schema strictly.",
-            },
-            { role: "user", content: prompt },
-          ],
+          role: "system",
+          content: "Extract structured JSON only. Follow the user schema strictly.",
         },
-        { signal },
-      ),
-    LLM_TIMEOUT_MS,
+        { role: "user", content: prompt },
+      ],
+    },
+    { signal },
   );
 
   return modelResult(
     completion.choices[0]?.message?.content ?? "", ctx, "groq", model,
     completion.usage?.prompt_tokens, completion.usage?.completion_tokens,
   );
+}
+
+interface ModelError {
+  status?: number;
+  name?: string;
+  headers?: Headers | Record<string, string>;
+  message?: string;
+  errorDetails?: unknown;
+  details?: unknown;
+  error?: { details?: unknown };
+}
+
+function retryDelayMs(error: ModelError, now: number): number {
+  const headers = error.headers;
+  const header = headers instanceof Headers
+    ? headers.get("retry-after")
+    : headers?.["retry-after"] ?? headers?.["Retry-After"];
+  if (typeof header === "string" && header.trim()) {
+    const ms = /^\d+(?:\.\d+)?$/.test(header.trim()) ? Number(header) * 1000 : Date.parse(header) - now;
+    if (Number.isFinite(ms)) return Math.max(0, ms);
+  }
+
+  let details = error.errorDetails ?? error.details ?? error.error?.details;
+  if (!details && error.message) {
+    try {
+      details = JSON.parse(error.message)?.error?.details;
+    } catch {
+      // The error message isn't always a JSON response.
+    }
+  }
+  if (Array.isArray(details)) {
+    for (const detail of details) {
+      const delay = detail?.retryDelay;
+      if (typeof delay === "string" && /^\d+(?:\.\d+)?s$/.test(delay)) {
+        return parseFloat(delay) * 1000;
+      }
+    }
+  }
+  return 20_000;
+}
+
+function recordFailure(id: string, err: unknown): string | number {
+  const error = (err ?? {}) as ModelError;
+  const { status, name } = error;
+  if (status === 404 || status === 429) {
+    const now = Date.now();
+    const delay = status === 404 ? 600_000 : Math.min(60_000, retryDelayMs(error, now));
+    // Overlapping turns must not shorten a cooldown already in progress.
+    skipUntil.set(id, Math.max(skipUntil.get(id) ?? 0, now + delay));
+  }
+  if (typeof status === "number" && Number.isInteger(status)) return status;
+  return name === "TimeoutError" || name === "AbortError" ? "timeout" : "unknown";
 }
 
 /**
@@ -251,33 +315,40 @@ export function createLlmExtractor(env: {
   geminiKey?: string;
   groqKey?: string;
 }): AgentDeps["extract"] {
-  const geminiKey = env.geminiKey?.trim();
-  const groqKey = env.groqKey?.trim();
-  const geminiModel = process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
-  const groqModel = process.env.GROQ_MODEL?.trim() || DEFAULT_GROQ_MODEL;
+  const { GEMINI_MODEL, GROQ_MODEL } = modelEnv.parse(process.env);
+  const providers = [
+    { provider: "gemini", key: env.geminiKey?.trim(), models: GEMINI_MODEL, call: callGemini },
+    { provider: "groq", key: env.groqKey?.trim(), models: GROQ_MODEL, call: callGroq },
+  ];
+
+  const chain = providers.flatMap(({ provider, key, models, call }) =>
+    key ? models.split(",").map(model => ({ provider, key, model, call })) : [],
+  );
 
   return async (maskedText: string, ctx: ExtractContext) => {
-    if (!geminiKey && !groqKey) return extractKeywords(maskedText, ctx);
+    if (!chain.length) return extractKeywords(maskedText, ctx);
+    const deadline = Date.now() + CHAIN_TIMEOUT_MS;
     const prompt = buildPrompt(maskedText, ctx);
+    for (const { provider, key, model, call } of chain) {
+      const id = `${provider}:${model}`;
+      const now = Date.now();
+      if (now >= deadline) break;
+      if ((skipUntil.get(id) ?? 0) > now) continue;
+      skipUntil.delete(id);
 
-    if (geminiKey) {
+      let status: string | number;
       try {
-        const res = await callGemini(geminiKey, geminiModel, prompt, ctx);
-        if (res) return res;
-      } catch {
-        // Fall through to Groq
+        const result = await withAbortTimeout(
+          signal => call(key, model, prompt, ctx, signal),
+          Math.min(LLM_TIMEOUT_MS, deadline - now),
+        );
+        if (result) return result;
+        status = "200 invalid-json";
+      } catch (err) {
+        status = recordFailure(id, err);
       }
+      console.warn(`[llm] provider=${provider} model=${JSON.stringify(model)} status=${status}`);
     }
-
-    if (groqKey) {
-      try {
-        const res = await callGroq(groqKey, groqModel, prompt, ctx);
-        if (res) return res;
-      } catch {
-        // Fall through to deterministic keywords
-      }
-    }
-
     return extractKeywords(maskedText, ctx);
   };
 }

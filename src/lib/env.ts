@@ -2,15 +2,23 @@ import { z } from "zod";
 
 const optional = z.string().min(1).optional();
 const minutes = z.coerce.number().int().nonnegative();
+const modelList = (defaults: string) => z.string().optional().transform(value =>
+  value?.split(",").map(model => model.trim()).filter(Boolean).join(",") || defaults,
+);
+
+export const modelEnv = z.object({
+  GEMINI_MODEL: modelList("gemini-3.5-flash-lite,gemini-3.1-flash-lite"),
+  GROQ_MODEL: modelList("qwen/qwen3.8-27b,openai/gpt-oss-20b"),
+});
+
 const schema = z.object({
+  ...modelEnv.shape,
   TMS_BASE_URL: z.url().optional(),
   TMS_API_KEY: optional,
   TMS_TENANT_ID: optional,
   DATABASE_URL: z.url().optional(),
   GEMINI_API_KEY: optional,
-  GEMINI_MODEL: z.string().default("gemini-flash-latest"),
   GROQ_API_KEY: optional,
-  GROQ_MODEL: z.string().default("llama-3.3-70b-versatile"),
   SARVAM_API_KEY: optional,
   TWILIO_ACCOUNT_SID: optional,
   TWILIO_AUTH_TOKEN: optional,
