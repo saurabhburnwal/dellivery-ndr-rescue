@@ -1,6 +1,9 @@
 import { eq } from "drizzle-orm";
-import { conversations, llmUsage } from "@/lib/db/schema";
-import { computeMetrics } from "@/lib/orchestrator";
+import { conversations, llmUsage, voiceCalls } from "@/lib/db/schema";
+import { encrypt } from "@/lib/crypto";
+import { computeMetrics, getChat, handleChatMessage } from "@/lib/orchestrator";
+import { listTimeline } from "@/lib/timeline";
+import { browserCall, reserveTwilio, runCalls, updateTwilio } from "@/lib/voice/calls";
 import { voiceDatabase } from "./database";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, POST as tts } from "@/app/api/voice/tts/route";
@@ -191,6 +194,22 @@ describe("voice routes", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["5xx", "timeout", "network"])("falls back to browser speech for Sarvam %s", async failure => {
+    fetchMock.mockImplementation(async () => {
+      if (failure === "5xx") return new Response(null, { status: 503 });
+      if (failure === "timeout") throw new DOMException("Timed out", "TimeoutError");
+      throw new TypeError("Connection lost");
+    });
+    const speech = await postAudio(input.conversationId, wav(1));
+    const audio = await postJson(input);
+    for (const response of [speech, audio]) {
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ fallback: "browser" });
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(failure === "5xx" ? 4 : 2);
+    expect(await db.select().from(llmUsage)).toEqual([]);
+  });
+
   it("rejects invalid input without calling the provider", async () => {
     expect((await postJson({ ...input, lang: "xyz" })).status).toBe(400);
     expect((await postJson({ ...input, text: " " })).status).toBe(400);
@@ -199,5 +218,70 @@ describe("voice routes", () => {
     expect((await postAudio("bad", new Blob())).status).toBe(400);
     expect((await postAudio("bad", "string"))).toMatchObject({ status: 400 });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("call lifecycle", () => {
+  const id = input.conversationId;
+  const tick = (ms: number) => runCalls(new Date(ms), Date.now() + 5000);
+  const calls = () => db.select().from(voiceCalls).orderBy(voiceCalls.id);
+
+  it.each(["poll", "voice"])("keeps a browser call alive for 60s after a %s heartbeat", async source => {
+    const before = Date.now();
+    await browserCall(id, "start", new Date(before - 45_000));
+    if (source === "poll") {
+      expect((await getChat(id)).incomingCall?.status).toBe("active");
+    } else {
+      vi.stubEnv("TMS_BASE_URL", "https://tms.test");
+      vi.stubEnv("GEMINI_API_KEY", undefined);
+      vi.stubEnv("GROQ_API_KEY", undefined);
+      await db.update(conversations).set({ tmsKeyEnc: encrypt("test") }).where(eq(conversations.id, id));
+      await handleChatMessage(id, "Evening", "voice");
+    }
+    const [call] = await calls();
+    expect(call.heartbeatAt?.getTime()).toBeGreaterThanOrEqual(before);
+    const heartbeat = call.heartbeatAt!.getTime();
+    await tick(heartbeat + 59_999);
+    expect((await calls())[0].endedAt).toBeNull();
+    await tick(heartbeat + 60_000);
+    await tick(heartbeat + 70_000);
+    expect(await calls()).toMatchObject([{ status: "ended", endedAt: new Date(heartbeat + 60_000) }]);
+    expect((await listTimeline({ conversationId: id })).filter(e => e.type === "voice_call_ended")).toHaveLength(1);
+  });
+
+  it("never revives an expired browser call on a late poll or blocks a new call before cleanup", async () => {
+    await browserCall(id, "start", new Date(Date.now() - 61_000));
+    expect((await getChat(id)).incomingCall).toBeNull();
+    await browserCall(id, "start", new Date(Date.now() - 61_000));
+    expect(await reserveTwilio(id)).toMatchObject({ kind: "twilio" });
+    expect(await calls()).toMatchObject([{ status: "ended" }, { status: "ended" }, { status: "ringing" }]);
+  });
+
+  it("expires an active Twilio call at ten minutes even if chat is being polled", async () => {
+    const call = await reserveTwilio(id);
+    await updateTwilio(id, "CA-demo", "in-progress", call!.id);
+    const start = +call!.startedAt;
+    await tick(start + 599_999);
+    expect((await getChat(id)).incomingCall).toBeNull();
+    expect(await calls()).toMatchObject([{ status: "active", endedAt: null }]);
+    await tick(start + 600_000);
+    expect(await calls()).toMatchObject([{ status: "ended", endedAt: new Date(start + 600_000) }]);
+    expect((await browserCall(id, "ring")).incomingCall?.status).toBe("ringing");
+    await updateTwilio(id, "CA-demo", "completed", call!.id);
+    expect((await calls())[1].status).toBe("ringing");
+  });
+
+  it("ignores end while ringing, decline after accept, and accept after hangup", async () => {
+    const ring = await browserCall(id, "ring");
+    expect(await browserCall(id, "end")).toEqual(ring);
+    const tabs = await Promise.all([browserCall(id, "accept"), browserCall(id, "accept")]);
+    expect(tabs.filter(result => "greeting" in result)).toHaveLength(1);
+    expect(tabs[0].incomingCall).toEqual({ ...ring.incomingCall, status: "active" });
+    expect((await browserCall(id, "decline")).incomingCall).toEqual(tabs[0].incomingCall);
+    expect(await calls()).toMatchObject([{ status: "active", endedAt: null }]);
+    await browserCall(id, "end");
+    expect(await browserCall(id, "accept")).toEqual({ incomingCall: null });
+    expect(await calls()).toMatchObject([{ status: "ended" }]);
+    expect((await listTimeline({ conversationId: id })).map(e => e.type)).toEqual(["voice_call_started", "voice_call_ended"]);
   });
 });

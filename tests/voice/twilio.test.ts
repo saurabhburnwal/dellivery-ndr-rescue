@@ -6,6 +6,8 @@ import { POST as status } from "@/app/api/voice/twilio/status/route";
 import { login, sessionCookie } from "@/lib/auth";
 import { encrypt } from "@/lib/crypto";
 import { conversations, messages, voiceCalls } from "@/lib/db/schema";
+import { setTakeover } from "@/lib/orchestrator";
+import * as calls from "@/lib/voice/calls";
 import { voiceDatabase } from "./database";
 import optedOut from "../fixtures/tms/opt_out_ok.json";
 import twilio from "twilio";
@@ -180,6 +182,23 @@ describe("Twilio HTTP callbacks", () => {
       expect((await route(new Request(base, { method: "POST" }))).status).toBe(403);
     }
     expect(await db.select().from(voiceCalls)).toHaveLength(0);
+  });
+
+  it("does not speak a stale greeting after takeover and release", async () => {
+    const { url } = await dial();
+    const greeting = vi.spyOn(calls, "greeting").mockImplementationOnce(async id => {
+      await setTakeover(id, true);
+      await setTakeover(id, false);
+      return "Stale greeting";
+    });
+    try {
+      const body = await (await twiml(signed(url, { CallSid: sid }))).text();
+      expect(greeting).toHaveBeenCalledOnce();
+      expect(body).toContain("<Hangup/>");
+      expect(body).not.toContain("<Play>");
+    } finally {
+      greeting.mockRestore();
+    }
   });
 
   it("signs audio, gathers a real STOP turn, plays one confirmation and hangs up", async () => {

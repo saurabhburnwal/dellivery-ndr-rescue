@@ -15,6 +15,13 @@
       "when": 1798362857450,
       "tag": "0001_conversation_safety_and_calls",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798367012640,
+      "tag": "0002_durable_turns_and_call_heartbeat",
+      "breakpoints": true
     }
   ]
 }

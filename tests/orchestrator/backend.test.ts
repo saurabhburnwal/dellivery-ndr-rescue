@@ -28,6 +28,7 @@ import {
 } from "@/lib/agent";
 import { decrypt, encrypt, webhookSignature } from "@/lib/crypto";
 import { setDbForTests } from "@/lib/db";
+import { withLease } from "@/lib/db/lease";
 import * as schema from "@/lib/db/schema";
 import {
   computeMetrics, getConversationDetail, handleCustomerMessage, ingestOpenNdrs,
@@ -36,6 +37,7 @@ import {
 import { listTimeline } from "@/lib/timeline";
 import { pauseBucket, takeToken } from "@/lib/tms/bucket";
 import { TmsClient } from "@/lib/tms/client";
+import * as tms from "@/lib/tms/client";
 import byAwb from "../fixtures/tms/ndr_by_awb.json";
 import ndrList from "../fixtures/tms/ndr_list.json";
 import sandbox from "../fixtures/tms/sandbox_ndr_created.json";
@@ -308,8 +310,9 @@ describe("agent turns", () => {
     await Promise.all([send(conversationId, "tomorrow evening"), send(conversationId)]);
     expect(vi.mocked(agentStep).mock.calls[1][0]).toMatchObject({ phase: "confirm_slot", pending: action });
     const detail = await getConversationDetail(conversationId);
+    // Both arrivals are now durable before the first slow turn finishes.
     expect(detail.messages.map(m => m.text)).toEqual([
-      "When can we deliver?", "tomorrow evening", "Confirm?", "yes", "Scheduled.",
+      "When can we deliver?", "tomorrow evening", "yes", "Confirm?", "Scheduled.",
     ]);
   });
 
@@ -437,15 +440,18 @@ describe("HTTP surfaces", () => {
       }
       return chat.conversation.pending;
     };
+    const id = expect.stringMatching(/^[A-Za-z0-9_-]{8,32}$/);
     expect(await proposal("collect_slot", { ...action, date: "", note: "internal" }))
-      .toEqual({ type: "reattempt", slot: action.slot });
+      .toEqual({ id, type: "reattempt", slot: action.slot });
     expect(await proposal("collect_slot", { ...action, note: "internal" }))
-      .toEqual({ type: "reattempt", date: action.date });
-    expect(await proposal("confirm_slot", { ...action, note: "internal" })).toEqual(action);
-    expect(await proposal("confirm_prepaid", { type: "payment_mode", mode: "prepaid" })).toEqual({ type: "payment_mode" });
-    expect(await proposal("confirm_rto", { type: "rto", reason: "internal" })).toEqual({ type: "rto" });
+      .toEqual({ id, type: "reattempt", date: action.date });
+    expect(await proposal("confirm_slot", { ...action, note: "internal" })).toEqual({ ...action, id });
+    expect(await proposal("confirm_prepaid", { type: "payment_mode", mode: "prepaid" })).toEqual({ id, type: "payment_mode" });
+    expect(await proposal("confirm_rto", { type: "rto", reason: "internal" })).toEqual({ id, type: "rto" });
     const delivery = { type: "address", line1: "Unit 6", landmark: "Library", city: "Mumbai", pincode: "400013" } as const;
-    expect(await proposal("confirm_address", delivery)).toEqual(delivery);
+    const addressCard = await proposal("confirm_address", delivery);
+    expect(addressCard).toEqual({ ...delivery, id });
+    expect((await proposal("confirm_address", { ...delivery, landmark: "School" })).id).not.toBe(addressCard.id);
     expect(await proposal("closed", { type: "opt_out" })).toBeNull();
   });
 
@@ -596,7 +602,8 @@ describe("turn leases and recovery", () => {
     fetchMock.mockImplementationOnce(async () => {
       const [row] = await db.select().from(conversations);
       expect(row.lockToken).toBeTruthy();
-      expect(+row.lockedUntil! - Date.now()).toBeGreaterThan(90_000);
+      expect(+row.lockedUntil! - Date.now()).toBeGreaterThan(28_000);
+      expect(+row.lockedUntil! - Date.now()).toBeLessThanOrEqual(30_000);
       return Response.json({ ...scheduled.body, awb });
     });
     const results = await Promise.all([send(conversationId), send(conversationId)]);
@@ -688,15 +695,15 @@ describe("turn leases and recovery", () => {
     const real = await vi.importActual<typeof import("@/lib/agent")>("@/lib/agent");
     vi.mocked(agentStep).mockImplementation(real.agentStep);
     let callStatus: number | undefined;
-    let opsReply: unknown;
+    let opsStatus: number | undefined;
     vi.spyOn(TmsClient.prototype, "write").mockImplementationOnce(async () => {
       callStatus = (await callOps(request({ kind: "browser" }, cookie), params(conversationId))).status;
-      opsReply = await (await messageOps(request({ text: "Hello" }, cookie), params(conversationId))).json();
+      opsStatus = (await messageOps(request({ text: "Hello" }, cookie), params(conversationId))).status;
       return { status: "unknown" };
     });
     const response = await send(conversationId, "STOP");
     expect(callStatus).toBe(409);
-    expect(opsReply).toEqual({ messages: [] });
+    expect(opsStatus).toBe(409);
     expect(response.status).toBe("handed_off");
     expect(response.messages).toHaveLength(1);
     expect((await send(conversationId, "STOP")).messages).toEqual([]);
@@ -881,5 +888,287 @@ describe("browser calls and follow-up", () => {
       expect((await response.json()).error).toContain("DEMO_CALL_TO");
     }
     expect(await db.select().from(schema.voiceCalls)).toHaveLength(0);
+  });
+});
+
+describe("chat confirmation and message identity", () => {
+  async function chat() {
+    const { conversationId, token } = await start();
+    const context = { params: Promise.resolve({ token }) };
+    return {
+      conversationId,
+      read: async () => (await readChat(request({}), context)).json(),
+      post: (body: unknown) => messageChat(request(body), context),
+    };
+  }
+
+  it("reads back the current proposal when another tab confirms a stale slot", async () => {
+    const { post, read } = await chat();
+    async function propose(slot: "morning" | "evening") {
+      await db.update(conversations).set({
+        status: "awaiting_confirmation", agentState: { ...initial, phase: "confirm_slot", pending: { ...action, slot } },
+      });
+      return (await read()).conversation.pending.id;
+    }
+    const morning = await propose("morning");
+    const evening = await propose("evening");
+    expect(morning).not.toBe(evening);
+    const stale = await post({ text: "Yes", pendingId: morning });
+    expect(await stale.json()).toEqual({ messages: [{ text: expect.stringMatching(/evening/i) }] });
+    expect((await read()).conversation.pending).toEqual({ ...action, id: evening });
+    expect(agentStep).not.toHaveBeenCalled();
+    expect(await db.select().from(tmsWrites)).toEqual([]);
+    fetchMock.mockResolvedValueOnce(Response.json({ ...scheduled.body, awb }));
+    expect(await (await post({ text: "Yes", pendingId: evening })).json()).toEqual({ messages: [{ text: "Scheduled." }] });
+    expect(await db.select().from(tmsWrites)).toMatchObject([{ status: "ok", payload: { slot: "evening" } }]);
+  });
+
+  it("returns a partial slot draft without inventing a confirmable request", async () => {
+    const { post, read } = await chat();
+    const real = await vi.importActual<typeof import("@/lib/agent")>("@/lib/agent");
+    vi.mocked(agentStep).mockImplementation(real.agentStep);
+    vi.mocked(createLlmExtractor).mockReturnValue(async () => ({ intent: "provide_slot", slot: "evening", language: "en" }));
+    expect((await read()).conversation.slotDraft).toBeNull();
+    await post({ text: "evening" });
+    expect((await read()).conversation).toMatchObject({
+      phase: "collect_slot", pending: null, slotDraft: { slot: "evening" },
+    });
+  });
+
+  it("replays only the original replies to a UUID even across concurrent retries, redaction and later turns", async () => {
+    const { post, read, conversationId } = await chat();
+    const body = { text: "Test Customer", clientId: randomUUID() };
+    expect((await post({ ...body, clientId: "invalid" })).status).toBe(400);
+    vi.mocked(agentStep).mockResolvedValueOnce({ state: initial, actions: [], replies: ["One", "Two"] });
+    const original = { messages: [{ text: "One" }, { text: "Two" }] };
+    const responses = await Promise.all([post(body), post(body)]);
+    for (const response of responses) expect(await response.json()).toEqual(original);
+    await setTakeover(conversationId, true);
+    const silent = { ...body, clientId: randomUUID() };
+    expect(await (await post(silent)).json()).toEqual({ messages: [] });
+    await setTakeover(conversationId, false);
+    expect(await (await post(silent)).json()).toEqual({ messages: [] });
+    expect(await (await post(body)).json()).toEqual(original);
+    expect(agentStep).toHaveBeenCalledTimes(1);
+    const history = (await read()).messages;
+    expect(history).toHaveLength(5);
+    expect(history[1]).toMatchObject({ text: "Test ••••", clientId: body.clientId });
+    expect(history[4]).toMatchObject({ text: "Test ••••", clientId: silent.clientId });
+    expect((await listTimeline({ conversationId })).filter(e => e.type === "message_received")).toHaveLength(2);
+
+    tmsApiKey = randomUUID();
+    const other = await chat();
+    vi.mocked(agentStep).mockResolvedValueOnce({ state: initial, actions: [], replies: ["Other"] });
+    expect(await (await other.post(body)).json()).toEqual({ messages: [{ text: "Other" }] });
+  });
+});
+
+describe("durable turns under contention", () => {
+  it("saves STOP during a slow turn, suppresses that turn and finishes STOP when the lease clears", async () => {
+    const { conversationId } = await start();
+    const real = await vi.importActual<typeof import("@/lib/agent")>("@/lib/agent");
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    vi.mocked(agentStep).mockImplementation(real.agentStep).mockImplementationOnce(async () => {
+      started.resolve();
+      await resume.promise;
+      return { state: initial, replies: ["Too late"], actions: [action] };
+    });
+    fetchMock.mockResolvedValueOnce(Response.json({ ...scheduled.body, awb, opted_out: true }));
+    const earlier = send(conversationId, "yes");
+    await started.promise;
+    const stop = send(conversationId, "STOP");
+    try {
+      await vi.waitFor(async () => {
+        const [row] = await db.select().from(conversations);
+        expect(row.optedOut).toBe(true);
+        expect(row.lockToken).toBeTruthy();
+      });
+    } finally {
+      resume.resolve();
+    }
+    expect((await earlier).messages).toEqual([]);
+    expect((await stop).messages).toHaveLength(1);
+    expect(await db.select().from(tmsWrites)).toMatchObject([{ action: "opt_out", status: "ok" }]);
+    const detail = await getConversationDetail(conversationId);
+    expect(detail.messages.map(m => m.role)).toEqual(["agent", "customer", "customer", "agent"]);
+    expect(detail.messages.map(m => m.text)).not.toContain("Too late");
+  });
+
+  it("stores STOP before waiting, returns retryable 409, and processes it on retry exactly once", async () => {
+    const { token, conversationId } = await start();
+    const context = { params: Promise.resolve({ token }) };
+    const clientId = randomUUID();
+    const stop = () => messageChat(request({ text: "STOP", clientId }), context);
+    await db.update(conversations).set({ lockToken: "other", lockedUntil: new Date(Date.now() + 30_000) });
+    const deadline = Date.now() + 100;
+    vi.spyOn(tms, "requestDeadline").mockReturnValueOnce(deadline);
+    const busy = await stop();
+    expect(Date.now()).toBeGreaterThanOrEqual(deadline);
+    expect(busy.status).toBe(409);
+    expect(await busy.json()).toEqual({ error: expect.any(String), retryable: true });
+    const detail = await getConversationDetail(conversationId);
+    expect(detail.messages.at(-1)).toMatchObject({ role: "customer", text: "STOP", clientId });
+    expect(detail.conversation.optedOut).toBe(true);
+    expect(agentStep).not.toHaveBeenCalled();
+
+    await db.update(conversations).set({ lockedUntil: new Date(Date.now() - 1) });
+    const real = await vi.importActual<typeof import("@/lib/agent")>("@/lib/agent");
+    vi.mocked(agentStep).mockImplementation(real.agentStep);
+    fetchMock.mockResolvedValueOnce(Response.json({ ...scheduled.body, awb, opted_out: true }));
+    const result = await (await stop()).json();
+    expect(result.messages).toHaveLength(1);
+    expect(await (await stop()).json()).toEqual(result);
+    expect(agentStep).toHaveBeenCalledTimes(1);
+    expect(await db.select().from(messages)).toHaveLength(3);
+    expect(await db.select().from(tmsWrites)).toMatchObject([{ action: "opt_out", status: "ok" }]);
+  });
+
+  it("returns 503 to a busy eval caller and recovers its stored message without a browser retry", async () => {
+    vi.stubEnv("TMS_API_KEY", undefined);
+    const { conversationId } = await start();
+    await db.update(conversations).set({ lockToken: "crashed", lockedUntil: new Date(Date.now() + 30_000) });
+    vi.spyOn(tms, "requestDeadline").mockReturnValueOnce(Date.now() + 50);
+    const response = await messageEval(request({ text: "Evening" }), params(conversationId));
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: expect.any(String) });
+    expect((await getConversationDetail(conversationId)).messages.at(-1)?.text).toBe("Evening");
+    await db.update(conversations).set({ lockedUntil: new Date(0) });
+    vi.mocked(agentStep).mockResolvedValueOnce({ state: initial, actions: [], replies: ["Which day?"] });
+    await runTick();
+    await runTick();
+    expect(agentStep).toHaveBeenCalledTimes(1);
+    expect((await getConversationDetail(conversationId)).messages.at(-1)?.text).toBe("Which day?");
+  });
+
+  it("renews an unexpired 30-second lease while working, then stops renewing", async () => {
+    const { conversationId } = await start();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await withLease(conversationId, Date.now() + 90_000, async row => {
+        await db.update(conversations).set({ lockedUntil: new Date(Date.now() + 5_000) });
+        await vi.advanceTimersByTimeAsync(10_000);
+        const [renewed] = await db.select().from(conversations);
+        expect(renewed.lockToken).toBe(row.lockToken);
+        expect(+renewed.lockedUntil! - Date.now()).toBeGreaterThan(28_000);
+        expect(+renewed.lockedUntil! - Date.now()).toBeLessThanOrEqual(30_000);
+      });
+      expect(vi.getTimerCount()).toBe(0);
+      expect(await db.select().from(conversations)).toMatchObject([{ lockToken: null, lockedUntil: null }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("changes after a booking", () => {
+  async function book() {
+    const { conversationId } = await start();
+    fetchMock.mockResolvedValueOnce(Response.json({ ...scheduled.body, awb }));
+    await send(conversationId);
+    const { conversation } = await getConversationDetail(conversationId);
+    const real = await vi.importActual<typeof import("@/lib/agent")>("@/lib/agent");
+    vi.mocked(agentStep).mockImplementation(real.agentStep);
+    const { resolved, rescuedPct, medianMinutesToResolve, costPerRescueInr } = await computeMetrics();
+    expect(resolved).toBe(1);
+    return {
+      conversationId, resolvedAt: conversation.resolvedAt,
+      metrics: { resolved, rescuedPct, medianMinutesToResolve, costPerRescueInr },
+    };
+  }
+
+  it("hands a change to ops once while retaining the original booking and rescue metrics", async () => {
+    const { conversationId, resolvedAt, metrics } = await book();
+    expect((await send(conversationId, "thanks")).messages).toEqual([]);
+    const change = await send(conversationId, "Actually change to tomorrow morning");
+    expect(change.messages).toEqual([{ text: expect.stringMatching(/already saved.*team/i) }]);
+    expect((await send(conversationId, "Change the date please")).messages).toEqual([]);
+    const detail = await getConversationDetail(conversationId);
+    expect(detail.conversation).toMatchObject({
+      status: "handed_off", outcome: "reattempt", resolvedAt, agentState: { phase: "handed_off" },
+    });
+    expect(detail.timeline.filter(e => e.type === "handoff")).toHaveLength(1);
+    expect(await db.select().from(tmsWrites)).toHaveLength(1);
+    expect(await computeMetrics()).toMatchObject({ ...metrics, handedOff: 1 });
+  });
+
+  it.each([false, true])("counts both a rescue and a later opt-out (recovery %s)", async recover => {
+    vi.stubEnv("TMS_API_KEY", undefined);
+    const { conversationId, resolvedAt, metrics } = await book();
+    if (recover) vi.spyOn(TmsClient.prototype, "write").mockResolvedValueOnce({ status: "unknown" });
+    fetchMock.mockResolvedValueOnce(Response.json({ ...scheduled.body, awb, opted_out: true }));
+    expect((await send(conversationId, "STOP")).messages).toHaveLength(1);
+    if (recover) await runTick(new Date(Date.now() + 121_000));
+    expect((await send(conversationId, "change date")).messages).toEqual([]);
+    const detail = await getConversationDetail(conversationId);
+    expect(detail.conversation).toMatchObject({
+      outcome: "reattempt", resolvedAt, optedOut: true, agentState: { optedOut: true, outcome: "reattempt" },
+    });
+    expect(await computeMetrics()).toMatchObject({ ...metrics, optedOut: 1 });
+    expect(detail.timeline.filter(e => e.type === "opt_out")).toHaveLength(1);
+  });
+});
+
+describe("takeover races", () => {
+  it("rejects an ops tab that sends after another tab released takeover", async () => {
+    const { conversationId } = await start();
+    const cookie = await opsCookie();
+    await setTakeover(conversationId, true);
+    await setTakeover(conversationId, false);
+    const response = await messageOps(request({ text: "stale" }, cookie), params(conversationId));
+    expect(response.status).toBe(409);
+    expect((await getConversationDetail(conversationId)).messages).toHaveLength(1);
+  });
+
+  it("drops a pincode reply if ops took over, replied and released during validation", async () => {
+    const { conversationId } = await start();
+    const cookie = await opsCookie();
+    let manual: Response | undefined;
+    fetchMock.mockImplementationOnce(async () => {
+      await setTakeover(conversationId, true);
+      manual = await messageOps(request({ text: "I'll check this." }, cookie), params(conversationId));
+      await setTakeover(conversationId, false);
+      return Response.json(pincode.body);
+    });
+    vi.mocked(agentStep).mockImplementationOnce(async (state, _, __, deps) => {
+      await deps.checkPincode("400013");
+      return { state: { ...state, phase: "confirm_address" }, replies: ["Confirm?"], actions: [] };
+    });
+    expect((await send(conversationId, "400013")).messages).toEqual([]);
+    expect(manual?.status).toBe(200);
+    const detail = await getConversationDetail(conversationId);
+    expect(detail.conversation).toMatchObject({ status: "active", humanTakeover: false, takeoverVersion: 2 });
+    expect(detail.messages.map(m => m.role)).toEqual(["agent", "customer", "ops"]);
+    expect(await db.select().from(tmsWrites)).toEqual([]);
+  });
+
+  it("suppresses a completed write's reply after takeover and release mid-request", async () => {
+    const { conversationId } = await start();
+    fetchMock.mockImplementationOnce(async () => {
+      await setTakeover(conversationId, true);
+      await setTakeover(conversationId, false);
+      return Response.json({ ...scheduled.body, awb });
+    });
+    expect(await send(conversationId)).toMatchObject({ status: "resolved", messages: [] });
+    expect((await getConversationDetail(conversationId)).conversation.outcome).toBe("reattempt");
+    expect(await db.select().from(tmsWrites)).toMatchObject([{ status: "ok" }]);
+  });
+
+  it("rechecks takeover before a TMS retry, including scheduled recovery", async () => {
+    vi.stubEnv("TMS_API_KEY", undefined);
+    const { conversationId } = await start();
+    fetchMock.mockImplementationOnce(async () => {
+      await setTakeover(conversationId, true);
+      await setTakeover(conversationId, false);
+      return new Response(null, { status: 503 });
+    });
+    expect(await send(conversationId)).toMatchObject({ status: "active", messages: [] });
+    await runTick(new Date(Date.now() + 121_000));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(await db.select().from(tmsWrites)).toMatchObject([{ attempts: 1 }]);
+    // A new explicit confirmation after release can resume the same write.
+    fetchMock.mockResolvedValueOnce(Response.json({ ...scheduled.body, awb }));
+    expect(await send(conversationId)).toMatchObject({ status: "resolved", messages: [{ text: "Scheduled." }] });
+    expect(await db.select().from(tmsWrites)).toMatchObject([{ status: "ok", attempts: 2, takeoverVersion: 2 }]);
   });
 });
