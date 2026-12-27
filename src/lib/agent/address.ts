@@ -69,7 +69,7 @@ export function keepsOriginalAddress(raw: string, collecting: boolean) {
 const unit = /\[HOUSE(?:_\d+)?\]|\b(?:flat|house|door|plot|office|room|kiosk|shop|unit|no\.?)\s*#?\s*[a-z]?\d/iu;
 const pinLabel = /(?:\bpin(?:\s*code)?|पिन(?:\s*(?:कोड|नंबर))?|பின்(?:கோடு)?|ಪಿನ್(?:‌?\s*ಕೋಡ್)?)\s*(?:is|hai|है)?[\s:=-]*$/iu;
 
-function pinDigits(value: string) {
+export function pinDigits(value: string) {
   return value.replace(/[०-९௦-௯೦-೯]/gu, digit => {
     const zero = digit >= "೦" ? "೦" : digit >= "௦" ? "௦" : "०";
     return String(digit.charCodeAt(0) - zero.charCodeAt(0));
