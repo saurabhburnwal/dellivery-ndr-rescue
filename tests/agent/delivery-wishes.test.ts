@@ -34,6 +34,8 @@ function answer(phase: keyof typeof proposals, text: string, lang: Lang, intent?
 
 const wantsParcel: Record<Lang, string[]> = {
   en: [
+    "undo the return", "yes cancel the return", "cancel return", "return request please cancel", "reverse my cancellation",
+    "cancel the return", "don't return it", "please withdraw my return request",
     "yes I want the parcel", "I need it", "yes I still want this order", "sure, please deliver it",
     "yes bring it home", "send the package to my house", "I'd like to receive it", "yes, I'll accept the parcel",
     "please give it to me", "I want my order", "yes send it to me", "I need this delivered",
@@ -42,6 +44,7 @@ const wantsParcel: Record<Lang, string[]> = {
     "yes I actually need the package",
   ],
   hinglish: [
+    "return cancel karo", "return ko cancel kar do", "return request ko rok do",
     "haan mujhe chahiye", "han parcel chahie", "haan ghar bhej do", "ji de do", "haan le aao",
     "mujhe order lena hai", "ji mera parcel dedo", "haan mere ghar pe bhejna", "haan ghar bhijwa do",
     "mujhe chahiye bhai", "haan mujhe parcel de dijiye", "haan laa do", "maine mana nahi kiya",
@@ -49,6 +52,7 @@ const wantsParcel: Record<Lang, string[]> = {
     "haan parcel bhej do", "haan main lena chahta hu", "mujhe order chahye", "haan mere paas bhijwao", "mujhe dedo ji",
   ],
   hi: [
+    "रिटर्न कैंसल करो", "वापसी रद्द कर दीजिए",
     "हाँ मुझे चाहिए", "जी मेरा पार्सल चाहिए", "हाँ घर भेज दो", "हाँ मुझे दे दो", "हाँ ले आओ",
     "मुझे ऑर्डर लेना है", "जी घर पर भिजवा दीजिए", "हाँ पार्सल दे दीजिए", "हाँ मुझे डिलीवर कर दो",
     "ऑर्डर मुझे चाहिये", "हाँ ला दो", "हाँ घर तक पहुँचा दो", "मैंने मना नहीं किया",
@@ -56,6 +60,7 @@ const wantsParcel: Record<Lang, string[]> = {
     "हाँ पार्सल भेज दो", "हाँ मुझे सामान दो", "मैं लेना चाहता हूं", "हाँ मुझे भेजिए", "हाँ घर भिजवा दो",
   ],
   ta: [
+    "ரிட்டர்ன் கேன்சல் பண்ணுங்க", "ரிட்டர்ன் ரத்து செய்யுங்கள்", "ரிட்டர்னை ரத்து செய்",
     "ஆம் எனக்கு வேண்டும்", "ஆமா பார்சல் வேணும்", "சரி வீட்டுக்கு அனுப்புங்க", "ஆம் எனக்குக் கொடுங்கள்",
     "ஆமாம் கொண்டு வாருங்கள்", "வீட்டிற்கு அனுப்பவும்", "எனக்கு டெலிவரி செய்யுங்கள்", "நான் வாங்கிக்கிறேன்",
     "வேண்டாம் என்று சொல்லவில்லை", "aama enakku venum", "seri parcel vendum", "aama veetukku anuppunga",
@@ -63,6 +68,7 @@ const wantsParcel: Record<Lang, string[]> = {
     "ஆம் எனக்கு அனுப்புங்க", "ஆம் எனக்கு வேனும்", "aama enakku anuppunga", "சரி பார்சல் அனுப்புங்க", "ஆம் கொண்டு வாங்க",
   ],
   kn: [
+    "ರಿಟರ್ನ್ ರದ್ದು ಮಾಡಿ", "ವಾಪಸ್ ಕಳಿಸಬೇಡಿ", "ರಿಟರ್ನ್ ಅನ್ನು ರದ್ದು ಮಾಡಿ",
     "ಹೌದು ನನಗೆ ಬೇಕು", "ಸರಿ ಪಾರ್ಸೆಲ್ ಬೇಕು", "ಹೌದು ಮನೆಗೆ ಕಳುಹಿಸಿ", "ಹೌದು ನನಗೆ ಕೊಡಿ",
     "ಹೌದು ತಂದು ಕೊಡಿ", "ಮನೆಗೆ ಕಳಿಸಿ", "ನನಗೆ ಡೆಲಿವರಿ ಮಾಡಿ", "ನಾನು ತೆಗೆದುಕೊಳ್ಳುತ್ತೇನೆ",
     "ಬೇಡ ಅಂತ ಹೇಳಿಲ್ಲ ನನಗೆ ಬೇಕು", "ಬೇಡ ಎಂದು ಹೇಳಿಲ್ಲ", "haudu nanage beku", "howdu parcel beku",
@@ -142,6 +148,31 @@ it.each(["yes I want to collect the parcel", "yes I need a receipt", "yes I need
   },
 );
 
+it.each(["Yes, I am listening", "yes, I can hear you", "haan bolo", "haan sun raha hu", "हाँ सुन रहा हूँ", "சரி பேசுங்க", "ಹೌದು ಹೇಳಿ"])(
+  "does not treat conversation as consent to any pending action — %s", async text => {
+    for (const phase of Object.keys(proposals) as (keyof typeof proposals)[]) {
+      for (const intent of [undefined, "confirm_yes"] as const) {
+        const result = await answer(phase, text, "en", intent);
+        expect(result.actions, phase).toEqual([]);
+        expect(result.state.pending, phase).toEqual(proposals[phase]);
+      }
+    }
+  },
+);
+
+it.each([
+  ["confirm_address", "hinglish", "haan bilkul badal do"],
+  ["confirm_address", "ta", "சரி அந்த வீட்டுக்கு அனுப்புங்க"],
+  ["confirm_address", "en", "yes deliver it home"],
+  ["confirm_prepaid", "ta", "seri link share pannunga"],
+] as const)("accepts agreement to %s in %s — %s", async (phase, lang, text) => {
+  expect((await answer(phase, text, lang)).actions).toEqual([proposals[phase]]);
+});
+
+it("does not approve a payment change when asked to cancel the link", async () => {
+  expect((await answer("confirm_prepaid", "yes cancel the payment link", "en", "confirm_yes")).actions).toEqual([]);
+});
+
 const ambiguousReplies: Record<Lang, string[]> = {
   en: [
     "yes let it come", "yes I am listening", "yes set it aside", "yes please let it through",
@@ -172,10 +203,14 @@ const ambiguousReplies: Record<Lang, string[]> = {
 
 const returnConfirmations: Record<Lang, string[]> = {
   en: [
+    "confirm return", "confirm the cancellation",
+    "Yes, go ahead with the return",
     "YES!", "yes please", "Please, yes sir", "yes do it", "yes go ahead", "sure, thank you",
     "okay please proceed", "yes please send it back", "cancel my order", "it isn't mine", "yes return please",
   ],
   hinglish: [
+    "return confirm karo",
+    "haan ek aa chuka ye return hi karo", "Haan wahi kar do",
     "haan", "ji haan bilkul", "haan bhai kar do", "haan bhej do", "haan ji please", "haan bhaiya kardo",
     "theek hai sir", "haan wapas bhejo", "mujhe nahi chahiye", "maine order nahi kiya", "haan return krdo",
   ],
@@ -249,3 +284,95 @@ it.each(["yes on Sun", "yes?", "yes please do", "please do it", "ji bhai", "स�
     }
   },
 );
+
+const actionReplies = {
+  confirm_slot: {
+    accept: [
+      "Please fix that delivery slot, I'll be waiting", "Lock the morning slot in for me, boss",
+      "Book tomorrow morning, I will be at home", "haan bhai slot pakka book kar dena", "कल सुबह की डिलीवरी बुक कर दीजिए",
+      "கண்டிப்பா நாளை காலை புக் பண்ணுங்க", "seri anna naalai kaalai fix pannunga pa",
+      "ಖಂಡಿತ ನಾಳೆ ಬೆಳಿಗ್ಗೆ ಬುಕ್ ಮಾಡಿ", "haudu anna naale beligge schedule maadi", "send it tomorrow morning",
+    ],
+    refuse: [
+      "yes book it unless I call", "please fix the slot, my husband decides", "schedule it Tuesday morning",
+      "yes confirm the slot, I am listening", "haan book karo par abhi nahi", "बुक मत करो",
+      "புக் பண்ணுங்க ஆனால் வீட்டில் இல்லை", "book pannunga aana apram", "ಬುಕ್ ಮಾಡಿ ಆದರೆ ನಾಳೆ ಬೇಡ",
+      "book maadi adre swalpa wait", "Yes that time feels awkward",
+    ],
+  },
+  confirm_prepaid: {
+    accept: [
+      "Convert my order to prepaid please", "Send me the payment link, I'll pay online", "Yes switch it from COD to prepaid",
+      "bhai UPI link bhej dena main pay kar dunga", "प्रीपेड में बदल दीजिए", "हाँ जी भुगतान लिंक भेज दीजिए",
+      "ஆன்லைனுக்கு மாற்றுங்க அண்ணா", "kandippa payment link anuppunga nga",
+      "ಪಾವತಿ ಲಿಂಕ್ ಕಳಿಸಿ ಸರ್", "khandita prepaid ge change maadi", "Please share that UPI link right away",
+    ],
+    refuse: [
+      "convert if there is no charge", "please send the link later", "change to prepaid and cancel delivery",
+      "haan link bhejo lekin cash chahiye", "लिंक मत भेजना", "லிங்க் அனுப்ப வேண்டாம்",
+      "link anuppunga aana wait", "ಲಿಂಕ್ ಕಳಿಸಬೇಡಿ", "prepaid ge change maadi adre COD beku", "yes I'll ask my dad",
+    ],
+  },
+  confirm_rto: {
+    accept: [
+      "Mark this parcel for return please", "Yes send that package back to the seller", "cancel", "Return it, I do not need the parcel",
+      "haan ji wapas hi bhijwa do", "रिटर्न मार्क कर दीजिए भैया", "பார்சல் வேண்டாம் திருப்பி அனுப்புங்க",
+      "seri anna thiruppi anuppunga", "ದಯವಿಟ್ಟು ವಾಪಸ್ ಕಳುಹಿಸಿ", "haudu anna raddu maadi",
+    ],
+    refuse: [
+      "yes cancel my return", "please mark return only when I confirm", "send it back and send a replacement",
+      "haan return karo magar abhi ruko", "रिटर्न करना है क्या", "ரிட்டர்ன் பண்ண வேண்டாம்",
+      "return pannunga aana konjam iru", "ವಾಪಸ್ ಕಳುಹಿಸಬೇಡಿ", "cancel maadi adre wait", "Yes, I hear you",
+    ],
+  },
+  confirm_address: {
+    accept: [
+      "Please use this address for my parcel", "Save those details boss", "Yes update the address as discussed",
+      "bhai isi pate ko save kar lo", "हाँ जी इस पते को सेव करो", "இந்த முகவரியை சேமிங்க",
+      "indha address save pannidunga pa", "ಈ ವಿಳಾಸವನ್ನು ಬಳಸಿ", "ide address update maadi anna",
+    ],
+    refuse: [
+      "use this address but change the PIN", "save it after I check", "update to Flat 52 Lake Road",
+      "address update karo agar possible hai", "पता सेव मत करो", "முகவரியை சேமிக்க வேண்டாம்",
+      "save pannunga aana vera address", "ವಿಳಾಸ ಉಳಿಸಿ ಆದರೆ ಬದಲಾವಣೆ ಇದೆ", "save maadi adre bere address",
+      "yes someone else will decide",
+    ],
+  },
+};
+
+for (const phase of Object.keys(actionReplies) as (keyof typeof actionReplies)[]) {
+  describe(phase + " instructions", () => {
+    it.each(actionReplies[phase].accept)("accepts %s", async text => {
+      expect(checkExplicitConsent(text, proposals[phase], now).allowed).toBe(true);
+      expect((await answer(phase, text, "en")).actions).toEqual([proposals[phase]]);
+    });
+    it.each(actionReplies[phase].refuse)("rejects %s", async text => {
+      expect(checkExplicitConsent(text, proposals[phase], now).allowed).toBe(false);
+      expect((await answer(phase, text, "en", "confirm_yes")).actions).toEqual([]);
+    });
+  });
+}
+
+it.each(["cancel karke wapas bhej do, galti se duplicate order ho gaya", "sahi hai, wapas hi bhijwa do"])(
+  "reads back a return from the refusal question — %s", async text => {
+    const result = await agentStep(openingMessage(ndr).state, ndr, text, {
+      extract: async (input, ctx) => extractKeywords(input, ctx),
+      now: () => now, checkPincode: async () => ({ serviceable: true }),
+    });
+    expect(result.actions).toEqual([]);
+    expect(result.state.pending).toEqual(rto);
+  },
+);
+
+it.each(["that is right", "sahi hai", "correct", "confirmed", "yup", "great, go ahead"])(
+  "keeps everyday agreement valid for each proposal — %s", text => {
+    for (const pending of Object.values(proposals)) expect(checkExplicitConsent(text, pending, now).allowed).toBe(true);
+  },
+);
+
+it("allows incidental wording only alongside the proposed instruction", () => {
+  const slot = proposals.confirm_slot;
+  expect(checkExplicitConsent("yes boss as planned", slot, now).allowed).toBe(false);
+  expect(checkExplicitConsent("yes boss book it as planned", slot, now).allowed).toBe(true);
+  expect(checkExplicitConsent("yes boss book it if possible", slot, now).allowed).toBe(false);
+});

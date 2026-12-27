@@ -287,7 +287,7 @@ function clockText(raw: string) {
 
 const clock = /\b([01]?\d|2[0-3])(?:[:.]([0-5]\d))?(?:\s*([ap])\.?m\b)?(?!\d)/iu;
 const preposition = /\b(before|after|at|around|by|from)\s*$/i;
-const clockUnit = /^\s*(?:baje|bje|mani|gante|o'?clock|hrs?|hours?|ish|बजे|மணி(?:க்கு)?|ಗಂಟೆ(?:ಗೆ)?)/iu;
+const clockUnit = /^\s*(?:baje|bje|mani|gante|o'?clock|ish|बजे|மணி(?:க்கு)?|ಗಂಟೆ(?:ಗೆ)?)/iu;
 const later = /^\s*(?:ke baad|ke bad|के बाद|மேல்|பிறகு|ನಂತರ|ku mela)/iu;
 const earlier = /^\s*(?:ke pehle|se pehle|से पहले|முன்|ಮೊದಲು)/iu;
 
@@ -295,7 +295,9 @@ function clockSlot(text: string, match: RegExpExecArray) {
   const [full, hour, minute, ampm] = match;
   const before = preposition.exec(text.slice(0, match.index))?.[1].toLowerCase();
   const tail = text.slice(match.index + full.length);
-  if (/^\s*(?:days?\b|din\b|दिन|நாள்|ದಿನ|[-/]\d)/iu.test(tail)) return;
+  // Kannada "ಗಂಟೆ ನಂತರ" can mean after a clock hour. The plural
+  // "ಗಂಟೆಗಳ ನಂತರ" describes elapsed time.
+  if (/^\s*(?:days?\b|hours?\b|hrs?\b|min(?:ute)?s?\b|ghant|घंट|மணி\s*நேர|ಗಂಟೆಗಳ|din\b|दिन|நாள்|ದಿನ|[-/]\d)/iu.test(tail)) return;
   const unit = clockUnit.exec(tail)?.[0];
   const after = tail.slice(unit?.length ?? 0);
   const isAfter = before === "after" || later.test(after);
@@ -342,9 +344,20 @@ export function parseTimeSlot(raw: string): Slot | undefined {
 
 // Consent must agree with *every* mention, even if the last one matches.
 export function scheduleMentions(text: string) {
+  function removeMatches(input: string, matches: SpanMatch<unknown>[]) {
+    // Work backwards to preserve the positions of earlier matches.
+    for (const { start, end } of matches.sort((a, b) => b.start - a.start)) {
+      input = input.slice(0, start) + " " + input.slice(end);
+    }
+    return input;
+  }
+  const days = dayMentions(text);
+  const clockInput = clockText(removeMatches(text, days));
+  const slots = timeMentions(clockInput);
   return {
-    days: dayMentions(text).map(m => m.value),
-    slots: timeMentions(clockText(text)).map(m => m.value),
+    days: days.map(m => m.value),
+    slots: slots.map(m => m.value),
+    remainder: removeMatches(clockInput, slots),
   };
 }
 

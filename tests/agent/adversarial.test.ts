@@ -647,14 +647,15 @@ describe("interruptions and language changes", () => {
 });
 
 describe("what the extractor actually receives", () => {
-  it("masks known name, mobile, email and flat but preserves the six-digit PIN", async () => {
+  it("masks the name, mobile, email, flat, street and six-digit PIN", async () => {
     const c = chat("ADDRESS_ISSUE");
     await c.turn("KAVYA here. Flat 902B, Church Street, pin 560071. Call +91 98765 43210 or email kv+orders@example.org");
     expect(c.inputs).toHaveLength(1);
     const sent = c.inputs[0];
     expect(sent).not.toMatch(/kavya|98765|43210|kv\+orders|example\.org|902B/i);
-    expect(sent).toContain(pin);
-    expect(sent).toContain("Church Street");
+    expect(sent).not.toContain(pin);
+    expect(sent).not.toMatch(/Church|Street/i);
+    expect(sent).toContain("[PIN_1]");
   });
 
   it.each([
@@ -708,43 +709,43 @@ it.each(["en", "hinglish", "hi", "ta", "kn"] as const)(
         }
         expect(replies[0]).toContain(base.firstName);
       }
-      for (const time of ["morning", "afternoon", "evening"] as const) {
-        const label = times[lang][time];
-        expect(t.slotLabel(lang, time)).toBe(label);
-        for (const text of [t.confirmReattemptText(lang, sat, time, tone), t.reattemptDoneText(lang, sat, time, tone)]) {
-          expect(text).toContain(label);
-          expect(text).not.toMatch(/\d{4}-\d{2}-\d{2}/);
-          expect(text).toContain(t.formatCustomerDate(sat, lang));
-          messages.push(text);
-        }
-        messages.push(t.askDayOnlyText(lang, time, dates, tone));
-      }
-      for (const phase of phases) {
-        messages.push(t.unclearReaskText(lang, phase, tone), t.redirectOffTopicText(lang, phase, tone));
-      }
-      for (const why of ["sunday", "past", "too_far", "invalid_format"] as const) {
-        messages.push(t.invalidDateText(lang, why, dates, tone));
-      }
-      for (const text of [t.confirmAddressText(lang, addr, tone), t.addressDoneText(lang, addr, tone)]) {
-        for (const field of [addr.line1, addr.landmark, addr.city, addr.pincode]) expect(text).toContain(field);
+    }
+    for (const time of ["morning", "afternoon", "evening"] as const) {
+      const label = times[lang][time];
+      expect(t.slotLabel(lang, time)).toBe(label);
+      for (const text of [t.confirmReattemptText(lang, sat, time), t.reattemptDoneText(lang, sat, time)]) {
+        expect(text).toContain(label);
+        expect(text).not.toMatch(/\d{4}-\d{2}-\d{2}/);
+        expect(text).toContain(t.formatCustomerDate(sat, lang));
         messages.push(text);
       }
-      const refusal = t.noPromiseText(lang, tone);
-      const [first, ...rest] = refusal.split(/[.।]/);
-      expect(first).toMatch(benefits);
-      expect(first).toMatch(declines[lang]);
-      expect(rest.join(" ")).not.toMatch(benefits);
-      messages.push(
-        t.askSlotText(lang, dates, tone), t.askSlotOnlyText(lang, sat, tone),
-        t.askAddressMissingText(lang, ["line1", "landmark", "pincode"], tone),
-        t.pincodeNotServedText(lang, "56007", true, tone), t.pincodeNotServedText(lang, unserved, false, tone),
-        t.confirmPrepaidText(lang, base.codAmount, tone), t.prepaidDoneText(lang, tone),
-        t.clarifyRefusalText(lang, base, tone), t.confirmRtoText(lang, base.awb, base.brand, tone),
-        t.rtoDoneText(lang, tone), t.optOutConfirmText(lang, tone), t.politeCloseAbuseText(lang, tone),
-        t.handoffText(lang, tone), writeFailedMessage(lang),
-      );
-      checkScriptAndFields(refusal, lang, addr);
+      messages.push(t.askDayOnlyText(lang, time, dates));
     }
+    for (const phase of phases) {
+      messages.push(t.unclearReaskText(lang, phase), t.redirectOffTopicText(lang, phase));
+    }
+    for (const why of ["sunday", "past", "too_far", "invalid_format"] as const) {
+      messages.push(t.invalidDateText(lang, why, dates));
+    }
+    for (const text of [t.confirmAddressText(lang, addr), t.addressDoneText(lang, addr)]) {
+      for (const field of [addr.line1, addr.landmark, addr.city, addr.pincode]) expect(text).toContain(field);
+      messages.push(text);
+    }
+    const refusal = t.noPromiseText(lang);
+    const [first, ...rest] = refusal.split(/[.।]/);
+    expect(first).toMatch(benefits);
+    expect(first).toMatch(declines[lang]);
+    expect(rest.join(" ")).not.toMatch(benefits);
+    messages.push(
+      t.askSlotText(lang, dates), t.askSlotOnlyText(lang, sat),
+      t.askAddressMissingText(lang, ["line1", "landmark", "pincode"]),
+      t.pincodeNotServedText(lang, "56007", true), t.pincodeNotServedText(lang, unserved, false),
+      t.confirmPrepaidText(lang, base.codAmount), t.prepaidDoneText(lang),
+      t.clarifyRefusalText(lang, base), t.confirmRtoText(lang, base.awb, base.brand),
+      t.rtoDoneText(lang), t.optOutConfirmText(lang), t.politeCloseAbuseText(lang),
+      t.handoffText(lang), writeFailedMessage(lang),
+    );
+    checkScriptAndFields(refusal, lang, addr);
     for (const text of messages) {
       expect(text).not.toMatch(benefits);
       checkScriptAndFields(text, lang, addr);

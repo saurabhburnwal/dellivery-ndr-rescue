@@ -100,6 +100,7 @@ export interface AgentState {
   /** Partial delivery choices are never actions awaiting consent. */
   slotDraft?: { date?: string; slot?: Slot };
   blockedConfirmations?: number;
+  offTopicCount?: number;
   lastAgentMessage?: string;
 }
 

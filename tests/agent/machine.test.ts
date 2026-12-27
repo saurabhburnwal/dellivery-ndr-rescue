@@ -147,7 +147,8 @@ describe("machine: core contract rules", () => {
     expect(seenByExtractor[0]).not.toContain("Aarav");
     expect(seenByExtractor[0]).not.toContain("9876543210");
     expect(seenByExtractor[0]).not.toContain("Flat 1");
-    expect(seenByExtractor[0]).toContain("411099");
+    expect(seenByExtractor[0]).not.toMatch(/411099|Test|Street|SBI|ATM/);
+    expect(seenByExtractor[0]).toContain("[PIN_1]");
 
     expect(checkPincode).toHaveBeenCalledWith("411099");
     expect(t1.state.phase).toBe("collect_address");
