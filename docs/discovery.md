@@ -1,57 +1,69 @@
 # Dellivery NDR Rescue pilot discovery
 
-## Problem and users
+## The problem today
 
-When a cash-on-delivery attempt fails, the desk has a short window to fix the problem before the parcel goes back to the seller. The pilot asks whether a customer chat and a browser call can help the desk reach people earlier.
+About 18% of cash-on-delivery shipments fail on the first attempt. Each failure is a non-delivery report (NDR). This is what happens next, from the client brief and the kickoff call.
 
-The planning assumptions for the five-day build and four-week pilot are a 40-person desk using spreadsheets, about 35% reach by phone and ₹150–₹200 in freight per return. The estimated 18% first-attempt failure rate covers cash-on-delivery orders across the network. The 31% return-to-origin (RTO) baseline covers all shipments for the pilot brands. These figures need confirmation from the operations team.
+1. The courier marks the attempt as failed and gives a reason. The NDR reaches a 40-person desk in a spreadsheet.
+2. Agents call customers one by one. They reach about 35%, usually after the courier has already marked the parcel for return.
+3. If the customer does answer, the agent types the new slot or address into the transport management system (TMS). Pincodes are often wrong, and the TMS is slow and sometimes fails. A vendor's retry once booked the same parcel twice, and couriers are penalised for that.
+4. An unreached parcel goes back to the seller. This return to origin (RTO) costs the brand ₹150–₹200 in freight, and brands are leaving over it.
 
-- **Customers** need to choose a delivery time, correct an address, switch to prepaid, return a parcel or opt out in a language they understand.
-- **Desk agents** need one queue, a transcript, a shipment timeline and a way to take over when a reply is unclear or a write is uncertain.
-- **Brands and desk leads** need control over allowed changes and a record of what the customer agreed to. Agents must decline requests for discounts, refunds or free delivery.
-- **Couriers** need a usable address and one confirmed slot. Duplicate bookings create extra work.
+The delay causes the loss: most failures could be fixed by a new slot, a better address or online payment, but the desk arrives too late.
 
-## What the demo covers
+## Who uses it
 
-- The app starts a chat from a TMS webhook, an open NDR poll, a demo shipment or an eval request. The demo provides a link and QR code. The opening is stored in the web chat. Sending the link by SMS or WhatsApp is outside the demo.
-- Customers can use English, Hinglish in Latin letters, Hindi, Tamil or Kannada. Browser calls try Sarvam, then Gnani, then Web Speech where available. A Twilio call can target only `DEMO_CALL_TO`. Twilio gathers speech and uses a wait step for slow replies. A real trial-account call remains unverified.
-- Delivery slots cover today through three days ahead in IST, excluding Sundays. An address needs a street line, landmark and serviceable six-digit pincode. The app can request a switch to prepaid. Payment collection and refunds are outside the app.
-- The agent reads back changes before writing. In `confirm_rto` only a plain yes or an explicit return, cancellation, refusal or “not my order” confirms the return. For any other answer, repeat the read-back once, then hand off to a person if still unconfirmed. `STOP` blocks further outreach immediately.
-- An unanswered chat can receive one automatic reminder and one follow-up browser ring. The default thresholds are 2 and 4 minutes from first contact. An unanswered follow-up can end in `no_reply`. Automatic follow-up excludes eval conversations.
-- Operators can filter `/console`, inspect the local timeline, take over and reply. Brand settings control tone, allowed actions and a fallback opening language. The [feature status table](../README.md#feature-status) separates live checks, local API calls and automated tests.
+- **Customers** choose a time, correct an address, switch to prepaid, return the parcel or opt out, in their own language. In the north many write Hinglish. In Tamil Nadu most write Tamil.
+- **Desk agents** need one queue, the transcript, the shipment history and a way to take over.
+- **The desk lead and the operations head** need to see how many parcels were rescued and what each rescue cost.
+- **Brands** control tone and allowed changes. Nobody may promise a refund, a discount or free delivery.
+- **Couriers** need a usable address and one confirmed slot.
 
-## What the console measures
+## In scope
 
-`GET /api/ops/metrics` covers all conversations, including demo and eval. `src/lib/orchestrator.ts` computes these figures for `/console/metrics`.
+- A chat starts from a TMS webhook, polling for open NDRs, the demo page or the judge API. Polling recovers events that the webhook drops.
+- The agent handles English, Hinglish, Hindi, Tamil and Kannada. It reads every change back and writes it only after a clear yes. If a return stays unconfirmed after one more read-back, a person takes over.
+- Slots run from today to three days ahead, without Sundays. An address needs a house number or named building, a landmark and a pincode that the TMS serves.
+- A customer who does not reply gets one reminder and one ring in the browser. Then the case goes to the desk. A request to stop ends all contact at once.
+- The desk can filter, read, take over and reply. The [feature status table](../README.md#feature-status) says how each part was checked.
 
-| Metric | Definition |
+## Out of scope
+
+- Sending the chat link by SMS or WhatsApp. The demo shares it as a link and QR code.
+- Phone calls to customers. The Twilio flow can only dial one demo number and is off on the public site.
+- Collecting payments, refunds and proof of final delivery.
+- Changing a completed booking. A person at the desk does that.
+
+## Success in four weeks
+
+| Client target | How to measure it |
 | --- | --- |
-| Contacted | Count of stored conversations. This counts an opening even if the customer never sees it. |
-| Resolved | A conversation with `resolved_at`, status `resolved` or a saved `reattempt`, `address_update` or `prepaid` outcome. A later handoff or opt-out can retain a rescue. |
-| Rescued % | 100 × resolved / contacted, or zero in the API if there are no conversations. A confirmed change does not establish final delivery. |
-| Median time to resolve | Median of `resolved_at - first_contact_at` in minutes for qualifying rescues with both times. |
-| Cost per rescue | Sum of `llm_usage.cost_inr` across all conversations divided by resolved count. Includes estimated extraction and server speech costs. Excludes Twilio charges. The API returns null when there are no rescues. |
-| Handed off | Current `handed_off` and `no_reply` counts combined. |
-| Repeated writes prevented | Sum of `tms_writes.replays`. This counts recognized replays, including local reuse of a successful write. |
+| RTO on pilot brands from 31% to below 24% | Final returns divided by all pilot-brand shipments |
+| More than 70% of re-attempts delivered | Delivered re-attempts divided by scheduled re-attempts |
+| First contact within 30 minutes | `first_contact_at` minus `attempted_at`, plus the time to deliver the link |
+| Median time to resolve under two hours | Console figure for the pilot brands only |
+| At most ₹10 per rescue | Model, speech, telephony and message costs divided by rescues |
+| Better reach than 35% | Customers who replied divided by customers contacted |
 
-The [sample evaluation](../README.md#evaluation) scores scripted outcomes and estimates model costs. Its simulated actions cannot establish customer reach, delivery success or pilot savings.
+The demo cannot prove these. It has no final delivery results and no real customers. The 18% and 31% have different bases, so they must not be compared.
 
-## Proposed pilot measures
+## What the console shows now
 
-Collect final shipment outcomes and isolate the pilot cohort before comparing these targets with the baseline.
-
-| Target | Measurement needed |
+| Figure | Definition |
 | --- | --- |
-| Lower pilot-brand RTO from 31% to below 24% over four weeks | Final returns divided by all pilot-brand shipments. |
-| Deliver more than 70% of scheduled reattempts | Delivered reattempts divided by shipments scheduled for reattempt. |
-| Open a chat within 30 minutes of failure | Compare `first_contact_at` with `attempted_at` in the stored NDR snapshot. Track link delivery separately. |
-| Improve on the estimated 35% reach | Measure the share of contacted conversations with a customer reply. Agree on a comparable phone baseline. |
-| Resolve in under two hours at the median | Recalculate the console duration for the pilot cohort. |
-| Spend at most ₹10 per rescue | Include telephony and link delivery costs alongside model and speech usage. |
+| Contacted | Conversations with an opening message, even if the customer never saw it |
+| Replied | Conversations with at least one customer message |
+| Rescued | A confirmed new slot, corrected address or switch to prepaid. It is shown as a share of contacted and of replied |
+| Median time to resolve | First contact to confirmed change |
+| Cost per rescue | Estimated model and server speech cost divided by rescues. Twilio is not included |
+
+Contacted is much larger than replied because the pilot creates chats for sandbox shipments but sends no links. The figures are also split into live feed, demo and judge API.
 
 ## Risks and open questions
 
-- **Retries and missed events.** Polling can pick up missed webhooks. The journal reuses each shipment write key and payload. Unconfirmed writes go to the desk. What TMS throughput can the pilot use?
-- **Coverage.** The default 300 chats contain no Kannada. The separate development set includes Kannada. Can the desk provide more representative examples for each brand?
-- **Outreach.** Who will deliver chat links, set quiet hours and schedule background ticks when no one has the app open?
-- **Data handling.** Extraction masks recognized personal details, but the stored NDR and chat can contain contact information. Who needs access and how long should those records be kept?
+| Risk | What we do | Question for Dellivery |
+| --- | --- | --- |
+| A retry books twice | One saved key per change. An uncertain write goes to the desk | How many requests a minute can the pilot use? |
+| The agent misreads a customer | Code checks the customer's own words before each write | Can the desk share more real chats per brand, including Kannada? |
+| Personal data reaches an AI provider | Names, phone numbers and addresses are masked first | Who may read stored chats, and for how long? |
+| Contact annoys customers | One reminder, opt-out at once, scheduled follow-up only from 9 am to 9 pm | Who sends the links, and what are the legal quiet hours? |

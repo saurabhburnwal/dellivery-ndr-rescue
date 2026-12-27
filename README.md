@@ -52,7 +52,7 @@ Open `http://localhost:3000`. Run `npm test` in a separate terminal for the Vite
 | `TMS_TENANT_ID` | Parsed but unused. |
 | `PUBLIC_BASE_URL` | Origin for demo links and Twilio callbacks. Defaults to the request origin if unset. Required by `scripts/register-webhook.ts`. Use a public URL for external callbacks. |
 | `EVAL_HOOKS_ENABLED` | Only `true` enables the judge routes. The example sets it to `true`. Unset means disabled. |
-| `CRON_SECRET` | Required bearer secret for `GET /api/cron/tick`. |
+| `CRON_SECRET` | Required bearer secret for `GET /api/cron/tick`. Vercel sends it with each scheduled call. |
 | `REMINDER_AFTER_MINUTES`, `VOICE_AFTER_MINUTES` | Default thresholds of 2 and 4 minutes from first contact. The automatic browser call requires a prior reminder and no customer reply. |
 | `GEMINI_API_KEY`, `GROQ_API_KEY`, `NEBIUS_API_KEY` | Optional extraction keys. Providers without a key are skipped. |
 | `NEBIUS_DAILY_LIMIT` | Most Nebius calls per day in IST, 100 by default. It protects a prepaid balance. |
@@ -154,4 +154,4 @@ Two issues found during review explain the current safeguards.
 
 ## Limits
 
-The demo shares a private web chat link. It does not send SMS or WhatsApp messages, collect payments or verify final delivery. A change to a completed booking needs an operator. Automatic follow-up depends on active polling or a scheduled call to the cron endpoint.
+The demo shares a private web chat link. It does not send SMS or WhatsApp messages, collect payments or verify final delivery. A change to a completed booking needs an operator. With no page open, reminders and polling run on a 15-minute schedule from 9 am to 9 pm IST.

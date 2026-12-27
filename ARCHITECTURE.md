@@ -109,7 +109,7 @@ A proposed slot, address or prepaid switch needs a read-back and explicit agreem
 
 `src/components/poll.ts` pauses polling in hidden tabs or after 10 minutes of inactivity. It catches up when the page becomes visible or the user returns. Chat, queue, detail and demo preview poll every 3 seconds. Metrics poll every 15 seconds. Chat continues polling during a ringing or active browser call to support call state and heartbeats.
 
-Successful chat and ops conversation-list GETs schedule `tickIfDue` with `after`. A database claim allows one such tick every 20 seconds. Authenticated `GET /api/cron/tick` calls `runTick` directly. `vercel.json` defines no cron schedule.
+Successful chat and ops conversation-list GETs schedule `tickIfDue` with `after`. A database claim allows one such tick every 20 seconds. Authenticated `GET /api/cron/tick` calls `runTick` directly. A Vercel Schedule in `vercel.json` calls it every 15 minutes from 9 am to 9 pm IST, so polling and follow-up continue when nobody has the app open. Vercel's free plan allows no shorter interval and can start a run up to 15 minutes late. The night gap keeps the schedule from contacting customers at night and lets the free database sleep.
 
 A tick sends due reminders, checks calls, resumes queued turns, reconciles writes and polls open NDRs if a default TMS key is set. Polling requests at most 3 pages of 50 records and starts at most 10 new conversations per run. It reads page 1 for new events, then continues older pages from a cursor in `job_claims`.
 
@@ -136,7 +136,7 @@ For a slow turn, Gather stops waiting for a direct reply 2.4 seconds after entry
 
 ## Data model
 
-`src/lib/db/schema.ts` defines ten tables. The migrations are `drizzle/0000_minor_rockslide.sql`, `drizzle/0001_conversation_safety_and_calls.sql` and `drizzle/0002_durable_turns_and_call_heartbeat.sql`.
+`src/lib/db/schema.ts` defines eleven tables. The five migrations are in `drizzle/`, and each deployment applies them before the build.
 
 | Table | Purpose | Columns |
 | --- | --- | --- |
@@ -157,10 +157,10 @@ For a slow turn, Gather stops waiting for a direct reply 2.4 seconds after entry
 ## Trade-offs
 
 - **PostgreSQL for coordination.** Leases, queued messages and the journal survive a worker exit without a separate queue service. Recovery depends on later requests or ticks. Renewal and polling add database traffic.
-- **Polling.** Short HTTP requests keep deployment simple. Updates can lag until the next poll. Timely follow-up without active users needs a scheduled tick.
+- **Polling.** Short HTTP requests keep deployment simple. Updates can lag until the next poll. Without an open page, follow-up waits for the 15-minute schedule.
 - **Templates and local consent checks.** The model extracts fields and the agent controls the reply and actions. Unusual phrasing can require another question or an operator.
 - **One key per action type and NDR.** Retries can recover a lost response. A later change to a completed booking needs human review.
 
 ## Beyond the demo
 
-For a larger pilot, schedule follow-up independently of page traffic, separate TMS rate limits by tenant and arrange delivery of the private chat links. Before dialing customer numbers, define consent and quiet hours. The current phone flow is limited to the demo destination.
+For a larger pilot, run follow-up every minute on a paid plan or a queue, separate TMS rate limits by tenant and arrange delivery of the private chat links. Before dialing customer numbers, define consent and quiet hours. The current phone flow is limited to the demo destination.
