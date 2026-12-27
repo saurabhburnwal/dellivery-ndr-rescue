@@ -284,3 +284,95 @@ it.each(["yes on Sun", "yes?", "yes please do", "please do it", "ji bhai", "स�
     }
   },
 );
+
+const actionReplies = {
+  confirm_slot: {
+    accept: [
+      "Please fix that delivery slot, I'll be waiting", "Lock the morning slot in for me, boss",
+      "Book tomorrow morning, I will be at home", "haan bhai slot pakka book kar dena", "कल सुबह की डिलीवरी बुक कर दीजिए",
+      "கண்டிப்பா நாளை காலை புக் பண்ணுங்க", "seri anna naalai kaalai fix pannunga pa",
+      "ಖಂಡಿತ ನಾಳೆ ಬೆಳಿಗ್ಗೆ ಬುಕ್ ಮಾಡಿ", "haudu anna naale beligge schedule maadi", "send it tomorrow morning",
+    ],
+    refuse: [
+      "yes book it unless I call", "please fix the slot, my husband decides", "schedule it Tuesday morning",
+      "yes confirm the slot, I am listening", "haan book karo par abhi nahi", "बुक मत करो",
+      "புக் பண்ணுங்க ஆனால் வீட்டில் இல்லை", "book pannunga aana apram", "ಬುಕ್ ಮಾಡಿ ಆದರೆ ನಾಳೆ ಬೇಡ",
+      "book maadi adre swalpa wait", "Yes that time feels awkward",
+    ],
+  },
+  confirm_prepaid: {
+    accept: [
+      "Convert my order to prepaid please", "Send me the payment link, I'll pay online", "Yes switch it from COD to prepaid",
+      "bhai UPI link bhej dena main pay kar dunga", "प्रीपेड में बदल दीजिए", "हाँ जी भुगतान लिंक भेज दीजिए",
+      "ஆன்லைனுக்கு மாற்றுங்க அண்ணா", "kandippa payment link anuppunga nga",
+      "ಪಾವತಿ ಲಿಂಕ್ ಕಳಿಸಿ ಸರ್", "khandita prepaid ge change maadi", "Please share that UPI link right away",
+    ],
+    refuse: [
+      "convert if there is no charge", "please send the link later", "change to prepaid and cancel delivery",
+      "haan link bhejo lekin cash chahiye", "लिंक मत भेजना", "லிங்க் அனுப்ப வேண்டாம்",
+      "link anuppunga aana wait", "ಲಿಂಕ್ ಕಳಿಸಬೇಡಿ", "prepaid ge change maadi adre COD beku", "yes I'll ask my dad",
+    ],
+  },
+  confirm_rto: {
+    accept: [
+      "Mark this parcel for return please", "Yes send that package back to the seller", "cancel", "Return it, I do not need the parcel",
+      "haan ji wapas hi bhijwa do", "रिटर्न मार्क कर दीजिए भैया", "பார்சல் வேண்டாம் திருப்பி அனுப்புங்க",
+      "seri anna thiruppi anuppunga", "ದಯವಿಟ್ಟು ವಾಪಸ್ ಕಳುಹಿಸಿ", "haudu anna raddu maadi",
+    ],
+    refuse: [
+      "yes cancel my return", "please mark return only when I confirm", "send it back and send a replacement",
+      "haan return karo magar abhi ruko", "रिटर्न करना है क्या", "ரிட்டர்ன் பண்ண வேண்டாம்",
+      "return pannunga aana konjam iru", "ವಾಪಸ್ ಕಳುಹಿಸಬೇಡಿ", "cancel maadi adre wait", "Yes, I hear you",
+    ],
+  },
+  confirm_address: {
+    accept: [
+      "Please use this address for my parcel", "Save those details boss", "Yes update the address as discussed",
+      "bhai isi pate ko save kar lo", "हाँ जी इस पते को सेव करो", "இந்த முகவரியை சேமிங்க",
+      "indha address save pannidunga pa", "ಈ ವಿಳಾಸವನ್ನು ಬಳಸಿ", "ide address update maadi anna",
+    ],
+    refuse: [
+      "use this address but change the PIN", "save it after I check", "update to Flat 52 Lake Road",
+      "address update karo agar possible hai", "पता सेव मत करो", "முகவரியை சேமிக்க வேண்டாம்",
+      "save pannunga aana vera address", "ವಿಳಾಸ ಉಳಿಸಿ ಆದರೆ ಬದಲಾವಣೆ ಇದೆ", "save maadi adre bere address",
+      "yes someone else will decide",
+    ],
+  },
+};
+
+for (const phase of Object.keys(actionReplies) as (keyof typeof actionReplies)[]) {
+  describe(phase + " instructions", () => {
+    it.each(actionReplies[phase].accept)("accepts %s", async text => {
+      expect(checkExplicitConsent(text, proposals[phase], now).allowed).toBe(true);
+      expect((await answer(phase, text, "en")).actions).toEqual([proposals[phase]]);
+    });
+    it.each(actionReplies[phase].refuse)("rejects %s", async text => {
+      expect(checkExplicitConsent(text, proposals[phase], now).allowed).toBe(false);
+      expect((await answer(phase, text, "en", "confirm_yes")).actions).toEqual([]);
+    });
+  });
+}
+
+it.each(["cancel karke wapas bhej do, galti se duplicate order ho gaya", "sahi hai, wapas hi bhijwa do"])(
+  "reads back a return from the refusal question — %s", async text => {
+    const result = await agentStep(openingMessage(ndr).state, ndr, text, {
+      extract: async (input, ctx) => extractKeywords(input, ctx),
+      now: () => now, checkPincode: async () => ({ serviceable: true }),
+    });
+    expect(result.actions).toEqual([]);
+    expect(result.state.pending).toEqual(rto);
+  },
+);
+
+it.each(["that is right", "sahi hai", "correct", "confirmed", "yup", "great, go ahead"])(
+  "keeps everyday agreement valid for each proposal — %s", text => {
+    for (const pending of Object.values(proposals)) expect(checkExplicitConsent(text, pending, now).allowed).toBe(true);
+  },
+);
+
+it("allows incidental wording only alongside the proposed instruction", () => {
+  const slot = proposals.confirm_slot;
+  expect(checkExplicitConsent("yes boss as planned", slot, now).allowed).toBe(false);
+  expect(checkExplicitConsent("yes boss book it as planned", slot, now).allowed).toBe(true);
+  expect(checkExplicitConsent("yes boss book it if possible", slot, now).allowed).toBe(false);
+});

@@ -150,8 +150,19 @@ const approvals = [
   "agreed", "definitely", "go ahead", "sounds good", "sounds fine", "looks good", "that matches", "done",
   "sahi", "pakka", "zaroor", "chalega", "हाँजी", "हांजी", "सही", "पक्का", "ज़रूर", "जरूर",
   "ஆமாங்க", "சரிங்க", "சரிதான்", "உறுதி", "ಖಂಡಿತ", "ಒಪ್ಪಿಗೆ", "ಆಯ್ತು",
+  "kandippa", "kandipa", "கண்டிப்பா", "கண்டிப்பாக", "khandita", "khanditha",
+  "sari", "sariyagide", "howdhu", "haudu", "aamanga", "okey", "seri nga", "சரிதாங்க", "ಸರಿ ಬಿಡಿ",
 ];
 const fillers = [
+  "great", "boss", "pa", "nga", "da", "akka", "guru", "saar", "அக்கா", "பா", "ங்க", "ಅಕ್ಕ", "ಬಾಸ್", "बॉस",
+  "just", "go on", "ahead", "as discussed", "as agreed", "as shown", "as mentioned", "as you said",
+  "ab", "abhi", "aur", "isko", "isi", "usko", "ko", "ke liye", "karke", "kar ke",
+  "krna", "karna", "kar de", "kar dijiye ga", "kar dijiye", "kar dijiyega", "kar dijiye na", "kijiye", "kariye",
+  "कर दीजिये", "कर दीजिएगा", "कर देना", "कर दे", "करना", "करके", "और", "इसी", "को", "मेरा", "अब", "अभी",
+  "pannu", "pannunga", "pannidu", "pannidunga", "panunga", "pannunga pa", "pannunga nga", "seiyunga",
+  "idha", "itha", "indha", "intha", "adha", "adhe", "அதை", "இதை", "இந்த", "பண்ணு", "பண்ணுங்கள்", "செஞ்சிடுங்க",
+  "maadi", "madi", "maadri", "madri", "maadibidi", "madbidi", "maadu", "ide", "ee", "idanna", "adanne",
+  "ಈ", "ಇದೇ", "ಇದನ್ನು", "ಅದನ್ನೇ", "ಮಾಡಿ", "ಮಾಡಿರಿ", "ಮಾಡಿಬಿಡಿ", "ಮಾಡಿಕೊಡಿ",
   "this", "that", "thats", "is", "it", "its", "the", "now", "with", "and", "for", "me", "my", "our",
   "order", "parcel", "package", "shipment", "about it", "this one", "that one",
   "hai", "h", "ye", "yeh", "yehi", "yahi", "wahi", "hi", "wala", "wali",
@@ -167,6 +178,8 @@ const fillers = [
   "நன்றி", "pannunga", "anuppunga", "ದಯವಿಟ್ಟು", "ಸರ್", "ಅಣ್ಣ", "ಮಾಡಿ", "ಕಳುಹಿಸಿ", "ಕಳಿಸಿ", "ಧನ್ಯವಾದ", "maadi", "madi",
 ];
 const returnOrders = [
+  "do not need", "do not want", "no longer want", "no longer need", "dont need it", "not wanted",
+  "nahin chahiye", "nahi chaiye", "nhi chaiye", "nahin lena", "नहीं चाहिये",
   ...ownershipDenials, "cancel", "return", "returned", "cancelled", "cancellation", "rto", "send back", "send it back",
   "send the package back", "send the parcel back", "take it back", "i dont want it", "i dont want",
   "dont want", "dont need", "i wont accept", "wapas", "vapas", "nahi chahiye", "nhi chahiye", "nahi lena",
@@ -176,12 +189,21 @@ const returnOrders = [
 ];
 const actionWords = {
   rto: [
+    "mark", "as", "marked", "back", "send", "ship", "seller", "sender", "to", "origin", "for return",
+    "duplicate", "by mistake", "galti se", "ho gaya", "ho gya", "गलती से",
+    "வேணாம்", "enakku", "enaku", "nanage", "nange",
     "i", "i said", "kiya", "किया", "i want", "want to", "i want to", "to seller", "to sender", "to the seller", "to the sender",
     "mujhe", "ek aa chuka", "ek aa chuka hai", "karwa dijiye", "karva do", "karwa do", "bhejna",
     "मुझे", "मैंने", "दूसरा वाला", "भेजना", "எனக்கு", "நான்", "இந்த", "செய்ய", "முடிவு பண்ணிட்டேன்", "போடுங்க",
     "ನನಗೆ", "ನಾನು", "ಈ", "ಇದನ್ನ", "ಕಳಿಸಿಬಿಡಿ",
   ],
   reattempt: [
+    "again", "reattempt", "re attempt", "booking", "the slot", "delivery slot", "ready", "will be home", "at home",
+    "i will be waiting", "ill be waiting", "i am waiting", "im waiting", "i will wait", "ill wait", "i will be at home",
+    "main", "mai", "ghar par rahunga", "ghar par rahungi", "ghar pe hoon", "intezar karunga", "intezaar karunga",
+    "मैं", "घर पर रहूंगा", "घर पर रहूंगी", "इंतज़ार करूँगा", "इंतजार करूंगा", "स्लॉट", "डिलीवरी", "डिलिवरी",
+    "naan", "veetla iruppen", "veetla irupen", "wait panren", "நான்", "வீட்ல இருப்பேன்", "காத்திருப்பேன்",
+    "naanu", "nanu", "maneli irtini", "maneyalli iruttene", "ನಾನು", "ಕಾಯುತ್ತೇನೆ", "ಸ್ಲಾಟ್", "ಡೆಲಿವರಿ",
     "book", "lock it in", "lock in", "schedule", "slot", "time", "day", "date", "then", "at", "on", "in", "by",
     "deliver", "delivery", "bring it", "send him", "send", "come", "keep it", "i want it", "i want", "i will take it",
     "i will be available", "ill be available", "i am available", "im available", "i am free", "ill be home",
@@ -195,16 +217,24 @@ const actionWords = {
     "ಹಾಗೇ", "ಇರಲಿ", "ಅದೇ", "ಸಮಯಕ್ಕೆ", "ಫೈನಲ್", "ಹಾಕಿ", "ಗಂಟೆ", "ಕ್ಕೆ",
   ],
   address: [
+    "details", "changes", "updated", "one", "it here", "use it", "at", "on", "naye", "pate", "isi par",
+    "एड्रेस", "पते", "पर", "ही", "इस", "नए", "mugavari", "முகவரியை", "முகவரிக்கு", "முகவரில", "அட்ரஸுக்கு",
+    "vilasa", "vilaasa", "ವಿಳಾಸಕ್ಕೆ", "ವಿಳಾಸವನ್ನು", "ವಿಳಾಸವನ್ನೇ", "ಅಡ್ರೆಸ್",
     "address", "new", "pin", "pincode", "pin code", "landmark", "city", "near", "opposite", "opp", "behind",
     "next to", "beside", "above", "save", "update", "the change", "use", "place", "home", "deliver it home",
     "send it home", "deliver it there", "to this address", "to that address", "all details look good", "send to hostel",
     "deliver", "there", "to", "send", "change it", "ke bagal mein", "के पीछे", "எதிரில்", "பக்கத்துல", "ಪಕ್ಕದಲ್ಲಿ",
-    "naya", "pata", "ke paas", "ke samne", "ke saamne", "kar lo", "kr lo", "badal do", "badal dijiye",
+    "mera", "naya", "pata", "ke paas", "ke samne", "ke saamne", "kar lo", "kr lo", "badal do", "badal dijiye",
     "मेरा", "नया", "पता", "के सामने", "के पास", "पिन", "बदल दो", "डाल दें", "इसी पते पर देना", "अब पूरा",
     "புது", "முகவரி", "அட்ரஸ்", "எதிர்ல", "அருகில்", "அந்த வீட்டுக்கு", "வச்சுக்கோங்க", "idhe", "podunga",
     "ಹೊಸ", "ವಿಳಾಸ", "ಹತ್ತಿರ", "ಇಲ್ಲಿಗೇ",
   ],
   payment_mode: [
+    "mode", "method", "a", "please send", "via", "by", "with upi", "i can pay", "make it", "ill do it", "right away",
+    "main", "mai", "se", "mein", "me", "pe", "kar dunga", "kar dungi", "kar lunga", "kar lungi", "de dunga",
+    "कर दूंगा", "कर दूँगा", "कर लूंगा", "कर लूँगा", "भुगतान", "भेज देना", "दूंगा", "मोड",
+    "ku", "kku", "la", "naan", "panren", "pannuren", "ஆன்லைன்", "ப்ரீபெய்டு", "பேமெண்ட்", "யுபிஐ", "செலுத்துகிறேன்",
+    "ge", "alli", "nanu", "naanu", "madtini", "maadtini", "ಪ್ರೀಪೇಯ್ಡ್ಗೆ", "ಪೇಮೆಂಟ್", "ಮಾಡುತ್ತೇನೆ",
     "switch", "change", "from", "to", "do the switch", "online", "pay", "payment", "link", "send", "share",
     "send it over", "prepaid", "pre paid", "upi", "i will pay", "ill pay", "bhejna", "bhej dena", "kar do na", "karlo",
     "ऑनलाइन", "प्रीपेड", "में", "बदल दो", "पेमेंट", "लिंक", "यूपीआई", "मैं", "अभी", "से", "भर देता हूँ", "भरूँगा",
@@ -213,10 +243,68 @@ const actionWords = {
   ],
 };
 
-// Compile once per action. Longer terms win so "do it" stays a single phrase.
-function consentPattern(extra: string[], commands: string[]) {
-  const positive = new Set([...approvals, ...commands].map(normalize));
-  const terms = [...positive, ...fillers, ...extra].map(normalize).sort((a, b) => b.length - a.length);
+// Shared verbs need an object. "Send the link" and "send it back"
+// describe different changes even though both start with "send".
+const sending = [
+  "send", "share", "forward", "text", "issue", "generate", "dispatch", "send it",
+  "bhejo", "bhej", "bhejna", "bhejdo", "bhej do", "bhej dena", "bhej dijiye", "bhijwa do", "bhijwa", "bhijvao",
+  "भेज", "भेजिए", "भेजें", "भेज दो", "भेज दीजिए", "भेज देना", "भिजवा", "शेयर",
+  "அனுப்புங்க", "அனுப்புங்கள்", "அனுப்பவும்", "அனுப்பிடுங்க", "அனுப்பு", "ஷேர்", "anuppunga", "anupunga", "anuppu", "anupidu",
+  "ಕಳುಹಿಸಿ", "ಕಳಿಸಿ", "ಕಳಿಸಿಬಿಡಿ", "ಕಳುಹಿಸಿರಿ", "ಶೇರ್", "kalisi", "kalsi", "kaluhisi", "kalsbidi", "kalsi bidi",
+];
+const booking = [
+  "book", "fix", "schedule", "reschedule", "lock", "lock in", "lock it in", "deliver", "redeliver", "bring it",
+  "बुक", "फिक्स", "लॉक", "शेड्यूल", "डिलीवर", "पक्का कर", "भिजवाना",
+  "புக்", "ஃபிக்ஸ்", "பிக்ஸ்", "டெலிவர்", "லாக்", "பதிவு", "podunga",
+  "ಬುಕ್", "ಫಿಕ್ಸ್", "ನಿಗದಿ", "ಲಾಕ್", "ಡೆಲಿವರ್", "nigadi",
+];
+const switching = [
+  "switch", "convert", "change", "make", "move", "badal", "badal do", "badlo", "बदल", "बदलें", "बदल दो", "बदल दीजिए",
+  "स्विच", "कन्वर्ट", "மாற்றுங்கள்", "மாற்றுங்க", "மாத்துங்க", "maathunga", "mathunga", "maathidu",
+  "ಬದಲಿಸಿ", "ಬದಲಾಯಿಸಿ", "badalisi", "badalayisi",
+];
+const saving = [
+  "save", "update", "use", "set", "add", "keep", "register", "record", "use it", "save it", "update it",
+  "daal do", "rakh lo", "likh lo", "सेव", "अपडेट", "दर्ज", "रख लो", "लिख लो", "इस्तेमाल",
+  "சேமிக்கவும்", "சேமிங்க", "சேமியுங்கள்", "சேவ்", "அப்டேட்", "பயன்படுத்துங்க", "பயன்படுத்துங்கள்", "vachukonga",
+  "ಉಳಿಸಿ", "ಬಳಸಿ", "ಸೇವ್", "ಅಪ್ಡೇಟ್", "ನವೀಕರಿಸಿ", "ulisi", "balasi", "upayogisi",
+];
+const returning = [
+  "return", "cancel", "rto", "send back", "send it back", "take it back", "ship back", "mark return",
+  "wapas", "waapas", "wapis", "vapas", "lautao", "रिटर्न", "रद्द", "कैंसल", "कैंसिल", "वापस", "वापिस", "लौटाओ", "लौटाइए",
+  "ரத்து", "ரிட்டர்ன்", "கேன்சல்", "திருப்பி", "திரும்ப", "thiruppi", "thirupi", "thirumba", "rathu",
+  "ರದ್ದು", "ರಿಟರ್ನ್", "ಕ್ಯಾನ್ಸಲ್", "ವಾಪಸ್", "ಹಿಂದಕ್ಕೆ", "ಹಿಂತಿರುಗಿಸಿ", "vaapas", "hinde", "hindakke", "hindege", "raddu",
+];
+const confirming = ["confirm", "कन्फर्म", "कंफर्म", "पुष्टि", "கன்ஃபார்ம்", "கன்ஃபர்ம்", "உறுதி", "ಕನ್ಫರ್ಮ್", "ದೃಢೀಕರಿಸಿ"];
+const sendVerb = phrases(...sending);
+const bookVerb = phrases(...booking);
+const switchVerb = phrases(...switching);
+const saveVerb = phrases(...saving);
+export const returnVerb = phrases(...returning);
+const confirmVerb = phrases(...confirming);
+const doVerb = phrases("karo", "kardo", "kar do", "krdo", "kar", "कर", "करो", "कीजिए", "பண்ண", "pannu", "pannunga", "ಮಾಡಿ", "maadi", "madi");
+const destination = phrases("address", "pata", "pate", "पता", "पते", "एड्रेस", "முகவரி", "அட்ரஸ்", "mugavari", "ವಿಳಾಸ", "vilasa");
+const payment = phrases("prepaid", "online", "upi", "pre paid", "payment", "प्रीपेड", "ऑनलाइन", "भुगतान", "ப்ரீபெய்டு", "ஆன்லை", "ಪ್ರೀಪೇಯ್ಡ್", "ಆನ್ಲೈನ್");
+
+type Change = Exclude<TmsAction["type"], "opt_out">;
+function instructs(action: Change, text: string) {
+  const send = sendVerb.test(text);
+  const confirm = confirmVerb.test(text);
+  switch (action) {
+    case "reattempt": return bookVerb.test(text) || send || (confirm && scheduleWords.test(text));
+    case "payment_mode": return (link.test(text) && (send || confirm))
+      || (payment.test(text) && (switchVerb.test(text) || doVerb.test(text) || confirm));
+    case "address": return saveVerb.test(text) || (destination.test(text) && (switchVerb.test(text) || send || confirm));
+    case "rto": return returnVerb.test(text) || (send && /\bback\b/.test(text));
+  }
+}
+
+// Only instructions for this proposal get a small allowance for incidental
+// words. A plain yes still has to account for every word.
+function consentPattern(action: Change, verbs: string[], commands: string[]) {
+  const positive = new Set([...approvals, ...commands, ...confirming].map(normalize));
+  const terms = [...new Set([...positive, ...fillers, ...actionWords[action], ...verbs].map(normalize))]
+    .sort((a, b) => b.length - a.length);
   const pattern = new RegExp("(?:^| )(" + terms.join("|") + ")(?= |$)", "gu");
   return (text: string) => {
     let agreed = false;
@@ -224,15 +312,18 @@ function consentPattern(extra: string[], commands: string[]) {
       agreed ||= positive.has(term);
       return "";
     });
-    return agreed && !remainder.trim();
+    const rest = remainder.trim();
+    if (!rest && agreed) return true;
+    if (!instructs(action, text)) return false;
+    return !rest || (rest.split(/\s+/).length <= 3 && !unsafeExtra.test(rest));
   };
 }
 
 export const consentFor: Record<TmsAction["type"], (text: string) => boolean> = {
-  rto: consentPattern(actionWords.rto, returnOrders),
-  reattempt: consentPattern(actionWords.reattempt, ["book it", "book that", "lock it in", "do it", "proceed"]),
-  address: consentPattern(actionWords.address, ["save it", "update it", "do it", "proceed"]),
-  payment_mode: consentPattern(actionWords.payment_mode, ["send the link", "do it", "proceed"]),
+  rto: consentPattern("rto", [...returning, ...sending], returnOrders),
+  reattempt: consentPattern("reattempt", [...booking, ...sending], ["book it", "book that", "lock it in", "do it", "proceed"]),
+  address: consentPattern("address", [...saving, ...switching, ...sending], ["save it", "update it", "do it", "proceed"]),
+  payment_mode: consentPattern("payment_mode", [...switching, ...sending], ["send the link", "do it", "proceed"]),
   opt_out: () => false,
 };
 
@@ -487,6 +578,45 @@ export const unavailable = phrases(
   "not in the", "not morning", "not afternoon", "not evening", "not tomorrow", "not today",
   "nahi", "nahin", "mat", "नहीं", "बाहर", "இல்லை", "ಇಲ್ಲ",
 );
+
+// In "usi time par", par is a postposition. Elsewhere it can mean "but".
+export const harmlessContext = /\b(?:i will|ill) wait\b|\b(?:time|address|ghar|pate|slot) par\b|\bright away\b|\bwait panren\b|காத்திருப்பேன்/gu;
+export const qualification = phrases(
+  "par", "mt", "varna", "baad me", "baad mein", "mat", "nhi", "nahi", "नहीं", "बाद में",
+  "ஆனா", "aanaal", "aanal", "aana", "illai", "illa", "வேணா", "aadre", "adare", "aadare", "adre", "beda", "ಬೇಡ",
+  "only after", "once approved", "subject to", "depending on", "once they", "once he", "once she",
+);
+const unsafeExtra = phrases(
+  "ask", "decide", "decides", "permission", "check", "whether", "first", "deciding", "pending", "unsure",
+  "asks", "agree", "agrees", "approves", "approve", "approval", "allows", "depends", "mom", "dad", "wife", "husband",
+  "brother", "sister", "family", "someone", "anyone", "call", "phone", "ring", "hear", "heard", "unless",
+  "appointment", "ticket", "membership", "subscription", "reservation", "payment", "booking", "refund", "pickup",
+  "listening", "listen", "hear", "speaking", "talking", "understand", "understood", "saying", "said", "says",
+  "later", "before", "hold", "stop", "until", "unless", "or", "only when", "bad", "early", "late", "difficult",
+  "problem", "impossible", "change", "wrong", "cancelled", "already", "mistake", "replace", "replacement", "exchange",
+  "else", "other", "somewhere", "office", "street", "road", "gate", "pin", "landmark", "city", "taxi", "tickets",
+  "par", "puch", "pooch", "puchna", "pehle", "baad", "bolo", "suno", "sun", "suna", "samjha", "mushkil", "galat",
+  "karu", "kya", "mummy", "papa", "puchna", "poochna", "poochke", "puchke", "dekh", "badlo", "badalna",
+  "पूछ", "पहले", "बाद", "सुन", "बोल", "दिक्कत", "गलत", "रुक", "या",
+  "ana", "vera", "bere", "apram", "piragu", "illa", "mudiyathu", "ketu", "kettu", "pesunga", "kelvi",
+  "pannatheenga", "pannadheenga", "vendam", "venam", "vendaa", "matten", "kekkanum", "yaaru", "yaarunga",
+  "madbedi", "maadbedi", "madabedi", "maadabedi", "bedi", "bedaa", "agalla", "bekilla", "yaaru", "swalpa",
+  "கேட்ட", "கேட்க", "பேச", "கேட்கிற", "அப்புறம்", "வேறு", "இல்லை", "மாட்டேன்", "அல்லது",
+  "aadre", "adre", "aadare", "adare", "amele", "illa", "agalla", "kelbeku", "kelthidini", "heli",
+  "ಕೇಳ", "ಮೇಲೆ", "ಆಮೇಲೆ", "ಅಥವಾ", "ನಿರ್ಧರಿಸ", "ಹೇಳಿ", "ಇಲ್ಲ", "ಬೇರೆ",
+);
+
+// Check for competing actions before granting any allowance for extra words.
+export function competingRequest(action: Change, text: string) {
+  if (cash.test(text) || callbackRequest.test(text) || otherRequest.test(text) || bargain.test(text)) return true;
+  if (action !== "rto" && (returnVerb.test(text) || refuse.test(text))) return true;
+  if (action !== "payment_mode" && (payment.test(text) || prepaid.test(text) || link.test(text))) return true;
+  if (action !== "address" && (destination.test(text) || addressWords.test(text)
+      || saveVerb.test(text.replace(/\bkeep it\b/, "")))) return true;
+  const scheduling = action === "address" ? text.replace(/\bdeliver\b/g, "") : text;
+  if (action !== "reattempt" && (scheduleWords.test(scheduling) || redelivery.test(scheduling) || bookVerb.test(scheduling))) return true;
+  return false;
+}
 
 // Words are ordered from one to twelve and only recognized before clock units.
 export const spokenHours: [string[], string][] = [

@@ -406,7 +406,9 @@ export async function agentStep(
   const incoming = reconcileAddress(proposal, fallback, masked, houseOriginals);
   const hasAddress = Object.keys(incoming).length > 0;
   const withdrawing = isCancelWithdrawal(customerText, state.phase) || isDeclinePrepaid(customerText);
-  if (state.phase === "clarify_refusal" && plainNo.test(text)) extracted = { intent: "refuse", language: lang };
+  if (state.phase === "clarify_refusal" && (plainNo.test(text) || fallback.intent === "refuse")) {
+    extracted = { intent: "refuse", language: lang };
+  }
 
   // Sharing a phone number during address collection is not a timed callback.
   const sharingNumber = state.phase === "collect_address" && /^(?:call|phone) me (?:on|at) \[PHONE\]$/i.test(masked);

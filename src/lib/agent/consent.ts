@@ -106,7 +106,7 @@ export function isCancelWithdrawal(raw: string, phase?: Phase): boolean {
 
 // In an explicit conversion the old mode is a source, not a request for cash.
 function paymentChoice(text: string) {
-  return text.replace(/\b(?:cod|cash(?: on delivery)?) (?:to|se|से|இருந்து|ಇಂದ) (?=prepaid|online|upi|प्रीपेड|ऑनलाइन|ஆன்லை|ப்ரீபெய்டு|ಆನ್ಲೈನ್|ಪ್ರೀಪೇಯ್ಡ್)/u, "");
+  return text.replace(/\b(?:cod|cash(?: on delivery)?) (?:to|se|ko|से|को|இருந்து|ಇಂದ) (?=prepaid|online|upi|प्रीपेड|ऑनलाइन|ஆன்லை|ப்ரீபெய்டு|ಆನ್ಲೈನ್|ಪ್ರೀಪೇಯ್ಡ್)/u, "");
 }
 
 export function isDeclinePrepaid(raw: string): boolean {
@@ -162,6 +162,13 @@ function wantsDelivery(text: string) {
     && !words.otherRequest.test(request) && !words.bargain.test(request) && !words.contact.test(request);
 }
 
+// An explicit object must be the order. "Cancel" by itself can refer
+// to the proposal, but "cancel my appointment" cannot.
+function cancelsSomethingElse(text: string) {
+  const object = /\bcancel (?:the|my|our|this|that|a) ([a-z]+)/.exec(text)?.[1];
+  return Boolean(object && !words.parcel.test(object) && object !== "delivery");
+}
+
 export function isExplicitRefusal(raw: string): boolean {
   if (isCancelWithdrawal(raw) || isDeclinePrepaid(raw)) return false;
   // Rejecting cash while asking for prepaid rejects the mode, not the parcel.
@@ -169,10 +176,11 @@ export function isExplicitRefusal(raw: string): boolean {
   const text = words.prepaid.test(normalized)
     ? normalized.replace(/(?:\b(?:cod|cash)|பணம்|சிஓடி|ನಗದು|ಸಿಒಡಿ) (?:venam|vendam|beda|nahi chahiye|வேண்டாம்|வேணாம்|ಬೇಡ)(?= |$)/u, "")
     : normalized;
-  if (words.deniedRefusal.test(text)) return false;
+  if (words.deniedRefusal.test(text) || cancelsSomethingElse(text)) return false;
   // A cancellation with another object cannot authorize returning the parcel.
   const target = /\bcancel (?:the |my |our |this |that )?(\w+)/.exec(text)?.[1];
-  if (target && !/^(?:order|parcel|package|shipment|delivery|it|this|that|now|please|pls|and|kar|karo|kardo|karna|kijiye|pannunga|maadi)$/.test(target)) return false;
+  if (target && !/^(?:order|parcel|package|shipment|delivery|it|this|that|now|please|pls|and|kar|karo|kardo|karke|krke|karna|kijiye|pannunga|maadi)$/.test(target)) return false;
+  if (words.returnVerb.test(text) && words.dispatch.test(text) && !words.hasNegation(text)) return true;
   return words.refuse.test(text) || returnWish.test(text) || unwanted.test(text) || unwantedLocal.test(text)
     || /^(?:please |pls )?return(?: please| pls)?$/.test(text)
     || /\b(?:return (?:the |my |this )?(?:order|parcel|package)|(?:send|take|ship) (?:the |my |this )?(?:order|parcel|package) back)\b/.test(text);
@@ -226,9 +234,26 @@ export function checkExplicitConsent(
     }
   } else if (pending.type === "payment_mode") {
     text = words.normalize(paymentChoice(text));
-  } else if (pending.type === "rto" && isCancelWithdrawal(raw, "confirm_rto")) {
+  } else if (pending.type === "rto" && (isCancelWithdrawal(raw, "confirm_rto") || cancelsSomethingElse(text))) {
     return edit;
   }
+
+  if (pending.type === "opt_out") return edit;
+  if (pending.type !== "reattempt") {
+    const { days, slots } = scheduleMentions(text);
+    if (days.length || slots.length) return edit;
+  }
+  // A refusal of the parcel supports a return. Keep any other negation,
+  // including one directed at the return itself.
+  const context = pending.type === "rto"
+    ? withoutParcelRefusal(text.replace(words.notOrdered, " ")).replace(/\bby mistake\b/, "")
+    : text;
+  // "I will wait" is availability, not an instruction to delay.
+  const guard = context.replace(words.harmlessContext, "");
+  if (words.hasNegation(guard) || words.wait.test(guard) || words.hedge.test(guard)
+      || words.slotConflict.test(guard) || words.competingRequest(pending.type, guard)
+      || words.qualification.test(guard)
+      || /\p{Nd}/u.test(guard)) return edit;
 
   return words.consentFor[pending.type](text)
     ? { allowed: true } : { allowed: false, reason: "not_affirmative" };
