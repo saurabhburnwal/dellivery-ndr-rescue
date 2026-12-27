@@ -820,6 +820,7 @@ describe("browser calls and follow-up", () => {
       agentState: { ...initial, phase: "handed_off", outcome: "no_reply" },
     });
     vi.mocked(agentStep).mockClear();
+    vi.mocked(agentStep).mockResolvedValueOnce({ state: initial, replies: ["Which day suits you?"], actions: [] });
     const reply = await send(conversationId, "Hello");
     const [state] = vi.mocked(agentStep).mock.calls[0];
     expect(state.phase).toBe(initial.phase);
