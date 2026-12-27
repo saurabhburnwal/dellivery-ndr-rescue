@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { pollWhileActive } from "../poll";
 import { conversationUrl } from "./data";
 
 export async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -81,13 +82,13 @@ export function useResource<T>(path: string | null, interval = 0) {
     }
     reload.current = () => load(path);
     void load(path);
-    const timer = interval ? window.setInterval(() => {
+    const stop = interval ? pollWhileActive(() => {
       if (!pending) void load(path);
     }, interval) : undefined;
     return () => {
       reload.current = null;
       pending?.abort();
-      window.clearInterval(timer);
+      stop?.();
     };
   }, [path, interval]);
 
