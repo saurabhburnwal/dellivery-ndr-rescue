@@ -76,7 +76,13 @@ export function isExplicitStop(raw: string): boolean {
   // "Take me off the list" stands on its own, whatever another clause says.
   if (/^\s*(?:stop|unsubscribe|opt ?out)\s*[.!\n]/i.test(raw)) return true;
   if (!words.callbackRequest.test(text) && raw.split(/[.,!;।\n]+/).map(contactText).some(leavesList)) return true;
-  if (keepContact(text) || /\b(?:how|what|if|why|can i|could i)\b/.test(text)) return false;
+  if (keepContact(text)) return false;
+  // "Stop messaging me, why are you still doing this?" The complaint does not weaken the request.
+  const [first, ...others] = raw.split(/[.,!?;।\n]+/).filter(clause => clause.trim());
+  const complaint = /^\s*(?:why (?:are|do|did|would) you|what(?:'s| is) wrong with you|how many times|i am (?:tired|fed up|sick)|i'm (?:tired|fed up|sick)|enough\b)/i;
+  if (others.length && others.every(clause => complaint.test(clause)) && !words.parcel.test(text)
+      && !words.deliveryWords.test(text) && !words.scheduleWords.test(text) && isExplicitStop(first)) return true;
+  if (/\b(?:how|what|if|why|can i|could i)\b/.test(text)) return false;
   const command = text.replace(/^(?:please|pls|plz|kindly|कृपया|दया करके|தயவுசெய்து|ದಯವಿಟ್ಟು) /u, "")
     .replace(/ (?:please|pls|plz|now)$/u, "");
   if (words.standaloneStop.has(command) || (command.startsWith("stop ") && words.endContact.test(command))) return true;
@@ -241,7 +247,8 @@ export function promisesMoney(raw: string) {
   return raw.split(/[.!;।\n]+|(?<=\?)|\bbut\b/i).some(clause => {
     const text = words.normalize(clause);
     return isBargaining(clause) && !/[?？]/.test(clause) && !words.negation.test(text)
-      && !/\b(?:no|nahi|nahin|illa|illai|unable|support|seller|brand)\b|नहीं|இல்லை|முடியாது|ಇಲ್ಲ|ಆಗಲ್ಲ/u.test(text);
+      && !/\b(?:contact|ask|call|reach|write to|speak to|talk to|check with) .*\b(?:support|seller|brand)\b/.test(text)
+      && !/\b(?:no|nahi|nahin|illa|illai|unable)\b|नहीं|இல்லை|முடியாது|ಇಲ್ಲ|ಆಗಲ್ಲ/u.test(text);
   });
 }
 

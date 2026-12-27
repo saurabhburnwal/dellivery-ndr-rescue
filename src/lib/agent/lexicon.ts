@@ -661,6 +661,8 @@ const unsafeExtra = phrases(
   "brother", "sister", "family", "someone", "anyone", "call", "phone", "ring", "hear", "heard", "unless",
   "appointment", "ticket", "membership", "subscription", "reservation", "payment", "booking", "refund", "pickup",
   "listening", "listen", "hear", "speaking", "talking", "understand", "understood", "saying", "said", "says",
+  "next", "month", "months", "week", "weeks", "weekend", "year", "after", "instead", "mahine", "mahina", "hafte", "hafta", "agle", "agla",
+  "महीने", "महीना", "हफ्ते", "हफ़्ते", "अगले", "அடுத்த", "மாதம்", "வாரம்", "ಮುಂದಿನ", "ತಿಂಗಳು", "ವಾರ",
   "later", "before", "hold", "stop", "until", "unless", "or", "only when", "bad", "early", "late", "difficult",
   "problem", "impossible", "change", "wrong", "cancelled", "already", "mistake", "replace", "replacement", "exchange",
   "else", "other", "somewhere", "office", "street", "road", "gate", "pin", "landmark", "city", "taxi", "tickets",

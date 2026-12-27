@@ -437,7 +437,7 @@ it.each(["yes return it", "ok cancel and return", "haan wapas bhej do", "हा�
 
 describe("operator promises", () => {
   it.each(["We'll give you 10% off", "You will get a refund", "Free delivery from us today", "Aapko 50 rs off milega",
-    "We can't deliver today but we'll refund you", "आपको छूट मिलेगी", "discount kar denge"])("blocks: %s", text => {
+    "We can't deliver today but we'll refund you", "The brand will give you a 20% discount", "आपको छूट मिलेगी", "discount kar denge"])("blocks: %s", text => {
     expect(promisesMoney(text)).toBe(true);
   });
   it.each(["We can't offer a refund", "Sorry, no discount on this order", "Did you ask for a refund?", "Refund nahi milega",
@@ -465,3 +465,18 @@ it("ends contact for good even when another sentence says today", () => {
 
 it.each(["No, I want to change it.", "Nahi, mujhe ise badalna hai.", "नहीं, मुझे इसे बदलना है।", "இல்லை, இதை மாற்ற விரும்புகிறேன்.", "ಇಲ್ಲ, ಇದನ್ನು ಬದಲಾಯಿಸಲು ಬಯಸುತ್ತೇನೆ."])(
   "withdraws a return from the Change button — %s", raw => expect(isCancelWithdrawal(raw, "confirm_rto")).toBe(true));
+
+it.each(["yes book next month", "ok book it next week", "haan agle hafte book karo", "yes book the weekend"])(
+  "does not book the old slot when the reply names another time — %s", raw => {
+    const pending = { type: "reattempt", date: "2026-12-29", slot: "morning" } as const;
+    expect(checkExplicitConsent(raw, pending, new Date("2026-12-28T05:00:00Z")).allowed).toBe(false);
+  });
+
+it.each([
+  ["STOP messaging me, why are you still doing this?", true], ["Stop texting me. What is wrong with you?", true],
+  ["Stop messaging, just call me", false], ["Stop messaging me, when will my parcel come?", true],
+  ["Stop at the gate, why is the rider late?", false], ["Stop, why are you returning my parcel?", false],
+  ["Stop, why did you not deliver?", false], ["Stop, I need it tomorrow", false],
+])("reads a request to end contact beside a complaint — %s", (raw, stop) => {
+  expect(isExplicitStop(raw as string)).toBe(stop);
+});

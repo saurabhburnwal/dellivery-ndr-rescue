@@ -22,5 +22,6 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
+      - run: npm run build
       # Replays the 300 pilot chats offline and fails if a write is repeated.
       - run: npm run eval
