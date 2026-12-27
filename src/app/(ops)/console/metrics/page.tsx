@@ -33,10 +33,9 @@ function Activity({ metrics }: { metrics: Metrics }) {
     "Awaiting reply": metrics.awaitingReply,
     "Handed off": metrics.handedOff,
     "Opted out": metrics.optedOut,
-    "Repeated writes prevented": metrics.repeatedWritesPrevented,
   };
   return (
-    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:col-span-full">
+    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:col-span-full">
       {Object.entries(counts).map(([name, value]) => (
         <div className={card} key={name}>
           <dt className="text-[13px] text-ink-muted">{name}</dt>

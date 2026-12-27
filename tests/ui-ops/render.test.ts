@@ -92,7 +92,8 @@ function metricsText() {
 
 it("distinguishes the two rescue rates and shows the source breakdown", () => {
   const text = metricsText();
-  expect(text).toContain("Contacted 20 Replied 10 Rescued 8 40% of contacted Rescued of replied 80% Median time to resolve 1 min Cost per rescue ₹0.50");
+  expect(text).toContain("Rescued, of customers who replied 80% 8 of 10 who replied Median time to resolve 1 min Cost per rescue ₹0.50 Repeated writes prevented 3");
+  expect(text).toContain("20 contacted · 10 not answered yet · 8 rescued, 40% of contacted");
   expect(text).toContain("Live feed 12 3 2 66.7% Demo 5 4 3 75% Judge API 3 3 3 100%");
   expect(text).toContain("does not send the link by SMS or WhatsApp");
 });
@@ -101,7 +102,7 @@ it("shows no rescue rate for a zero reply count, including empty sources", () =>
   noReplies = true;
   try {
     const text = metricsText();
-    expect(text).toContain("Replied 0 Rescued 0 0% of contacted Rescued of replied —");
+    expect(text).toContain("Rescued, of customers who replied — No replies yet");
     expect(text).toContain("Live feed 20 0 0 — Demo 0 0 0 — Judge API 0 0 0 —");
     expect(text).not.toMatch(/NaN|Infinity/);
   } finally {
