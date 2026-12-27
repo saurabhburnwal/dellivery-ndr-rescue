@@ -8,7 +8,7 @@ import { voiceDatabase } from "./database";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, POST as tts } from "@/app/api/voice/tts/route";
 import { POST as stt } from "@/app/api/voice/stt/route";
-import { signedTtsUrl, signTts, verifyTtsSignature } from "@/lib/voice/tts-url";
+import { encryptedTtsUrl, readTtsToken } from "@/lib/voice/tts-url";
 
 const origin = "https://rescue.example";
 const input = { text: "कल + 5? & #1", lang: "hi", conversationId: "id&2" } as const;
@@ -44,25 +44,33 @@ function postAudio(conversationId: string, audio: Blob | string) {
   return stt(new Request(`${origin}/api/voice/stt`, { method: "POST", body: form }));
 }
 
-describe("signed TTS URL", () => {
+describe("encrypted TTS URL", () => {
   it("binds all three fields to the session secret, including exact whitespace", () => {
-    const sig = signTts(input);
-    expect(verifyTtsSignature(input, sig)).toBe(true);
-    expect(verifyTtsSignature({ ...input, text: input.text + " " }, sig)).toBe(false);
-    expect(verifyTtsSignature({ ...input, lang: "hinglish" }, sig)).toBe(false);
-    expect(verifyTtsSignature({ ...input, conversationId: "other" }, sig)).toBe(false);
-    expect(verifyTtsSignature(input, "bad")).toBe(false);
+    const token = new URL(encryptedTtsUrl(origin, input)).searchParams.get("t")!;
+    expect(readTtsToken(token)).toEqual(input);
+    for (const change of [{ text: input.text + " " }, { lang: "hinglish" }, { conversationId: "other" }] as const) {
+      const changed = { ...input, ...change };
+      const other = new URL(encryptedTtsUrl(origin, changed)).searchParams.get("t");
+      expect(readTtsToken(other)).toEqual(changed);
+      expect(readTtsToken(token)).not.toEqual(changed);
+    }
+    expect(readTtsToken("bad")).toBeNull();
+    expect(readTtsToken(encrypt(JSON.stringify(input)))).toBeNull();
+    expect(readTtsToken(encrypt("{}", "tts"))).toBeNull();
     vi.stubEnv("SESSION_SECRET", "rotated");
-    expect(verifyTtsSignature(input, sig)).toBe(false);
+    expect(readTtsToken(token)).toBeNull();
     vi.stubEnv("SESSION_SECRET", undefined);
-    expect(verifyTtsSignature(input, sig)).toBe(false);
-    expect(() => signTts(input)).toThrow("SESSION_SECRET");
+    expect(readTtsToken(token)).toBeNull();
+    expect(() => encryptedTtsUrl(origin, input)).toThrow("SESSION_SECRET");
   });
 
-  it("serves binary audio without caching and preserves signed Unicode and URL delimiters", async () => {
-    const url = new URL(signedTtsUrl(origin, input));
+  it("serves binary audio without caching and preserves encrypted Unicode and URL delimiters", async () => {
+    const url = new URL(encryptedTtsUrl(origin, input));
     expect(url.pathname).toBe("/api/voice/tts");
-    expect(url.searchParams.get("c")).toBe(input.conversationId);
+    expect([...url.searchParams.keys()]).toEqual(["t"]);
+    expect(url.href).not.toBe(encryptedTtsUrl(origin, input));
+    expect(decodeURIComponent(url.href)).not.toContain(input.text);
+    expect(decodeURIComponent(url.href)).not.toContain(input.conversationId);
     fetchMock.mockResolvedValue(Response.json({ audios: ["AAH/"] }));
     const response = await GET(new Request(url));
     expect(response.status).toBe(200);
@@ -72,17 +80,21 @@ describe("signed TTS URL", () => {
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).text).toBe(input.text);
   });
 
-  it("rejects absent and altered signatures before spending budget", async () => {
+  it("rejects absent and altered tokens before spending budget", async () => {
     const data = { ...input, conversationId: "auth", text: "x".repeat(2000) };
-    const url = new URL(signedTtsUrl(origin, data));
-    url.searchParams.set("lang", "ta");
-    expect((await GET(new Request(url))).status).toBe(403);
-    url.searchParams.delete("sig");
-    expect((await GET(new Request(url))).status).toBe(403);
+    const url = new URL(encryptedTtsUrl(origin, data));
+    const token = url.searchParams.get("t")!;
+    const changed = (token[0] === "A" ? "B" : "A") + token.slice(1);
+    for (const query of ["", "t=bad", "t=" + changed, "t=" + token + "!", "t=" + token + "&lang=ta"]) {
+      url.search = query;
+      const result = await GET(new Request(url));
+      expect(result.status).toBe(403);
+      expect(await result.json()).toEqual({ error: "Invalid signature" });
+    }
     expect(fetchMock).not.toHaveBeenCalled();
     fetchMock.mockResolvedValue(Response.json({ audios: ["YQ=="] }));
     expect((await postJson(data)).status).toBe(200);
-    expect((await GET(new Request(signedTtsUrl(origin, data)))).status).toBe(429);
+    expect((await GET(new Request(encryptedTtsUrl(origin, data)))).status).toBe(429);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
@@ -157,7 +169,7 @@ describe("voice routes", () => {
     expect(await db.select().from(llmUsage)).toHaveLength(1);
   });
 
-  it("uses the last STT and signed TTS allowances on failover and bills only Gnani", async () => {
+  it("uses the last STT and encrypted TTS allowances on failover and bills only Gnani", async () => {
     vi.stubEnv("GNANI_API_KEY", "backup-key");
     const conversationId = "retry";
     const where = eq(conversations.id, conversationId);
@@ -178,7 +190,7 @@ describe("voice routes", () => {
     expect(forms[1].get("format")).toBe("transliterate");
 
     const data = { conversationId, text: "Hi 👋!", lang: "hinglish" } as const;
-    const reply = await GET(new Request(signedTtsUrl(origin, data)));
+    const reply = await GET(new Request(encryptedTtsUrl(origin, data)));
     expect(reply.headers.get("content-type")).toBe("audio/wav");
     expect(Buffer.from(await reply.arrayBuffer())).toEqual(Buffer.from(await audio.arrayBuffer()));
     expect((await postJson(data)).status).toBe(429);

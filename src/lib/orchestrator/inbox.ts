@@ -3,10 +3,12 @@ import { openingMessage } from "../agent";
 import { isExplicitStop } from "../agent/consent";
 import { getDb } from "../db";
 import { ConversationBusyError, NotFoundError, ownsLease, withLease } from "../db/lease";
+import { statusFor } from "../db/lifecycle";
 import { conversations, messages, type Channel, type Conversation, type ConversationStatus } from "../db/schema";
 import { appendTimeline } from "../timeline";
 import { requestDeadline } from "../tms/client";
 import { closeOpenCall, finished, heartbeatBrowser } from "../voice/calls";
+import { isCurrentAttempt } from "./attempts";
 import { context, eventRef } from "./shared";
 import { processTurn } from "./turn";
 
@@ -31,12 +33,14 @@ async function receive({ conversationId, text, channel, clientId, pendingId }: M
       return { message: prior, status: row.status };
     }
 
-    // Unanswered outreach ends as no_reply before the customer has said
-    // anything, so a late first reply continues from the opening question.
-    const reopened = row.status === "no_reply" && !stop ? {
-      status: "active" as const, outcome: null, finishedAt: null,
-      agentState: { ...row.agentState, phase: openingMessage(context(row.ndr)).state.phase, outcome: undefined },
-    } : {};
+    // Only a late first reply needs the opening question. Otherwise resume
+    // the phase and proposal saved when the conversation went quiet.
+    let reopened;
+    if (row.status === "no_reply" && !stop && await isCurrentAttempt(row, tx)) {
+      const phase = row.lastCustomerAt ? row.agentState.phase : openingMessage(context(row.ndr)).state.phase;
+      const agentState = { ...row.agentState, phase, outcome: undefined };
+      reopened = { status: statusFor(agentState), outcome: null, finishedAt: null, agentState };
+    }
     // Block outreach immediately. Only the first STOP owns the opt-out write
     // and acknowledgment, even if several requests are waiting for the lease.
     const [updated] = await tx.update(conversations).set({

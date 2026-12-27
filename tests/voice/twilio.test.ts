@@ -10,6 +10,7 @@ import { encrypt } from "@/lib/crypto";
 import { conversations, messages, tmsWrites, voiceCalls } from "@/lib/db/schema";
 import { setTakeover } from "@/lib/orchestrator";
 import * as calls from "@/lib/voice/calls";
+import { readTtsToken } from "@/lib/voice/tts-url";
 import { voiceDatabase } from "./database";
 import optedOut from "../fixtures/tms/opt_out_ok.json";
 import booked from "../fixtures/tms/reattempt_ok.json";
@@ -194,7 +195,21 @@ describe("Twilio HTTP callbacks", () => {
     return new URL(match![1].replaceAll("&amp;", "&"), base);
   }
 
-  const audio = (xml: string) => link(xml, /<Play>([^<]+)<\/Play>/).searchParams;
+  function audio(xml: string) {
+    const url = link(xml, /<Play>([^<]+)<\/Play>/);
+    expect([...url.searchParams.keys()]).toEqual(["t"]);
+    const input = readTtsToken(url.searchParams.get("t"));
+    expect(input?.conversationId).toBe("demo");
+    return input!;
+  }
+
+  function expectSameReply(first: string, retry: string) {
+    // Fresh encryption changes only the token. Compare its contents and the rest of the XML.
+    expect(audio(retry)).toEqual(audio(first));
+    const withoutToken = (xml: string) => xml.replace(/\?t=[\w-]+<\/Play>/, "</Play>");
+    expect(withoutToken(retry)).toBe(withoutToken(first));
+  }
+
   const action = (xml: string) => link(xml, /action="([^"]+)"/).href;
   const redirect = (xml: string) => link(xml, /<Redirect method="POST">([^<]+)<\/Redirect>/).href;
   const speak = (url: string, SpeechResult: string) => gather(signed(url, { CallSid: sid, SpeechResult }));
@@ -259,7 +274,7 @@ describe("Twilio HTTP callbacks", () => {
     expect(response.headers.get("content-type")).toBe("text/xml");
     expect(action(xml)).toContain("turn=2");
     expect(xml).not.toContain("<Redirect");
-    expect(await (await speak(first, "Tomorrow evening")).text()).toBe(xml);
+    expectSameReply(xml, await (await speak(first, "Tomorrow evening")).text());
     expect(step).toHaveBeenCalledOnce();
     expect(after).not.toHaveBeenCalled();
     const history = await db.select().from(messages).orderBy(messages.id);
@@ -274,7 +289,7 @@ describe("Twilio HTTP callbacks", () => {
     const [one, two] = await Promise.all([speak(first, "Tomorrow evening"), speak(first, "Tomorrow evening")]);
     const answer = await one.text();
     expect(answer).toContain("<Gather");
-    expect(await two.text()).toBe(answer);
+    expectSameReply(answer, await two.text());
     expect(step).toHaveBeenCalledOnce();
     expect(await db.select().from(messages)).toHaveLength(3);
   });
@@ -292,12 +307,12 @@ describe("Twilio HTTP callbacks", () => {
     await started.promise;
     await vi.advanceTimersByTimeAsync(2_999);
     const hold = await (await response).text();
-    expect(audio(hold).get("text")).toBe("One moment, please.");
+    expect(audio(hold).text).toBe("One moment, please.");
     resume.resolve();
     await vi.mocked(after).mock.calls[0][0];
     await db.insert(messages).values({ conversationId: "demo", role: "agent", channel: "web", text: "Unrelated" });
     const answer = await poll(hold);
-    expect(audio(answer).get("text")).toBe("சரி. எப்போது?");
+    expect(audio(answer).text).toBe("சரி. எப்போது?");
     expect(answer).toContain('language="ta-IN"');
     expect(action(answer)).toContain("turn=2");
     expect(step).toHaveBeenCalledOnce();
@@ -316,7 +331,7 @@ describe("Twilio HTTP callbacks", () => {
     const history = await db.select().from(messages).orderBy(messages.id);
     expect(history).toHaveLength(5);
     expect(history[1].clientId).not.toBe(history[3].clientId);
-    expect(audio(answer).get("text")).toBe(history[4].text);
+    expect(audio(answer).text).toBe(history[4].text);
     expect(write).toHaveBeenCalledOnce();
     expect(after).toHaveBeenCalledOnce();
     expect(await db.select().from(tmsWrites)).toMatchObject([{ status: "ok", attempts: 1 }]);
@@ -353,7 +368,7 @@ describe("Twilio HTTP callbacks", () => {
     expect(hops).toBe(9);
     expect(Date.now() - start).toBeGreaterThanOrEqual(60_000);
     expect(Date.now() - start).toBeLessThan(61_000);
-    expect(audio(xml).get("text")).toContain("follow up by message");
+    expect(audio(xml).text).toContain("follow up by message");
     expect(xml).toContain("</Play><Hangup/>");
     expect(await db.select().from(tmsWrites)).toMatchObject([{ status: "pending" }]);
     await status(signed(statusCallback, { CallSid: sid, CallStatus: "completed" }));
@@ -372,12 +387,12 @@ describe("Twilio HTTP callbacks", () => {
     ["kn", "ಒಂದು ಕ್ಷಣ", "ಸಂದೇಶ"],
   ] as const)("uses %s for both the hold and follow-up audio", async (lang, moment, followUp) => {
     const { start, hold, complete } = await slowBooking(lang);
-    expect(audio(hold).get("lang")).toBe(lang);
-    expect(audio(hold).get("text")).toContain(moment);
+    expect(audio(hold).lang).toBe(lang);
+    expect(audio(hold).text).toContain(moment);
     await vi.advanceTimersByTimeAsync(start + 60_000 - Date.now());
     const end = await (await wait(signed(redirect(hold), { CallSid: sid }))).text();
-    expect(audio(end).get("lang")).toBe(lang);
-    expect(audio(end).get("text")).toContain(followUp);
+    expect(audio(end).lang).toBe(lang);
+    expect(audio(end).text).toContain(followUp);
     expect(end).toContain("</Play><Hangup/>");
     await complete();
   });
@@ -436,12 +451,14 @@ describe("Twilio HTTP callbacks", () => {
     }
   });
 
-  it("signs audio, gathers a real STOP turn, plays one confirmation and hangs up", async () => {
+  it("encrypts audio URLs, gathers a real STOP turn, plays one confirmation and hangs up", async () => {
     const { url } = await dial();
     const opening = await twiml(signed(url, { CallSid: sid }));
     const body = await opening.text();
     expect(body).toContain("https://rescue.example/api/voice/tts?");
-    expect(body).toContain("&amp;sig=");
+    expect(body).toContain("/api/voice/tts?t=");
+    expect(body).not.toContain("Hello");
+    expect(audio(body).text).toContain("Hello");
     expect(body).toContain('action="/api/voice/twilio/gather?conversationId=demo&amp;turn=1"');
     const [row] = await db.select().from(conversations);
     const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ ...optedOut.body, awb: row.awb }));

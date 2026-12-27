@@ -7,6 +7,7 @@ import { canAutomate, ownsLease, withLease } from "../db/lease";
 import { transition } from "../db/lifecycle";
 import { conversations, tmsWrites, type Conversation } from "../db/schema";
 import { requireEnv } from "../env";
+import { isCurrentAttempt } from "../orchestrator/attempts";
 import { appendTimeline } from "../timeline";
 import { closeOpenCall } from "../voice/calls";
 import { TmsClient, TmsDeferred, TmsError } from "./client";
@@ -162,7 +163,8 @@ async function applyReconciliation(
 
 export async function reconcileWrites(now: Date, deadline: number) {
   const db = getDb();
-  const due = and(unsettled, lte(tmsWrites.updatedAt, new Date(+now - 120_000)));
+  const due = and(unsettled, lte(tmsWrites.updatedAt, new Date(+now - 120_000)),
+    sql`${tmsWrites.lastError} is distinct from 'NDR_SUPERSEDED'`);
   // Older rows may predate the conversation FK. Match the full NDR key, never AWB alone.
   const rows = await db.select({ id: conversations.id, key: tmsWrites.idempotencyKey })
     .from(tmsWrites).innerJoin(conversations, or(
@@ -178,6 +180,12 @@ export async function reconcileWrites(now: Date, deadline: number) {
     const result = await withLease(id, deadline, async row => {
       const [write] = await db.select().from(tmsWrites).where(and(due, eq(tmsWrites.idempotencyKey, key)));
       if (!write || ((row.optedOut || row.humanTakeover) && write.action !== "opt_out")) return;
+      if (write.action !== "opt_out" && !await isCurrentAttempt(row, db)) {
+        // Keep the uncertain result visible, without filling future batches with obsolete writes.
+        await db.update(tmsWrites).set({ status: "unknown", lastError: "NDR_SUPERSEDED", updatedAt: now })
+          .where(and(due, eq(tmsWrites.idempotencyKey, key)));
+        return;
+      }
       const client = new TmsClient({
         baseUrl: requireEnv("TMS_BASE_URL"), apiKey: decrypt(row.tmsKeyEnc), deadline, priority: "background",
       });

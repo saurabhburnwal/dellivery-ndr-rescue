@@ -5,6 +5,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { POST as ingest } from "@/app/api/ops/ingest/route";
+import { GET as shipment } from "@/app/api/ops/conversations/[id]/shipment/route";
 import { login, sessionCookie } from "@/lib/auth";
 import { conversationIdFor, encrypt } from "@/lib/crypto";
 import { setDbForTests } from "@/lib/db";
@@ -127,6 +128,35 @@ it("stops background requests at 16 remaining without sleeping or consuming the 
   for (let i = 0; i < 16; i++) await live.listNdr({});
   expect(fetchMock).toHaveBeenCalledTimes(28);
   expect(sleep).not.toHaveBeenCalled();
+});
+
+it("defers shipment history without consuming the live customer's reserve", async () => {
+  const [ndr] = await seed(1);
+  await remaining(16);
+  vi.stubEnv("OPS_USERS", "ops@test.dev:test-password");
+  const cookie = sessionCookie + "=" + await login("ops@test.dev", "test-password");
+  const id = conversationIdFor(ndr.awb, apiKey);
+  const request = new NextRequest(`https://app.test/api/ops/conversations/${id}/shipment`, { headers: { cookie } });
+  const result = await shipment(request, { params: Promise.resolve({ id }) });
+  expect(result.status).toBe(502);
+  expect(await result.json()).toEqual({ error: "Could not load shipment history. Please try again." });
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(await db.select().from(tmsBuckets)).toMatchObject([{ tokens: 16 }]);
+  await new TmsClient({ baseUrl, apiKey }).listNdr({ awb: ndr.awb });
+  expect(fetchMock).toHaveBeenCalledOnce();
+  expect(await db.select().from(tmsBuckets)).toMatchObject([{ tokens: 15 }]);
+});
+
+it("pauses other clients on the same key for three seconds after a 429 without Retry-After", async () => {
+  const client = () => new TmsClient({ baseUrl, apiKey, priority: "background" });
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 429 }));
+  await expect(client().listNdr({})).rejects.toBeInstanceOf(TmsDeferred);
+  await clock(2_999);
+  await expect(client().listNdr({})).rejects.toBeInstanceOf(TmsDeferred);
+  expect(fetchMock).toHaveBeenCalledOnce();
+  await clock(3_000);
+  await client().listNdr({});
+  expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
 it("yields on a 429 and respects the shared pause even across a minute boundary", async () => {
@@ -270,6 +300,27 @@ it("does not let a slow poll overwrite newer cursor progress", async () => {
   expect(pages.slice(-3)).toEqual([1, 6, 7]);
 });
 
+it("starts both fresh and older chats and advances the cursor even when every page is full", async () => {
+  const events = Array.from({ length: 150 }, (_, i) => event(i));
+  const pages = feed(events);
+  expect(await ingestOpenNdrs()).toEqual({ started: 10 });
+  events.splice(0, 50, ...Array.from({ length: 50 }, (_, i) => event(i + 150)));
+  expect(await ingestOpenNdrs()).toEqual({ started: 10 });
+  expect(pages).toEqual([1, 2, 1, 3]);
+  const rows = await db.select({ awb: conversations.awb }).from(conversations);
+  for (const first of [0, 50, 100, 150]) {
+    const orders = Array.from({ length: 50 }, (_, i) => event(first + i).awb);
+    expect(rows.filter(row => orders.includes(row.awb))).toHaveLength(5);
+  }
+});
+
+it("fills unused older places from the first page without fetching it again", async () => {
+  const known = await seed(100);
+  const pages = feed([...Array.from({ length: 50 }, (_, i) => event(i + 100)), ...known]);
+  expect(await ingestOpenNdrs()).toEqual({ started: 10 });
+  expect(pages).toEqual([1, 2, 3]);
+});
+
 it("revisits a partial page after the chat cap and recovers from a shrinking feed", async () => {
   const events = await seed(50);
   events.push(...Array.from({ length: 15 }, (_, i) => event(i + 50)));
@@ -315,5 +366,23 @@ it("limits previews after filtering, keeps old handoffs first and finds older ma
   expect(active.conversations).toHaveLength(100);
   expect(await listConversations({ q: "orDER-0002", reason: "ADDRESS_ISSUE", brand: "Store", lang: "hi" }))
     .toMatchObject({ total: 1, conversations: [{ awb: "Order-0002" }] });
-  expect(await listConversations({ q: "order-0002", lang: "en" })).toEqual({ total: 0, conversations: [] });
+  expect(await listConversations({ q: "order-0002", lang: "en" })).toEqual({
+    total: 0, conversations: [], page: 1, pageSize: 100,
+  });
+});
+
+it("keeps equal timestamps in stable ID order across pages and counts only matching rows past the end", async () => {
+  await seed(103);
+  await db.update(conversations).set({ createdAt: new Date(epoch) });
+  await db.update(conversations).set({ lang: "hi" }).where(eq(conversations.awb, "Order-0000"));
+  const ordered = await db.select({ id: conversations.id }).from(conversations)
+    .where(eq(conversations.lang, "en")).orderBy(conversations.id);
+  const first = await listConversations({ lang: "en" });
+  const second = await listConversations({ lang: "en", page: 2 });
+  expect(first.conversations).toHaveLength(100);
+  expect(second).toMatchObject({ total: 102, page: 2, pageSize: 100 });
+  expect([...first.conversations, ...second.conversations].map(row => row.id)).toEqual(ordered.map(row => row.id));
+  expect(await listConversations({ lang: "en", page: 3 })).toEqual({
+    total: 102, conversations: [], page: 3, pageSize: 100,
+  });
 });

@@ -5,13 +5,21 @@ import ndrList from "../fixtures/tms/ndr_list.json";
 import ndrByAwb from "../fixtures/tms/ndr_by_awb.json";
 import scheduled from "../fixtures/tms/reattempt_ok.json";
 import replay from "../fixtures/tms/reattempt_replay_same_key.json";
+import address from "../fixtures/tms/address_ok.json";
+import payment from "../fixtures/tms/payment_mode_ok.json";
+import optOut from "../fixtures/tms/opt_out_ok.json";
+import original from "../fixtures/tms/shipment.json";
 import afterReattempt from "../fixtures/tms/shipment_after_reattempt.json";
 import afterWrites from "../fixtures/tms/shipment_after_writes.json";
 import badDate from "../fixtures/tms/reattempt_sunday.json";
+import tooFar from "../fixtures/tms/reattempt_too_far.json";
 import badPin from "../fixtures/tms/address_bad_pincode.json";
 import optedOut from "../fixtures/tms/rto_ok.json";
+import returned from "../fixtures/tms/rto_confirmed.json";
 import missing from "../fixtures/tms/shipment_not_found.json";
 import pin from "../fixtures/tms/pincode_ok.json";
+import unserved from "../fixtures/tms/pincode_bad.json";
+import malformed from "../fixtures/tms/pincode_malformed.json";
 import sandbox from "../fixtures/tms/sandbox_ndr_created.json";
 
 function response({ body, status, headers }: { body: unknown; status: number; headers: HeadersInit }) {
@@ -29,11 +37,18 @@ function setup(apiKey = randomUUID()) {
 
 const awb = scheduled.body.awb;
 const action = { type: "reattempt", date: "2026-12-28", slot: "evening" } as const;
+const rto = { type: "rto", reason: "Refused" } as const;
 const key = `${sandbox.body.ndr_id}:reattempt`;
 
 afterEach(() => vi.useRealTimers());
 
 describe("TMS reads", () => {
+  it.each([unserved, malformed])("rejects unserviceable pincode $body.pincode", async fixture => {
+    const { client, fetchImpl } = setup();
+    fetchImpl.mockResolvedValueOnce(response(fixture));
+    expect(await client.checkPincode(fixture.body.pincode)).toEqual({ serviceable: false, raw: fixture.body });
+  });
+
   it("maps pagination and the single-AWB envelope, including an empty result", async () => {
     const { client, fetchImpl, apiKey } = setup();
     fetchImpl.mockResolvedValueOnce(response(ndrList))
@@ -124,6 +139,73 @@ describe("TMS reads", () => {
 });
 
 describe("TMS writes", () => {
+  it.each([
+    { fixture: scheduled, change: action },
+    { fixture: replay, change: action },
+    { fixture: afterReattempt, change: action },
+    { fixture: address, change: { type: "address", ...address.body.address } },
+    { fixture: payment, change: { type: "payment_mode", mode: "prepaid" } },
+    { fixture: optOut, change: { type: "opt_out" } },
+    { fixture: afterWrites, change: { type: "opt_out" } },
+    { fixture: returned, change: rto },
+  ] as const)("accepts a matching $change.type on the first response", async ({ fixture, change }) => {
+    const { client, fetchImpl } = setup();
+    fetchImpl.mockResolvedValueOnce(response(fixture));
+    expect(await client.write(fixture.body.awb, change, `id:${change.type}`)).toEqual({
+      status: "ok", shipment: fixture.body, replayed: fixture === replay,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts a replayed RTO_CONFIRMED without a shipment lookup", async () => {
+    const { client, fetchImpl } = setup();
+    fetchImpl.mockResolvedValueOnce(response({ ...returned, headers: { "idempotent-replay": "true" } }));
+    expect(await client.write(returned.body.awb, rto, "id:rto")).toEqual({
+      status: "ok", shipment: returned.body, replayed: true,
+    });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it.each(["RTO", "RTO_REQUESTED", "RTO_INITIATED"])("does not confirm %s on either POST or GET", async status => {
+    const { client, fetchImpl } = setup();
+    const body = { ...returned.body, status };
+    fetchImpl.mockResolvedValueOnce(Response.json(body))
+      .mockResolvedValueOnce(Response.json({ ...body, timeline: [] }));
+    expect(await client.write(body.awb, rto, "id:rto")).toEqual({ status: "unknown" });
+    expect(fetchImpl.mock.calls.map(([, init]) => init?.method)).toEqual(["POST", "GET"]);
+  });
+
+  it("accepts RTO_CONFIRMED on the verification GET", async () => {
+    const { client, fetchImpl } = setup();
+    const shipment = { ...returned.body, timeline: [] };
+    fetchImpl.mockResolvedValueOnce(Response.json({ ...returned.body, status: "NDR" }))
+      .mockResolvedValueOnce(Response.json(shipment));
+    expect(await client.write(shipment.awb, rto, "id:rto")).toEqual({ status: "ok", shipment });
+    expect(fetchImpl.mock.calls.map(([, init]) => init?.method)).toEqual(["POST", "GET"]);
+  });
+
+  it.each([
+    { ...action, slot: "morning" },
+    { type: "address", ...address.body.address },
+    { type: "payment_mode", mode: "prepaid" },
+    { type: "opt_out" },
+    rto,
+  ] as const)("checks a mismatched 200 for $type once and leaves it unknown if unchanged", async change => {
+    const { client, fetchImpl } = setup();
+    fetchImpl.mockResolvedValueOnce(response(scheduled))
+      .mockResolvedValueOnce(Response.json({ ...original.body, awb }));
+    expect(await client.write(awb, change, `id:${change.type}`)).toEqual({ status: "unknown" });
+    expect(fetchImpl.mock.calls.map(([, init]) => init?.method)).toEqual(["POST", "GET"]);
+  });
+
+  it("accepts the matching GET after a stale payment response", async () => {
+    const { client, fetchImpl } = setup();
+    fetchImpl.mockResolvedValueOnce(response(address)).mockResolvedValueOnce(response(afterWrites));
+    expect(await client.write(payment.body.awb, { type: "payment_mode", mode: "prepaid" }, "id:payment_mode"))
+      .toEqual({ status: "ok", shipment: afterWrites.body });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it("registers a webhook without repeating a successful empty response", async () => {
     const { client, fetchImpl } = setup();
     fetchImpl.mockResolvedValueOnce(new Response(null, { status: 204 }));
@@ -133,7 +215,7 @@ describe("TMS writes", () => {
     expect(JSON.parse(String(fetchImpl.mock.calls[0][1]?.body))).toEqual({ url: "https://app.test/api/webhooks/tms" });
   });
 
-  it.each([badDate, badPin, optedOut, missing])("treats $body.error.code as final", async fixture => {
+  it.each([badDate, tooFar, badPin, optedOut, missing])("treats $body.error.code as final", async fixture => {
     const { client, fetchImpl, sleep } = setup();
     fetchImpl.mockResolvedValueOnce(response(fixture));
     const result = client.write(awb, action, key);

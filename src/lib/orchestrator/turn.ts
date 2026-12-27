@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import {
   agentStep, createLlmExtractor, maskPII, writeFailedMessage,
   type AgentStepResult, type BrandConfig, type LlmUsage,
@@ -29,6 +29,17 @@ async function stillCurrent(row: Conversation) {
 
 class Interrupted extends Error {}
 
+async function staleConfirmation(row: Conversation, message: Message) {
+  if (message.pendingId && !matchesPending(row.agentState, message.pendingId)) return true;
+  if (!row.agentState.pending || !row.agentState.phase.startsWith("confirm_")) return false;
+
+  // An earlier queued turn can publish its read-back after this message was saved.
+  const [laterReply] = await getDb().select({ id: messages.id }).from(messages).where(and(
+    eq(messages.conversationId, row.id), eq(messages.role, "agent"), gt(messages.id, message.id),
+  )).limit(1);
+  return !!laterReply;
+}
+
 async function runAgent(
   row: Conversation, message: Message, client: TmsClient, brand: BrandConfig | undefined, deadline: number,
 ) {
@@ -40,11 +51,12 @@ async function runAgent(
       allowNebius: () => takeDailyCall("nebius", env.NEBIUS_DAILY_LIMIT),
     });
   let usage: LlmUsage | undefined;
-  const step = agentStep(row.agentState, context(row.ndr), message.text, {
+  const ndr = context(row.ndr);
+  const step = agentStep(row.agentState, ndr, message.text, {
     brand,
     now: () => new Date(),
     async extract(input, ctx) {
-      const result = await extract(maskPII(input).masked, ctx);
+      const result = await extract(maskPII(input, ndr.fullName).masked, ctx);
       usage = result.usage;
       if (!await stillCurrent(row)) throw new Interrupted();
       return result;
@@ -81,7 +93,7 @@ async function runAgent(
 }
 
 export async function processTurn(row: Conversation, message: Message, deadline: number) {
-  const { stop, takeoverVersion, pendingId } = message;
+  const { stop, takeoverVersion } = message;
   const change = (row.status === "resolved" || row.status === "rto") && isClosedBookingChangeRequest(message.text);
   if (!stop && (row.humanTakeover || row.takeoverVersion !== takeoverVersion || row.optedOut
     || row.agentState.optedOut || (finished(row.status) && !change))) {
@@ -90,7 +102,7 @@ export async function processTurn(row: Conversation, message: Message, deadline:
 
   const brand = await brandFor(row.brand);
   if (!stop && !await stillCurrent(row)) return complete(row, message);
-  if (!stop && pendingId && !matchesPending(row.agentState, pendingId)) {
+  if (!stop && await staleConfirmation(row, message)) {
     const text = finished(row.status) ? "" : await readBack(row, brand);
     return complete(row, message, { state: row.agentState, replies: text ? [text] : [], actions: [] });
   }

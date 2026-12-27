@@ -7,7 +7,7 @@ import { getEnv } from "../env";
 import { handleCustomerMessage } from "../orchestrator";
 import { requestDeadline } from "../tms/client";
 import { finished, greeting, reserveTwilio, updateTwilio } from "./calls";
-import { signedTtsUrl } from "./tts-url";
+import { encryptedTtsUrl } from "./tts-url";
 import { handleGather, validTurn } from "./twilio-flow";
 import { storedTurn, turnClientId } from "./twilio-turn";
 import { isValidTwilioRequest, placeCall, twilioConfigured, twimlHangup, twimlPath, twimlSay } from "./twilio";
@@ -72,7 +72,7 @@ export async function twilioCallback(request: Request, kind: Callback) {
   const callId = url.searchParams.get("callId");
   const sid = fields.CallSid;
   if (!conversationId || !sid) return new Response(null, { status: 400 });
-  const ttsUrl = (text: string, lang: Lang) => signedTtsUrl(base, { conversationId, lang, text });
+  const ttsUrl = (text: string, lang: Lang) => encryptedTtsUrl(base, { conversationId, lang, text });
   const turn = Number(url.searchParams.get("turn") ?? "1");
   if (kind === "wait") {
     const start = Number(url.searchParams.get("startedAt") ?? NaN);
