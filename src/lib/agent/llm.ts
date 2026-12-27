@@ -353,6 +353,8 @@ export function createLlmExtractor(env: {
   geminiKey?: string;
   groqKey?: string;
   nebiusKey?: string;
+  /** Asked before every Nebius call. False skips Nebius for this turn. */
+  allowNebius?: () => Promise<boolean>;
 }): AgentDeps["extract"] {
   const { GEMINI_MODEL, GROQ_MODEL, NEBIUS_MODEL } = modelEnv.parse(process.env);
   const nebiusKey = env.nebiusKey?.trim();
@@ -387,12 +389,13 @@ export function createLlmExtractor(env: {
       if (now >= providerDeadline) continue;
       if ((skipUntil.get(id) ?? 0) > now) continue;
       skipUntil.delete(id);
+      if (provider === "nebius" && env.allowNebius && !await env.allowNebius()) break;
 
       let status: string | number;
       try {
         const result = await withAbortTimeout(
           signal => call(key, model, prompt, ctx, signal),
-          Math.min(LLM_TIMEOUT_MS, providerDeadline - now),
+          Math.min(LLM_TIMEOUT_MS, providerDeadline - Date.now()),
         );
         if (result) return result;
         status = "200 invalid-json";

@@ -88,7 +88,7 @@ The chat and eval message routes set `maxDuration = 120` seconds. `requestDeadli
 | 3 | Nebius Token Factory (`NEBIUS_MODEL`) | `Qwen/Qwen3.8-27B` with reasoning off |
 | 4 | Local | `extractKeywords` in `src/lib/agent/keywords.ts` |
 
-- A missing key skips the provider. Each attempt gets at most 4 seconds and the chain gets 10 seconds total. With Nebius configured, earlier providers stop at 6.5 seconds, leaving 3.5 seconds for Nebius. With all three keys, Gemini stops at 4 seconds so Groq also gets a turn.
+- A missing key skips the provider. Each attempt gets at most 4 seconds and the chain gets 10 seconds total. With Nebius configured, earlier providers stop at 6.5 seconds, leaving 3.5 seconds for Nebius. `takeDailyCall` in `src/lib/db/daily-limit.ts` reserves each Nebius call in PostgreSQL first and refuses after `NEBIUS_DAILY_LIMIT` calls in a day. With all three keys, Gemini stops at 4 seconds so Groq also gets a turn.
 - Each process remembers skips per provider and model across turns. HTTP 404 skips for 10 minutes. HTTP 429 uses `Retry-After` in seconds or HTTP-date form, then a provider `retryDelay`, then 20 seconds by default. The cap is 60 seconds. Overlapping failures cannot shorten a skip.
 - Errors, timeouts, malformed JSON or a missing `intent` advance the chain. An object with an `intent` that fails schema validation yields `unclear`. With no usable model or time left, keyword rules extract language, intent, dates, slots and address details.
 - The agent compares the extraction with local rules. `src/lib/agent/consent.ts` checks the customer's actual words against the pending proposal. `src/lib/agent/templates.ts` supplies replies, including refusals of discounts, refunds and free delivery.
@@ -144,6 +144,7 @@ For a slow turn, Gather stops waiting for a direct reply 2.4 seconds after entry
 | `messages` | Transcript and pending work. Client UUIDs are unique per conversation. | `id`, `conversation_id`, `role`, `client_id`, `queued_turn`, `reply_to_id`, `text`, `channel`, `created_at` |
 | `timeline_events` | Local history of messages, decisions, writes, calls and takeover | `id`, `awb`, `conversation_id`, `type`, `data`, `created_at` |
 | `tms_writes` | Shipment journal keyed by `idempotency_key` | `idempotency_key`, `conversation_id`, `awb`, `action`, `takeover_version`, `payload`, `status`, `attempts`, `replays`, `last_error`, `created_at`, `updated_at` |
+| `daily_calls` | Daily limit on Nebius calls | `name`, `day`, `calls` |
 | `tms_buckets` | Shared rate limits | `key_hash`, `tokens`, `updated_at`, `paused_until` |
 | `brand_configs` | Brand preferences and allowed changes | `brand`, `tone`, `allowed_actions`, `languages`, `updated_at` |
 | `llm_usage` | Estimated extraction and speech costs | `id`, `conversation_id`, `provider`, `model`, `input_tokens`, `output_tokens`, `cost_inr`, `created_at` |

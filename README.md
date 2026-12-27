@@ -10,7 +10,7 @@ The app opens a web chat for a non-delivery report (NDR) after a failed cash-on-
 2. On `/login?next=demo`, use **Fill credentials** and **Sign in**. The example operator login is `ops@dellivery.test` with password `changeme`. The login page shows the first configured `.test` account.
 3. In `/console/demo`, choose **Not reachable** and **English**, then **Create**. Select **Open chat** or scan the QR code on a device that can reach the app. The customer link `/c/{token}` grants access without a login. Keep it private.
 4. Choose a day and time, select **Send my slot**, check the read-back and select **Confirm**. Use **View conversation** to inspect the shipment timeline in `/console`.
-5. On a fresh, unanswered chat, try **Simulate no reply** for the reminder or **Ring the customer** for a browser call. Use **Take over** in the console to reply manually. **Call my phone** dials only `DEMO_CALL_TO`.
+5. On a fresh, unanswered chat, try **Simulate no reply** for the reminder or **Ring the customer** for a browser call. Use **Take over** in the console to reply manually. **Call my phone** dials only `DEMO_CALL_TO`, which is not set on the live site.
 
 ## Local Setup
 
@@ -55,6 +55,7 @@ Open `http://localhost:3000`. Run `npm test` in a separate terminal for the Vite
 | `CRON_SECRET` | Required bearer secret for `GET /api/cron/tick`. |
 | `REMINDER_AFTER_MINUTES`, `VOICE_AFTER_MINUTES` | Default thresholds of 2 and 4 minutes from first contact. The automatic browser call requires a prior reminder and no customer reply. |
 | `GEMINI_API_KEY`, `GROQ_API_KEY`, `NEBIUS_API_KEY` | Optional extraction keys. Providers without a key are skipped. |
+| `NEBIUS_DAILY_LIMIT` | Most Nebius calls per day in IST, 100 by default. It protects a prepaid balance. |
 | `GEMINI_MODEL`, `GROQ_MODEL`, `NEBIUS_MODEL` | Optional comma-separated model lists in priority order. Defaults appear below. |
 | `SARVAM_API_KEY`, `GNANI_API_KEY` | Either enables server speech. Sarvam has priority. |
 | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, `DEMO_CALL_TO` | All four are required to dial the demo phone. The auth token also verifies Twilio callbacks. |
@@ -65,7 +66,7 @@ Open `http://localhost:3000`. Run `npm test` in a separate terminal for the Vite
 
 **Returns.** In `confirm_rto`, accept only a plain yes or a message that explicitly asks to return or cancel, refuses the parcel or says “not my order.” A reply like “yes, I am listening” leaves the return unconfirmed. Repeat the read-back once, then hand off to a person if the answer is still unclear.
 
-**Intent extraction.** The default order is Gemini `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → Groq `qwen/qwen3.8-27b` → `openai/gpt-oss-20b` → Nebius Token Factory `Qwen/Qwen3.8-27B` → local keywords. Each model gets up to 4 seconds within a 10-second total. The chain reserves 3.5 seconds for Nebius when configured. With no keys, extraction goes straight to keywords.
+**Intent extraction.** The default order is Gemini `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → Groq `qwen/qwen3.8-27b` → `openai/gpt-oss-20b` → Nebius Token Factory `Qwen/Qwen3.8-27B` → local keywords. Each model gets up to 4 seconds within a 10-second total. The chain reserves 3.5 seconds for Nebius when configured and calls it at most `NEBIUS_DAILY_LIMIT` times a day. With no keys, extraction goes straight to keywords.
 
 Each process skips the affected model on that provider for 10 minutes after HTTP 404. For 429 it uses `Retry-After` or `retryDelay`, defaulting to 20 seconds and capped at 60 seconds. See [extraction and consent](ARCHITECTURE.md#interpretation-and-consent) for how the agent handles invalid replies.
 
@@ -80,7 +81,7 @@ Each process skips the affected model on that provider for 10 minutes after HTTP
 | M6 · Eval API with the real TMS sandbox | Verified on the live site | 6 of 6 scripted customers reached the expected outcome, including Hinglish and Tamil slot bookings, an English address correction and a prepaid switch. Each TMS write was recorded once. |
 | Access checks | Verified on the live site | The console, ops API, cron and Twilio webhook rejected unauthenticated requests. |
 | Sarvam and Gnani speech | Verified with real API calls from a local machine | Speech to text and text to speech in all five languages on both providers. Gnani took over when Sarvam refused the key. |
-| Twilio phone call | Built, trial-account call not yet verified | Outbound to `DEMO_CALL_TO` only. |
+| Twilio phone call | Built, trial-account call not yet verified | Outbound to `DEMO_CALL_TO` only. Switched off on the public site, because anyone could make that phone ring. |
 | M1 · Webhook ingestion, open NDR polling and TMS retries | Verified by automated tests | `tests/orchestrator/backend.test.ts`, `tests/tms/client.test.ts` |
 | M2 · Multilingual flows, slot and pincode checks | Verified by automated tests | `tests/agent/machine.test.ts`, `tests/agent/policy.test.ts`, `tests/agent/adversarial.test.ts` |
 | M3 · Write journal, lost responses and recovery | Verified by automated tests | `tests/tms/client.test.ts`, `tests/orchestrator/backend.test.ts` |

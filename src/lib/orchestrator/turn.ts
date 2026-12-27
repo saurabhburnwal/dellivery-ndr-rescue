@@ -7,6 +7,7 @@ import { isClosedBookingChangeRequest } from "../agent/consent";
 import { extractKeywords } from "../agent/keywords";
 import { decrypt } from "../crypto";
 import { getDb } from "../db";
+import { takeDailyCall } from "../db/daily-limit";
 import { canAutomate, ownsLease } from "../db/lease";
 import { transition } from "../db/lifecycle";
 import { conversations, llmUsage, messages, type Conversation, type QueuedTurn } from "../db/schema";
@@ -36,6 +37,7 @@ async function runAgent(
   const extract = local ? extractKeywords
     : createLlmExtractor({
       geminiKey: env.GEMINI_API_KEY, groqKey: env.GROQ_API_KEY, nebiusKey: env.NEBIUS_API_KEY,
+      allowNebius: () => takeDailyCall("nebius", env.NEBIUS_DAILY_LIMIT),
     });
   let usage: LlmUsage | undefined;
   const step = agentStep(row.agentState, context(row.ndr), message.text, {

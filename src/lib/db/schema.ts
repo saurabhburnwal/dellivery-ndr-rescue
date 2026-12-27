@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
-  boolean, doublePrecision, index, integer, jsonb, numeric, pgEnum, pgTable, serial, text, timestamp, uniqueIndex, uuid,
+  boolean, date, doublePrecision, index, integer, jsonb, numeric, pgEnum, pgTable, serial, text, timestamp, uniqueIndex, uuid,
 } from "drizzle-orm/pg-core";
 import type { AgentState, Lang, Outcome, ReasonCode, TmsAction } from "@/lib/agent/types";
 import type { NdrEvent } from "@/lib/tms/types";
@@ -122,6 +122,12 @@ export const jobClaims = pgTable("job_claims", {
   name: text("name").primaryKey(),
   claimedAt: time("claimed_at").notNull().defaultNow(),
   nextPage: integer("next_page"),
+});
+
+export const dailyCalls = pgTable("daily_calls", {
+  name: text("name").primaryKey(),
+  day: date("day").notNull(),
+  calls: integer("calls").notNull(),
 });
 
 export const brandTone = pgEnum("brand_tone", ["friendly", "formal"]);

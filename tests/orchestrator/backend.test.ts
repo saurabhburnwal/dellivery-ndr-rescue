@@ -332,7 +332,7 @@ describe("agent turns", () => {
     fetchMock.mockResolvedValueOnce(Response.json(pincode.body));
     await send(conversationId, "private text");
     expect(maskPII).toHaveBeenCalledWith("private text");
-    expect(createLlmExtractor).toHaveBeenCalledWith({ geminiKey: "primary", groqKey: "secondary" });
+    expect(createLlmExtractor).toHaveBeenCalledWith(expect.objectContaining({ geminiKey: "primary", groqKey: "secondary" }));
     expect(extract).toHaveBeenCalledWith("[masked]", ctx);
     expect(fetchMock.mock.calls[1][0]).toBe("https://tms.test/v1/pincodes/400013");
     expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get("authorization")).toBe(`Bearer ${tmsApiKey}`);
@@ -894,7 +894,7 @@ describe("browser calls and follow-up", () => {
       await callOps(request({ kind: "twilio" }, cookie), params(conversationId)),
     ]) {
       expect(response.status).toBe(409);
-      expect((await response.json()).error).toContain("DEMO_CALL_TO");
+      expect((await response.json()).error).toContain("switched off");
     }
     expect(await db.select().from(schema.voiceCalls)).toHaveLength(0);
   });

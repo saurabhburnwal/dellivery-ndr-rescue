@@ -21,6 +21,7 @@ const schema = z.object({
   GEMINI_API_KEY: optional,
   GROQ_API_KEY: optional,
   NEBIUS_API_KEY: optional,
+  NEBIUS_DAILY_LIMIT: z.coerce.number().int().nonnegative().default(100),
   SARVAM_API_KEY: optional,
   GNANI_API_KEY: optional,
   TWILIO_ACCOUNT_SID: optional,
