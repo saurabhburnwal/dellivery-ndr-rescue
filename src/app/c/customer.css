@@ -1,0 +1,52 @@
+.customer {
+  overflow-wrap: anywhere;
+}
+
+.customer button {
+  cursor: pointer;
+  min-width: 44px;
+  min-height: 44px;
+  transition: background-color 120ms ease-out, transform 120ms ease-out;
+}
+
+.customer button:disabled {
+  cursor: default;
+}
+
+.customer :focus-visible {
+  outline: 3px solid var(--color-on-primary-soft);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 3px var(--color-card);
+}
+
+.customer .card {
+  border-radius: 18px;
+  border: 1px solid var(--color-line);
+  background: var(--color-card);
+  box-shadow: 0 2px 8px rgb(26 25 46 / 4%);
+}
+
+.customer .dock {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .customer button:enabled:active {
+    transform: scale(.97);
+  }
+  .customer .bubble {
+    animation: bubble-in 220ms cubic-bezier(.2, 0, 0, 1);
+  }
+  .customer .pulse {
+    animation: avatar-pulse 2s ease-out infinite;
+  }
+}
+
+@keyframes bubble-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+@keyframes avatar-pulse {
+  from { opacity: .8; transform: scale(.78); }
+  to { opacity: 0; transform: scale(1.12); }
+}
