@@ -113,7 +113,7 @@ it("reminds once from the last customer message, hands off once and accepts a la
     status: "no_reply", outcome: "no_reply", finishedAt: new Date(replyAt + 6 * minute),
     agentState: { phase: "confirm_slot", pending, reminderSent: true },
   });
-  expect(silent.messages.at(-1)).toMatchObject({ role: "agent", text: expect.stringMatching(/reminder/i) });
+  expect(silent.messages.at(-1)).toMatchObject({ role: "agent", text: expect.stringContaining("Mon, 28 Dec, evening") });
   expect(silent.timeline.filter(e => e.type === "reminder_sent")).toHaveLength(1);
   expect(silent.timeline.filter(e => e.type === "handoff")).toMatchObject([{ data: { reason: "no_reply" } }]);
   expect(await db.select().from(voiceCalls)).toEqual([]);
@@ -201,4 +201,13 @@ it.each([
   const { timeline } = await detail();
   expect(timeline.filter(e => e.type === "reminder_sent")).toHaveLength(1);
   expect(timeline.filter(e => e.type === "handoff")).toEqual([]);
+});
+
+it("repeats the open proposal in the reminder, because a yes to it counts", async () => {
+  const { send, detail } = await open();
+  await send("I never ordered this");
+  await send("No, cancel it");
+  expect(await tickAfter(3 * minute)).toBe(1);
+  expect((await detail()).messages.at(-1)?.text).toContain("cancel and return");
+  expect(await db.select().from(tmsWrites)).toEqual([]);
 });

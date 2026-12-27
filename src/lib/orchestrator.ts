@@ -319,7 +319,10 @@ export async function getShipmentHistory(conversationId: string) {
       paymentMode: payment_mode, optedOut: opted_out,
     },
     timeline: timeline.map(({ event, at, detail }) => ({
-      event, at, detail: typeof detail === "object" && detail ? JSON.stringify(detail) : String(detail ?? ""),
+      event, at,
+      // A payment link is for the customer only.
+      detail: (typeof detail === "object" && detail ? JSON.stringify(detail) : String(detail ?? ""))
+        .replace(/https?:\/\/[^\s"]+/g, "[link]"),
     })),
     attemptNo: row.ndr.attempt_no,
     courierRemark: row.ndr.courier_remark ?? null,

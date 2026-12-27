@@ -163,7 +163,7 @@ function maskKnownCustomerName(
   if (trimmed.length < 2) return masked;
 
   const parts = trimmed.split(/\s+/).filter((p) => p.length >= 2);
-  const candidates = parts.length > 1 ? [trimmed, ...parts] : [trimmed];
+  const candidates = [...new Set([trimmed, ...parts])];
 
   for (const candidate of candidates) {
     const escaped = escapeRegExp(candidate);

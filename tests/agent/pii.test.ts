@@ -179,3 +179,7 @@ describe("address privacy at the extraction boundary", () => {
     expect(c.prompts[0]).toContain(text);
   });
 });
+
+it("masks the first name when the surname is one letter", () => {
+  expect(maskPII("Ask Kavya tomorrow", "Kavya S").masked).toBe("Ask [NAME] tomorrow");
+});

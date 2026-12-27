@@ -4,6 +4,7 @@ import { getDb } from "../db";
 import { conversations, messages, voiceCalls } from "../db/schema";
 import { getEnv } from "../env";
 import { appendTimeline } from "../timeline";
+import { readBack } from "./confirmation";
 import { context, eventRef, recordMessages } from "./shared";
 
 const available = and(
@@ -43,7 +44,9 @@ export async function sendReminderIfDue(conversationId: string, now: Date, manua
     const [row] = await tx.update(conversations).set({ reminderSentAt: now })
       .where(and(eq(conversations.id, conversationId), reminderDue(now, manual))).returning();
     if (!row) return false;
-    const text = reminderMessage(row.agentState, context(row.ndr));
+    // A yes to this reminder counts for the open proposal, so show the proposal again.
+    const proposal = row.agentState.pending && row.agentState.phase.startsWith("confirm_");
+    const text = proposal ? await readBack(row) : reminderMessage(row.agentState, context(row.ndr));
     await tx.update(conversations).set({ agentState: { ...row.agentState, reminderSent: true } })
       .where(eq(conversations.id, conversationId));
     await recordMessages(tx, row, row.channel, "agent", [text], now);
