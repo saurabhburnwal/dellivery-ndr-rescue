@@ -70,15 +70,21 @@ Open `http://localhost:3000`. Run `npm test` in a separate terminal for the Vite
 
 ## How a conversation works
 
-**Consent.** The agent reads back a slot, address or prepaid switch before writing to the TMS. A correction needs a fresh read-back. An explicit `STOP` immediately blocks outreach and requests opt-out.
+**Consent.** The agent reads back every slot, address, prepaid switch or return before writing to the TMS. Code then checks the customer's own words for a clear yes or an instruction that repeats the pending action. A model label alone cannot approve a change. If the words are not clear, the agent asks again. A correction needs a fresh read-back. So does a yes sent just after an operator hands the chat back.
 
-**Returns.** In `confirm_rto`, accept only a plain yes or a message that explicitly asks to return or cancel, refuses the parcel or says “not my order.” A reply like “yes, I am listening” leaves the return unconfirmed. Repeat the read-back once, then hand off to a person if the answer is still unclear.
+**Returns.** A return cannot be undone, so its check is the strictest: a single unknown word means the agent asks again. "I will return home" and "cancel the return" never return the parcel. After one repeat, an unclear answer goes to a person.
+
+**Addresses.** An address needs a house number or a named building, a landmark and a six-digit PIN the TMS serves. "14C not 14B" changes only the flat number, and the agent reads the new address back.
+
+**Opt-outs.** `STOP` and requests such as "please remove me from the message list" block contact at once, across every attempt of the same shipment and TMS key. "Don't message, call me" goes to a person instead.
+
+**Privacy.** Before a model call, the agent masks names it knows or recognises, phone numbers in any script, emails and detected address details. Address questions use only the local keyword parser. Unfamiliar names, numbers written in words and places without address clues can still slip through.
 
 **Intent extraction.** The default order is Gemini `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → Groq `qwen/qwen3.8-27b` → `openai/gpt-oss-20b` → Nebius Token Factory `Qwen/Qwen3.8-27B` → local keywords. Each model gets up to 4 seconds within a 10-second total. The chain reserves 3.5 seconds for Nebius when configured and calls it at most `NEBIUS_DAILY_LIMIT` times a day. With no keys, extraction goes straight to keywords.
 
 Each process skips the affected model on that provider for 10 minutes after HTTP 404. For 429 it uses `Retry-After` or `retryDelay`, defaulting to 20 seconds and capped at 60 seconds. See [extraction and consent](ARCHITECTURE.md#interpretation-and-consent) for how the agent handles invalid replies.
 
-**Voice.** The app supports English, Hinglish in Latin letters, Hindi, Tamil and Kannada. Browser calls try Sarvam, then Gnani, then the browser's own Web Speech APIs where supported. Twilio gathers speech itself and plays audio from encrypted URLs. Detected address read-backs use browser fallback or a prompt to check chat on Twilio. For slow replies it checks `/api/voice/twilio/wait` while the original turn finishes.
+**Voice.** The app supports English, Hinglish in Latin letters, Hindi, Tamil and Kannada. Browser calls try Sarvam, then Gnani, then the browser's own Web Speech APIs where supported. Twilio gathers speech itself and plays audio from encrypted URLs. Detected address read-backs use browser fallback or a prompt to check chat on Twilio. A spoken yes on a Twilio call cannot save an address that was not read aloud. For slow replies it checks `/api/voice/twilio/wait` while the original turn finishes.
 
 **Polling.** Chat, demo preview, queue and conversation detail poll every 3 seconds. Metrics poll every 15 seconds. The console reads shipment history when a chat opens and refreshes it when the status, outcome or latest write result changes. Polling pauses in hidden tabs or after 10 idle minutes and resumes on return or activity. Chat keeps polling for a ringing or active browser call.
 
@@ -126,7 +132,7 @@ Starting again for the same attempt and key returns the stored opening. A new op
 
 ## Evaluation
 
-Results on 27 December 2026:
+The Gemini and Nebius figures were measured on 27 December 2026 on commit `b3931a5`, before that evening's agent changes:
 
 | Chats | Gemini 3.5 Flash-Lite | Nebius Qwen3.8-27B | Keywords only |
 | --- | --- | --- | --- |
@@ -134,7 +140,9 @@ Results on 27 December 2026:
 | 48 practice chats, used to find and fix faults | 46 of 48 | 46 of 48 | 44 of 48 |
 | 300 pilot samples, used during the build | Not scored | Not scored | 300 of 300 |
 
-No scored chat produced a wrong type of write or a repeated write. The held-out figure is the one to trust, because the agent was built on the other two sets. We looked only at its totals, not at the failed chats. Its weakest areas are opt-outs that do not use the word STOP (2 of 4) and addresses (13 of 15).
+No scored chat produced a wrong type of write or a repeated write. The held-out figure is the one to trust, because the agent was built on the other two sets. We looked only at its totals, not at the failed chats.
+
+That evening we made the consent rule stricter after reviews found sentences that could book or return a parcel by mistake. On commit `c3578d8`, keywords alone gave 58 of 75 held-out chats, down from 61, because the agent asks again more often. We could not repeat the Gemini run: its free daily quota was used up. The final version has no model figure yet.
 
 `npm run eval` replays the 300 chats in `tests/fixtures/samples/sample_conversations.scrubbed.jsonl` offline with keywords. `npm run eval -- --llm` uses configured models and needs at least one model API key. Use scrubbed samples only. The standalone harness bypasses the live orchestrator’s extra masking and local address handling. Both modes simulate pincode checks and collect agent actions locally. They make no TMS writes. If a sample ends at a confirmation prompt, the harness adds a yes in the sample language.
 
@@ -154,12 +162,19 @@ The 300 samples contain 123 distinct sequences of customer messages and no Kanna
 | agy (Gemini 4 Neon) | Conversation agent and backend review | Policy, consent, masking and replay tests under `tests/agent`. |
 | agy (Gemini 4 Carbon) | Discovery note and first README and architecture drafts | Reviewed against the implementation in the documentation check. |
 | Google Stitch | Initial chat, call and console designs | Implemented screens are under `src/components/chat`, `src/components/call` and `src/components/ops`. |
+| Codex, agy, Claude Code | Reviewed the finished app and fixed consent, opt-out, address and console faults on 27 December 2026 | `tests/agent/consent.test.ts`, `tests/orchestrator/backend.test.ts`, `tests/orchestrator/follow-up.test.ts` |
 
 Two issues found during review explain the current safeguards.
 
 - The original agent trusted a `confirm_yes` label. Commit `9a2915a` added a consent check against the customer's words. `tests/agent/consent.test.ts` forces a false positive on “Don't confirm yet, let me check” and expects no action.
 - The first backend (`479bd69`) ordered turns only within one process. Commit `df87375` added a fixed 120-second PostgreSQL lease and shared TMS rate buckets. Commit `3a0fdae` changed the lease to **30 seconds, renewed every 10 seconds** while the worker still owns the unexpired lease.
 
-## Limits
+## Known limits
 
-The demo shares a private web chat link. It does not send SMS or WhatsApp messages, collect payments or verify final delivery. A change to a completed booking needs an operator. With no page open, reminders and polling depend on authenticated scheduled requests. The configured times are every 15 minutes from 09:00 through 20:45 IST. Open pages can trigger ticks outside those hours.
+- The demo shares a private web chat link. It sends no SMS or WhatsApp messages, collects no payments and does not verify final delivery.
+- Some natural confirmations get the question once more. An address told as a long story can take a second message.
+- One TMS key allows 28 requests a minute. After that, replies wait for the next minute.
+- With no page open, polling and reminders run on a schedule every 15 minutes from 09:00 through 20:45 IST and can start up to 15 minutes late. The schedule needs `CRON_SECRET`.
+- Two delivery attempts of the same shipment that are open at the same time are not fully handled.
+- A phone read-back can be held back if the waybill number looks like a phone number.
+- A change to a completed booking needs an operator.

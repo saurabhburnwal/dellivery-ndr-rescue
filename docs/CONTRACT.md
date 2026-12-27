@@ -1,6 +1,6 @@
 # Dellivery NDR Rescue build contract
 
-Update this contract before changing code that depends on it. Keep one owner per file. Keep API keys and customer phone numbers out of logs. Do not commit secrets or the raw pilot pack. Use the scrubbed fixtures under `tests/fixtures`.
+This contract covers the app routes, the shipment client and the rules for changing a delivery.
 
 ## Stack and settings
 
@@ -42,7 +42,7 @@ The [data model](../ARCHITECTURE.md#data-model) lists the tables and columns in 
 - `handleCustomerMessage({conversationId, text, channel, clientId?, pendingId?}, deadline?)` returns `{messages, status, finished}`. The inbox commits each message before waiting for a **30-second conversation lease**, renewed every **10 seconds** while owned and unexpired. The worker handles queued turns in message ID order.
 - `src/lib/orchestrator/turn.ts` checks the takeover version and opt-out flag around automated work. `src/lib/tms/journal.ts` commits each write before sending it and rechecks eligibility on every attempt. A failed or unknown booking goes to `handed_off` without a success reply. An opt-out remains effective locally even on write failure.
 - `sendReminderIfDue(conversationId, now, manual?)` returns a boolean. Automatic reminders and follow-up browser calls exclude eval conversations. By default they become eligible 2 and 4 minutes after first contact respectively. A reply stops the automatic call. If the chat then goes quiet, the single reminder can follow the last customer message by 2 minutes. Another 4 minutes of silence after that reminder sets `no_reply`.
-- `runTick` handles reminders and calls, resumes queued turns, checks eligible `pending` or `unknown` writes last updated at least 120 seconds ago and polls open NDRs when configured. Successful chat and ops conversation-list GETs schedule `tickIfDue`, which uses `job_claims` to space those ticks at least 20 seconds apart. The cron endpoint runs a tick directly. The schedule in `vercel.json` requests a tick every 15 minutes from 09:00 through 20:45 IST. Page-triggered ticks have no time-of-day restriction.
+- `runTick` handles reminders and calls, resumes queued turns, checks eligible `pending` or `unknown` writes last updated at least 120 seconds ago and polls open NDRs when configured. Successful chat and ops conversation-list GETs schedule `tickIfDue`, which uses `job_claims` to space those ticks at least 20 seconds apart. The cron endpoint runs a tick directly and requires `CRON_SECRET`. The schedule in `vercel.json` requests a tick every 15 minutes from 09:00 through 20:45 IST. Page-triggered ticks have no time-of-day restriction.
 
 ## HTTP routes
 
@@ -64,6 +64,8 @@ Both eval routes return 404 unless `EVAL_HOOKS_ENABLED=true`. Customer chat uses
 
 `conversation.slotDraft` holds partial choices. `conversation.pending.id`, when present, identifies the proposed action and its slot or address fields. The Confirm button sends that value as `pendingId`. If it is stale, the server reads back the current proposal or repeats the latest agent message in an open automated chat.
 
+A confirmation saved before the agent published the read-back gets a fresh read-back without a write.
+
 The browser reuses the same `clientId` UUID on retries. The server returns linked replies for a completed turn and can resume a queued turn.
 
 ### Operators, webhooks and cron
@@ -72,7 +74,7 @@ The browser reuses the same `clientId` UUID on retries. The server returns linke
 
 | Operator route | Behavior |
 | --- | --- |
-| `GET /api/ops/conversations` | Returns `{conversations, total, page, pageSize}`: 100 rows a page, with handed-off chats and takeovers first, then the newest. `total` counts all matches. Optional filters are `status`, `reason`, `brand`, `lang`, `q` and `page` (from 1). |
+| `GET /api/ops/conversations` | Returns `{conversations, total, page, pageSize}`: 100 rows a page, with handed-off chats and takeovers first, then the newest. `total` counts all matches. Optional filters are `status`, `reason`, `brand`, `lang`, `q` and `page` (from 1). Search matches AWB, NDR ID, brand or customer name. |
 | `GET /api/ops/conversations/{id}` | Returns `{conversation, messages, timeline}`. The conversation omits the encrypted key and lease fields. Messages belong to this chat. The timeline covers all attempts for the same AWB and TMS key. Only the current chat's latest write result controls its warning. |
 | `GET /api/ops/conversations/{id}/shipment` | Reads the shipment from the TMS and returns `{shipment, timeline, attemptNo, courierRemark}`. `shipment` is `{status, nextAttempt, paymentMode, optedOut}`, where `nextAttempt` is `{date, slot}` or null. `timeline` is a list of `{event, at, detail}` with `detail` as text. Returns 502 with `{error}` when the TMS does not answer in time. |
 | `POST /api/ops/conversations/{id}/takeover` | Takes `{on}` and returns `{humanTakeover}`. Enabling takeover closes open calls. |
@@ -94,7 +96,7 @@ The browser reuses the same `clientId` UUID on retries. The server returns linke
 
 `POST /api/webhooks/tms?sig={signature}` checks a shared signature derived from `SESSION_SECRET`. It accepts `ndr.created` in `event` or `type` and looks for the AWB in `data.awb`, `data.ndr.awb`, `ndr.awb` or `awb`. Other event names return `{ignored:true}`.
 
-`GET /api/cron/tick` requires `Authorization: Bearer <CRON_SECRET>` and returns `{reminders, voiceDue, ingested}`. `voiceDue` lists conversation IDs for browser calls started by that tick.
+`GET /api/cron/tick` requires `Authorization: Bearer <CRON_SECRET>` and returns `{reminders, voiceDue, ingested}`. A missing secret or incorrect header returns 401. `voiceDue` lists conversation IDs for browser calls started by that tick.
 
 ## Agent rules
 
@@ -103,19 +105,29 @@ The browser reuses the same `clientId` UUID on retries. The server returns linke
 | Starting reason | Initial phase and next step |
 | --- | --- |
 | `CUSTOMER_NOT_REACHABLE`, `FUTURE_DELIVERY_REQUESTED` | `collect_slot` asks for a day and time. |
-| `ADDRESS_ISSUE` | `collect_address` requires a street line, landmark and serviceable six-digit pincode. The agent uses a supplied city or a pilot pincode prefix, then falls back to the collected or original city. |
+| `ADDRESS_ISSUE` | `collect_address` asks for a house or unit number or a named building, a landmark and a serviceable six-digit PIN. |
 | `COD_NOT_READY` | `offer_prepaid` offers an online payment link. Accepting the offer leads to a separate read-back. |
 | `CUSTOMER_REFUSED` | `clarify_refusal` checks whether the customer still wants delivery. The opening counts as the clarification. |
 
 - A slot must be today through today plus three days in IST, excluding Sundays. Before noon is `morning`, noon through 16:00 inclusive is `afternoon`, and later is `evening`. `checkPincode` is a read. Only a serviceable pincode can reach address read-back.
-- Read back a proposed delivery, address or prepaid change. Accept explicit agreement to that proposal, including agreement that repeats matching details. Read back edits again before committing. A model's `confirm_yes` label alone is insufficient.
-- Clarify a refusal once before proposing a return. In `confirm_rto` accept only a plain yes, an explicit return or cancellation request, an explicit refusal of the parcel or a statement that the customer did not order it. Otherwise repeat the read-back once, then hand off to a person if still unconfirmed.
-- An explicit `STOP` or another locally recognised opt-out bypasses extraction, takeover and finished states. A model-only `stop` label falls back to keyword checks. The first opt-out requests `opt_out` and one acknowledgement. Further outreach is blocked. Abuse closes politely. Refund and discount requests get a refusal. Off-topic turns are redirected. Two consecutive unclear turns lead to handoff.
-- Use `en`, `hinglish` (Latin), `hi` (Devanagari), `ta` (Tamil) or `kn` (Kannada). The opening uses the customer preference, then the first brand language, then English. Replies can switch languages. `allowedActions` restricts writes except opt-out. Tone is `friendly` or `formal`.
-- The agent asks for a house number but can accept a street alone as the first line. Outside the ten pilot prefixes the original city may be stale. Keeping the original address can require repeating a slot. A two-digit clock with minutes such as `02:30` uses 24-hour time unless am or pm is explicit.
-- The live orchestrator uses local keywords for address collection, confirmation and recognised address details. It normalises Devanagari, Tamil and Kannada digits for phone masking and checks the full NDR name in the current and previous message before remote extraction. The agent restores recognised house numbers locally. Free text can still contain unrecognised personal data. The offline evaluation harness does not run the orchestrator's extra checks. The [model chain](../ARCHITECTURE.md#interpretation-and-consent) tries Gemini, Groq, Nebius Token Factory, then local keywords. Only the agent can propose actions. The orchestrator sends them.
+- The agent reads back a slot, address, prepaid switch or return. A clear yes or an instruction that repeats the pending action can confirm it. The agent checks the customer's words. A model label alone cannot authorise a write. Unknown replies prompt another question. Edits require a fresh read-back, even if they start with “yes”.
+- The agent clarifies a refusal once before proposing a return. In `confirm_rto`, “don't cancel”, a plain no or a request for delivery withdraws the proposal. The agent uses a supplied day or time or asks for a slot. It sends no return write.
+- A street or sector alone cannot identify a destination. A clear house number correction replaces just the old number and preserves the building, road and other fields. “17 or 19?” leaves the pending address unchanged. The agent reads back the address again. It uses a supplied city, then an exact pilot PIN match, then the collected or original city. Changing the PIN without a new city clears the collected city.
+- An invalid or unserviceable PIN prompts another question. After two failures the agent offers alternatives. A third failure goes to a person. A successful check resets the count.
+- A call-back request or two consecutive unclear replies lead to `handed_off`. Abuse alone closes politely and points the customer to support (`closed`). Refund and discount requests get a refusal. A third consecutive off-topic reply goes to a person.
+- Languages are `en`, `hinglish` (Latin), `hi` (Devanagari), `ta` (Tamil) and `kn` (Kannada). The opening uses the customer preference, then the first brand language, then English. Replies can switch languages. `allowedActions` restricts writes except opt-out. Tone is `friendly` or `formal`.
 
-The remaining pilot requirements are to require a unit number or named building, protect every part of an address and phone number in any script, and recognise model opt-outs when no delivery, address, return, wait or channel change conflicts. These are open gaps.
+### Opt-outs
+
+The inbox recognises requests such as “Please remove me from the message list” without requiring `STOP`. These bypass extraction even during takeover or after closure. Before waiting for the worker lease, the inbox blocks outreach locally and closes open calls. Only the first request queues an `opt_out` write. The block applies across every attempt with the same AWB and TMS key, including newer attempts than the chat receiving the request. It prevents new starts for that pair. Another key is unaffected.
+
+A model-only `stop` can also trigger opt-out. Local checks reject conflicting instructions such as delivery, an address change, a return, a pause or a channel switch. “Don't message, call me” requests a call-back. If the TMS reports an opt-out during a live booking write, the worker also blocks contact across attempts.
+
+### Model input
+
+The agent masks known and introduced names, phone numbers using decimal digits in any script, emails and recognised address details before a model call. House numbers, street and building names, landmarks, cities and PINs get placeholders. The previous agent reply also masks the waybill and address read-back. The live worker checks both messages again using the full customer name. An unknown name, unusual phone or email format or place without address cues can still reach a provider.
+
+Live extraction uses only keywords in `collect_address` and `confirm_address` and when either masked message still shows address details. Other eligible turns use the [model chain](../ARCHITECTURE.md#interpretation-and-consent). The standalone harness skips the worker's extra checks. The agent proposes actions and the orchestrator sends them.
 
 ## UI and voice
 
@@ -136,7 +148,7 @@ Chat, queue, thread and demo preview poll every 3 seconds. Metrics poll every 15
 
 The browser sends transcripts through chat with channel `voice`. Server speech tries Sarvam, then Gnani Vachana. Both request Latin transliteration for Hinglish and otherwise use language detection for STT. Gnani supports WAV, MP3, OGG, FLAC, AAC and M4A. It rejects WebM. HTTP 503 for unavailable speech and 429 for exhausted budget include `fallback: "browser"` for Web Speech where supported.
 
-Twilio dials only `DEMO_CALL_TO`. Its four callbacks validate `X-Twilio-Signature` against the public URL and form fields. Only Gather submits new speech with channel `twilio`. See [speech and phone calls](../ARCHITECTURE.md#speech-and-phone-calls) for budgets, retries and wait timing.
+Twilio dials only `DEMO_CALL_TO`. Its four callbacks validate `X-Twilio-Signature` against the public URL and form fields. Only Gather submits new speech with channel `twilio`. Twilio withholds the address read-back. A spoken yes leaves the address pending and prompts the customer to confirm in chat. Browser calls show the text and can accept voice confirmation. See [speech and phone calls](../ARCHITECTURE.md#speech-and-phone-calls) for budgets, retries and wait timing.
 
 ## Evaluation
 
