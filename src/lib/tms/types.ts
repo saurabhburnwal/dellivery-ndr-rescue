@@ -51,5 +51,5 @@ export const shipmentSchema = writeResponseSchema.extend({
 export type Shipment = z.infer<typeof shipmentSchema>;
 export type WriteAction = TmsAction;
 export type WriteResult =
-  | { status: "ok"; shipment: z.infer<typeof writeResponseSchema> }
+  | { status: "ok"; replayed?: boolean; shipment: z.infer<typeof writeResponseSchema> }
   | { status: "unknown" };

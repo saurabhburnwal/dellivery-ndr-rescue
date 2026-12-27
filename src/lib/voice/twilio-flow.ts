@@ -26,6 +26,7 @@ export interface GatherDeps {
     messages: { text: string }[];
     /** Include the resulting status to end immediately after a final reply. */
     status?: string;
+    finished?: boolean;
   }>;
   langOf(conversationId: string): Promise<Lang>;
   ttsUrl(text: string, lang: Lang): string;
@@ -45,8 +46,9 @@ export async function handleGather(params: GatherParams, deps: GatherDeps): Prom
   // The customer may have switched languages during this turn.
   const lang = await deps.langOf(conversationId);
   const reply = result.messages.map(({ text }) => text.trim()).filter(Boolean).join(" ");
-  if (!reply || (result.status && finalStatuses.has(result.status))) {
-    return twimlHangup(deps.ttsUrl(reply || goodbye[lang], lang));
+  if (!reply) return twimlHangup();
+  if (result.finished || (result.status && finalStatuses.has(result.status))) {
+    return twimlHangup(deps.ttsUrl(reply, lang));
   }
   if (turn === maxTurns) {
     return twimlHangup(deps.ttsUrl(`${reply} ${goodbye[lang]}`, lang));

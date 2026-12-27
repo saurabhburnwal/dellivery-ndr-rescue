@@ -1,0 +1,162 @@
+import { isDeepStrictEqual } from "node:util";
+import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import type { Outcome, TmsAction } from "../agent";
+import { decrypt } from "../crypto";
+import { getDb, type Database } from "../db";
+import { ownsLease, withLease } from "../db/lease";
+import { conversations, tmsWrites, type Conversation } from "../db/schema";
+import { requireEnv } from "../env";
+import { appendTimeline } from "../timeline";
+import { closeOpenCall } from "../voice/calls";
+import { TmsClient, TmsError } from "./client";
+
+type Write = typeof tmsWrites.$inferSelect;
+const unsettled = inArray(tmsWrites.status, ["pending", "unknown"]);
+
+export async function writeAction(client: TmsClient, conversation: Conversation, action: TmsAction) {
+  const db = getDb();
+  const { type, ...payload } = action;
+  const idempotencyKey = `${conversation.ndrId}:${type}`;
+  const ref = { conversationId: conversation.id, awb: conversation.awb };
+
+  // Commit before any network I/O. Only the journal's payload may go on the wire.
+  const insert = (tx: Database) => tx.insert(tmsWrites)
+    .values({ ...ref, idempotencyKey, action: type, payload }).onConflictDoNothing().returning();
+  const [created] = type === "opt_out" ? await db.transaction(async tx => {
+    // Block calls and ops messages even while a STOP is waiting on Retry-After.
+    const [row] = await tx.update(conversations).set({
+      agentState: { ...conversation.agentState, optedOut: true, pending: undefined },
+    }).where(ownsLease(conversation)).returning();
+    if (!row) throw new Error("Lost conversation lease");
+    await closeOpenCall(tx, row);
+    return insert(tx);
+  }) : await insert(db);
+  if (created) return send(client, conversation, created, false);
+
+  const where = eq(tmsWrites.idempotencyKey, idempotencyKey);
+  const [prior] = await db.select().from(tmsWrites).where(where);
+  const sameOwner = prior.awb === conversation.awb && prior.action === type
+    && (!prior.conversationId || prior.conversationId === conversation.id);
+  if (!sameOwner || !isDeepStrictEqual(prior.payload, payload)) {
+    // Finish an earlier commitment, but never confirm a different proposal
+    // to the customer. An operator must resolve the requested change.
+    if (sameOwner && (prior.status === "pending" || prior.status === "unknown")) {
+      const result = await send(client, conversation, prior, false);
+      if (result === "opted_out") return result;
+    }
+    await appendTimeline({ ...ref, type: "tms_write_failed",
+      data: { action: type, idempotencyKey, code: "PAYLOAD_CONFLICT" } });
+    return "failed";
+  }
+  if (prior.status === "ok") {
+    await db.update(tmsWrites).set({ replays: sql`${tmsWrites.replays} + 1` }).where(where);
+    return "ok";
+  }
+  if (prior.status === "failed") return "failed";
+  return send(client, conversation, prior, false);
+}
+
+async function send(client: TmsClient, row: Conversation, write: Write, reconciling: boolean) {
+  const db = getDb();
+  const { idempotencyKey, action, payload, awb } = write;
+  const where = and(eq(tmsWrites.idempotencyKey, idempotencyKey), unsettled);
+  const ref = { conversationId: row.id, awb };
+  const data = { action, idempotencyKey, reconciling };
+  const command = { ...payload, type: action } as TmsAction;
+  let status: Write["status"];
+  let lastError: string | null = null;
+  let replayed = false;
+  let optedOut = false;
+  try {
+    const result = await client.write(awb, command, idempotencyKey, async (_, previousError) => {
+      await db.transaction(async tx => {
+        const [attempt] = await tx.update(tmsWrites).set({
+          attempts: sql`${tmsWrites.attempts} + 1`, lastError: previousError ?? null, updatedAt: new Date(),
+        }).where(where).returning({ count: tmsWrites.attempts });
+        if (!attempt) throw new Error("Write already settled");
+        await appendTimeline({
+          ...ref, type: attempt.count === 1 ? "tms_write_attempt" : "tms_write_retry",
+          data: { ...data, attempt: attempt.count, previousError },
+        }, tx);
+      });
+    });
+    status = result.status;
+    if (result.status === "ok") {
+      replayed = !!result.replayed;
+      optedOut = action === "opt_out" || result.shipment.opted_out;
+    } else {
+      lastError = "UNCONFIRMED";
+    }
+  } catch (error) {
+    // Only a definite rejection permits us to stop checking for a lost reply.
+    status = error instanceof TmsError && !error.retryable ? "failed" : "unknown";
+    lastError = error instanceof TmsError ? error.code : "UNCONFIRMED";
+    optedOut = lastError === "OPTED_OUT";
+    if (optedOut && action === "opt_out") status = "ok";
+  }
+
+  return db.transaction(async tx => {
+    const [owner] = await tx.select({ id: conversations.id }).from(conversations)
+      .where(ownsLease(row)).for("update");
+    if (!owner) return "unknown";
+    const [saved] = await tx.update(tmsWrites).set({
+      status, lastError, updatedAt: new Date(), conversationId: row.id,
+      replays: sql`${tmsWrites.replays} + ${replayed ? 1 : 0}`,
+    }).where(where).returning({ status: tmsWrites.status });
+    if (!saved) return "unknown";
+    await appendTimeline({ ...ref, type: `tms_write_${status}`,
+      data: { ...data, code: lastError, replayed } }, tx);
+    if (reconciling) await applyReconciliation(tx, row, action, status, optedOut);
+    return optedOut && action !== "opt_out" ? "opted_out" : status;
+  });
+}
+
+const outcomes: Record<TmsAction["type"], Outcome> = {
+  reattempt: "reattempt", address: "address_update", payment_mode: "prepaid", rto: "rto", opt_out: "opt_out",
+};
+
+async function applyReconciliation(
+  tx: Database, row: Conversation, action: TmsAction["type"], result: Write["status"], optedOut: boolean,
+) {
+  if (row.status === "opted_out" || (row.agentState.optedOut && action !== "opt_out")) return;
+  const applied = result === "ok";
+  const outcome = optedOut ? "opt_out" : applied ? outcomes[action] : "handoff";
+  const status = outcome === "opt_out" ? "opted_out" : outcome === "rto" ? "rto"
+    : outcome === "handoff" ? "handed_off" : "resolved";
+  if (status !== "opted_out" && !["active", "awaiting_confirmation", "handed_off"].includes(row.status)) return;
+  if (status === "handed_off" && row.status === status) return;
+  const [current] = await tx.update(conversations).set({
+    status, outcome, finishedAt: new Date(), resolvedAt: status === "resolved" ? new Date() : null,
+    agentState: { ...row.agentState, phase: status === "handed_off" ? status : "closed",
+      pending: undefined, optedOut: status === "opted_out" || action === "opt_out", outcome },
+  }).where(and(ownsLease(row), eq(conversations.status, row.status))).returning();
+  if (!current) return;
+  await closeOpenCall(tx, current);
+  if (status === "handed_off" || (status === "opted_out" && !row.agentState.optedOut)) {
+    await appendTimeline({ conversationId: row.id, awb: row.awb,
+      type: status === "handed_off" ? "handoff" : "opt_out", data: { reconciling: true } }, tx);
+  }
+}
+
+export async function reconcileWrites(now: Date, deadline: number) {
+  const db = getDb();
+  const due = and(unsettled, lte(tmsWrites.updatedAt, new Date(+now - 120_000)));
+  // Older rows may predate the conversation FK. Match the full NDR key, never AWB alone.
+  const rows = await db.select({ id: conversations.id, key: tmsWrites.idempotencyKey })
+    .from(tmsWrites).innerJoin(conversations, or(
+      eq(tmsWrites.conversationId, conversations.id),
+      and(isNull(tmsWrites.conversationId), eq(tmsWrites.awb, conversations.awb),
+        sql`${tmsWrites.idempotencyKey} = ${conversations.ndrId} || ':' || ${tmsWrites.action}`),
+    )).where(and(due, or(eq(tmsWrites.action, "opt_out"),
+      sql`${conversations.status} <> 'opted_out' and ${conversations.agentState}->>'optedOut' is distinct from 'true'`,
+    ))).orderBy(asc(tmsWrites.updatedAt)).limit(28);
+  for (const { id, key } of rows) {
+    if (Date.now() >= deadline) break;
+    await withLease(id, deadline, async row => {
+      const [write] = await db.select().from(tmsWrites).where(and(due, eq(tmsWrites.idempotencyKey, key)));
+      if (!write || ((row.status === "opted_out" || row.agentState.optedOut) && write.action !== "opt_out")) return;
+      const client = new TmsClient({ baseUrl: requireEnv("TMS_BASE_URL"), apiKey: decrypt(row.tmsKeyEnc), deadline });
+      await send(client, row, write, true);
+    }, false);
+  }
+}

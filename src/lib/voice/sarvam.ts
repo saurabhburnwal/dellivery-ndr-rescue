@@ -20,7 +20,7 @@ export class VoiceUnavailableError extends Error {
 async function post(
   endpoint: "speech-to-text" | "text-to-speech",
   body: FormData | string,
-  beforeAttempt?: () => void,
+  beforeAttempt?: () => void | Promise<void>,
 ): Promise<unknown> {
   const key = process.env.SARVAM_API_KEY?.trim();
   if (!key) throw new VoiceUnavailableError();
@@ -30,7 +30,7 @@ async function post(
   if (typeof body === "string") headers["Content-Type"] = "application/json";
 
   for (let attempt = 0; ; attempt++) {
-    beforeAttempt?.();
+    await beforeAttempt?.();
     const response = await fetch(`https://api.sarvam.ai/${endpoint}`, {
       method: "POST",
       headers,
@@ -56,7 +56,7 @@ const transcriptSchema = z.object({
 const speechSchema = z.object({ audios: z.array(z.base64().min(1)).min(1) });
 
 /** Routes supply a reservation callback so even a retry must fit the budget. */
-export function createSarvamClient(beforeAttempt?: () => void) {
+export function createSarvamClient(beforeAttempt?: () => void | Promise<void>) {
   async function transcribe(
     audio: Blob | Buffer,
     opts: { lang?: Lang } = {},

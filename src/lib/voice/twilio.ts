@@ -1,4 +1,5 @@
 import twilio from "twilio";
+import { getEnv } from "../env";
 import type { Lang } from "@/lib/agent/types";
 import { languageCodes } from "./languages";
 
@@ -6,24 +7,38 @@ import { languageCodes } from "./languages";
 export function twimlPath(conversationId: string, turn?: number): string {
   const query = new URLSearchParams({ conversationId });
   if (turn !== undefined) query.set("turn", String(turn));
-  return `/api/voice/twilio/twiml?${query}`;
+  return `/api/voice/twilio/${turn === undefined ? "twiml" : "gather"}?${query}`;
 }
 
-export async function placeCall({ to, conversationId, baseUrl }: {
-  to: string;
+export function twilioConfigured() {
+  const env = getEnv();
+  return !!(env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && env.TWILIO_FROM_NUMBER && env.DEMO_CALL_TO);
+}
+
+// No phone number parameter: even a caller with ops access can only dial the demo phone.
+export async function placeCall({ conversationId, baseUrl, callId }: {
   conversationId: string;
   baseUrl: string;
+  callId: number;
 }): Promise<{ sid: string }> {
-  const { TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER } = process.env;
-  if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN || !TWILIO_FROM_NUMBER) {
-    throw new Error("Twilio calling is not configured");
+  const { TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER, DEMO_CALL_TO } = getEnv();
+  if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN || !TWILIO_FROM_NUMBER || !DEMO_CALL_TO) {
+    throw new Error("Twilio and DEMO_CALL_TO must be configured");
   }
   const client = twilio(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN);
+  const url = new URL(twimlPath(conversationId), baseUrl);
+  url.searchParams.set("callId", String(callId));
+  const callback = new URL("/api/voice/twilio/status", baseUrl);
+  callback.search = url.search;
   const call = await client.calls.create({
-    to,
+    to: DEMO_CALL_TO,
     from: TWILIO_FROM_NUMBER,
-    url: new URL(twimlPath(conversationId), baseUrl).href,
+    url: url.href,
     method: "POST",
+    timeout: 45,
+    statusCallback: callback.href,
+    statusCallbackMethod: "POST",
+    statusCallbackEvent: ["ringing", "answered", "completed"],
   });
   return { sid: call.sid };
 }
@@ -42,9 +57,9 @@ export function twimlSay(lang: Lang, audioUrl: string, gatherActionUrl: string):
   return response.toString();
 }
 
-export function twimlHangup(audioUrl: string): string {
+export function twimlHangup(audioUrl?: string): string {
   const response = new twilio.twiml.VoiceResponse();
-  response.play(audioUrl);
+  if (audioUrl) response.play(audioUrl);
   response.hangup();
   return response.toString();
 }

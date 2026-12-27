@@ -1,20 +1,24 @@
-import { isDeepStrictEqual } from "node:util";
 import { and, asc, desc, eq, ilike, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import {
   agentStep, createLlmExtractor, maskPII, openingMessage, reminderMessage, writeFailedMessage,
-  type AgentState, type BrandConfig, type Lang, type LlmUsage, type NdrContext,
-  type Outcome, type ReasonCode, type TmsAction,
+  type AgentStepResult, type AgentState, type BrandConfig, type Lang, type LlmUsage, type NdrContext,
+  type Outcome, type ReasonCode,
 } from "./agent";
+import { extractKeywords } from "./agent/keywords";
+import { formatIstDate } from "./agent/policy";
 import { conversationIdFor, decrypt, encrypt } from "./crypto";
 import { getDb, type Database } from "./db";
 import {
-  brandConfigs, conversations, llmUsage, messages, tmsWrites,
+  brandConfigs, conversations, jobClaims, llmUsage, messages, tmsWrites, voiceCalls,
   type Channel, type Conversation, type ConversationStatus,
 } from "./db/schema";
 import { getEnv, requireEnv } from "./env";
 import { appendTimeline, listTimeline } from "./timeline";
-import { TmsClient, TmsError } from "./tms/client";
+import { NotFoundError, ownsLease, withLease } from "./db/lease";
+import { requestDeadline, TmsClient } from "./tms/client";
+import { reconcileWrites, writeAction } from "./tms/journal";
+import { browserCall, closeOpenCall, expired, finished, incoming, runCalls } from "./voice/calls";
 import type { NdrEvent } from "./tms/types";
 
 export type { Channel } from "./db/schema";
@@ -23,26 +27,14 @@ type StartInput = { awb: string; tmsApiKey: string; channel: Channel };
 type MessageInput = { conversationId: string; text: string; channel: Channel };
 type Reference = Pick<Conversation, "id" | "awb">;
 
-export class NotFoundError extends Error {}
+export { NotFoundError };
 
-// Serialize overlapping requests to this worker without holding a database
-// connection through an LLM call or a TMS backoff. Other workers share the
-// conversation primary key and the durable TMS idempotency journal.
-const running = new Map<string, Promise<unknown>>();
+// Coalesce identical opening reads on this worker. The unique primary key
+// protects concurrent inserts on other workers before a lease row exists.
+const starts = new Map<string, Promise<{ conversationId: string; token: string; messages: { text: string }[] }>>();
 
-async function inOrder<T>(id: string, work: () => Promise<T>) {
-  const previous = running.get(id) ?? Promise.resolve();
-  const current = previous.then(work, work);
-  running.set(id, current);
-  try {
-    return await current;
-  } finally {
-    if (running.get(id) === current) running.delete(id);
-  }
-}
-
-function clientFor(apiKey: string) {
-  return new TmsClient({ baseUrl: requireEnv("TMS_BASE_URL"), apiKey });
+function clientFor(apiKey: string, deadline = requestDeadline()) {
+  return new TmsClient({ baseUrl: requireEnv("TMS_BASE_URL"), apiKey, deadline });
 }
 
 function context(ndr: NdrEvent): NdrContext {
@@ -85,6 +77,7 @@ async function recordMessages(
   }))).returning({ id: messages.id });
   await Promise.all(rows.map(({ id }) => appendTimeline({
     ...eventRef(conversation),
+    createdAt,
     type: role === "customer" ? "message_received" : "message_sent",
     data: { role, channel, messageId: id },
   }, db)));
@@ -111,6 +104,7 @@ async function existingStart(id: string) {
 
 async function startFromSnapshot(ndr: NdrEvent, apiKey: string, channel: Channel) {
   const id = conversationIdFor(ndr.awb, apiKey);
+  if (ndr.opted_out === true || ndr.customer.opted_out === true) return null;
   const { state, replies } = openingMessage(context(ndr), await brandFor(ndr.brand));
   const firstContactAt = new Date();
   return getDb().transaction(async tx => {
@@ -129,105 +123,87 @@ async function startFromSnapshot(ndr: NdrEvent, apiKey: string, channel: Channel
   });
 }
 
-export async function startConversation({ awb, tmsApiKey, channel }: StartInput) {
+export async function startConversation({ awb, tmsApiKey, channel }: StartInput, deadline = requestDeadline()) {
   const id = conversationIdFor(awb, tmsApiKey);
-  return inOrder(id, async () => {
+  const running = starts.get(id);
+  if (running) return running;
+  const start = async () => {
     const existing = await existingStart(id);
     if (existing) return existing;
-    const ndr = await clientFor(tmsApiKey).getNdrByAwb(awb);
-    if (!ndr) throw new NotFoundError("NDR not found");
+    const ndr = await clientFor(tmsApiKey, deadline).getNdrByAwb(awb);
+    if (!ndr || ndr.status === "closed") throw new NotFoundError("NDR not found");
     // A webhook or concurrent start may have won the insert while we read the NDR.
     const result = await startFromSnapshot(ndr, tmsApiKey, channel) ?? await existingStart(id);
     if (!result) throw new NotFoundError("Conversation not found");
     return result;
-  });
+  };
+  const pending = start();
+  starts.set(id, pending);
+  try {
+    return await pending;
+  } finally {
+    starts.delete(id);
+  }
 }
 
 async function getConversation(id: string, db = getDb()) {
   const conversation = await db.query.conversations.findFirst({
     where: eq(conversations.id, id),
-    columns: { tmsKeyEnc: false },
+    columns: { tmsKeyEnc: false, lockToken: false, lockedUntil: false },
   });
   if (!conversation) throw new NotFoundError("Conversation not found");
   return conversation;
-}
-
-async function writeAction(client: TmsClient, conversation: Conversation, action: TmsAction) {
-  const db = getDb();
-  const { type, ...payload } = action;
-  const idempotencyKey = `${conversation.ndrId}:${type}`;
-  const where = eq(tmsWrites.idempotencyKey, idempotencyKey);
-  const ref = eventRef(conversation);
-  const data = { action: type, idempotencyKey };
-
-  // Commit the journal before contacting the TMS. A pending row can be
-  // replayed after a crash, but the same key must never carry a new payload.
-  const [created] = await db.insert(tmsWrites).values({ ...data, awb: conversation.awb, payload })
-    .onConflictDoNothing().returning({ key: tmsWrites.idempotencyKey });
-  if (!created) {
-    const [prior] = await db.select().from(tmsWrites).where(where);
-    if (prior.awb !== conversation.awb || !isDeepStrictEqual(prior.payload, payload)) {
-      await appendTimeline({ ...ref, type: "tms_write_failed", data: { ...data, code: "PAYLOAD_CONFLICT" } });
-      return false;
-    }
-    if (prior.status !== "pending") return prior.status === "ok";
-  }
-
-  let status: "ok" | "failed" | "unknown";
-  let lastError: string | null = null;
-  try {
-    const result = await client.write(conversation.awb, action, idempotencyKey, async (attempt, previousError) => {
-      await db.transaction(async tx => {
-        await tx.update(tmsWrites).set({
-          attempts: sql`${tmsWrites.attempts} + 1`, lastError: previousError, updatedAt: new Date(),
-        }).where(where);
-        await appendTimeline({
-          ...ref, type: attempt === 1 ? "tms_write_attempt" : "tms_write_retry",
-          data: { ...data, attempt, previousError },
-        }, tx);
-      });
-    });
-    status = result.status;
-    if (status === "unknown") lastError = "UNCONFIRMED";
-  } catch (error) {
-    status = "failed";
-    lastError = error instanceof TmsError ? error.code : "WRITE_FAILED";
-  }
-  await db.transaction(async tx => {
-    await tx.update(tmsWrites).set({ status, lastError, updatedAt: new Date() }).where(where);
-    await appendTimeline({ ...ref, type: `tms_write_${status}`, data: { ...data, code: lastError } }, tx);
-  });
-  return status === "ok";
 }
 
 async function recordUsage(conversationId: string, usage: LlmUsage) {
   await getDb().insert(llmUsage).values({ ...usage, conversationId, costInr: String(usage.costInr) });
 }
 
-export function handleCustomerMessage(input: MessageInput) {
-  return inOrder(input.conversationId, () => processTurn(input));
+function turnResult(status: ConversationStatus, messages: { text: string }[] = []) {
+  return { messages, status, finished: finished(status) };
 }
 
-async function processTurn({ conversationId, text, channel }: MessageInput) {
+export async function handleCustomerMessage(input: MessageInput, deadline = requestDeadline()) {
+  // Leave time to persist the result and release the lease before the response.
+  const workUntil = deadline - 1500;
+  const result = await withLease(input.conversationId, deadline, row => processTurn(input, row, workUntil));
+  if (result) return result;
+  const row = await getConversation(input.conversationId);
+  if (row.humanTakeover || finished(row.status)) return turnResult(row.status);
+  return turnResult(row.status, [{ text: writeFailedMessage(row.lang) }]);
+}
+
+async function processTurn({ conversationId, text, channel }: MessageInput, lease: Conversation, deadline: number) {
   const db = getDb();
   const conversation = await db.transaction(async tx => {
     const [row] = await tx.update(conversations).set({ lastCustomerAt: new Date() })
-      .where(eq(conversations.id, conversationId)).returning();
+      .where(ownsLease(lease)).returning();
     if (!row) throw new NotFoundError("Conversation not found");
     await recordMessages(tx, row, channel, "customer", [text]);
+    if (channel === "web" && row.voiceCallAt) await closeOpenCall(tx, row, true);
     return row;
   });
-  if (conversation.humanTakeover || conversation.status === "opted_out" || conversation.status === "handed_off") {
-    return { messages: [] };
+  if (conversation.status === "opted_out" || conversation.agentState.optedOut) {
+    return turnResult(conversation.status);
   }
 
+  // Explicit opt-outs bypass both the LLM and the usual terminal/takeover guard.
+  const keyword = extractKeywords(text, {
+    lang: conversation.lang, phase: conversation.agentState.phase,
+    reasonCode: conversation.reasonCode, today: formatIstDate(new Date()),
+  });
+  const stop = keyword.intent === "stop";
+  if (!stop && (conversation.humanTakeover || finished(conversation.status))) return turnResult(conversation.status);
+
   const env = getEnv();
-  const client = clientFor(decrypt(conversation.tmsKeyEnc));
-  const extract = createLlmExtractor({ geminiKey: env.GEMINI_API_KEY, groqKey: env.GROQ_API_KEY });
+  const client = clientFor(decrypt(conversation.tmsKeyEnc), deadline);
+  const extract = stop ? async () => keyword
+    : createLlmExtractor({ geminiKey: env.GEMINI_API_KEY, groqKey: env.GROQ_API_KEY });
   const ref = eventRef(conversation);
   let extractedUsage: LlmUsage | undefined;
-  const result = await agentStep(conversation.agentState, context(conversation.ndr), text, {
-    brand: await brandFor(conversation.brand),
+  const brand = await brandFor(conversation.brand);
+  const step = agentStep(conversation.agentState, context(conversation.ndr), text, {
+    brand,
     now: () => new Date(),
     async extract(input, ctx) {
       const extraction = await extract(maskPII(input).masked, ctx);
@@ -240,6 +216,22 @@ async function processTurn({ conversationId, text, channel }: MessageInput) {
       return { serviceable };
     },
   });
+
+  let result: AgentStepResult;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Turn deadline")), Math.max(0, deadline - Date.now()));
+    });
+    result = await Promise.race([step, timeout]);
+  } catch {
+    result = {
+      state: { ...conversation.agentState, phase: "handed_off", outcome: "handoff", pending: undefined },
+      replies: [writeFailedMessage(conversation.lang)], actions: [],
+    };
+  } finally {
+    clearTimeout(timer);
+  }
   const usage = result.usage ?? extractedUsage;
   if (usage) await recordUsage(conversationId, usage);
   await appendTimeline({ ...ref, type: "outcome_extracted", data: {
@@ -247,29 +239,44 @@ async function processTurn({ conversationId, text, channel }: MessageInput) {
   } });
 
   let { state, replies } = result;
-  if (result.actions.length) {
-    const [current] = await db.select({ taken: conversations.humanTakeover }).from(conversations)
-      .where(eq(conversations.id, conversationId));
-    if (current.taken) return { messages: [] };
-  }
+  const optingOut = result.actions.some(action => action.type === "opt_out");
   for (const action of result.actions) {
-    if (!await writeAction(client, conversation, action)) {
-      state = { ...state, phase: "handed_off", outcome: "handoff", pending: undefined, optedOut: false };
-      replies = [writeFailedMessage(state.lang)];
+    const [current] = await db.select({ taken: conversations.humanTakeover, status: conversations.status })
+      .from(conversations).where(ownsLease(conversation));
+    if (!current || (!optingOut && (current.taken || finished(current.status)))) {
+      return turnResult(current?.status ?? conversation.status);
+    }
+    const written = await writeAction(client, conversation, action);
+    if (written === "opted_out") {
+      state = { ...state, phase: "closed", outcome: "opt_out", optedOut: true, pending: undefined };
+      replies = [];
+      break;
+    }
+    if (written !== "ok") {
+      state = { ...state, phase: "handed_off", outcome: "handoff", pending: undefined, optedOut: optingOut };
+      // Even if the TMS is unreachable, honor STOP locally and confirm it once.
+      if (!optingOut) replies = [writeFailedMessage(state.lang)];
       break;
     }
   }
 
   const status = statusFor(state);
   return db.transaction(async tx => {
+    // A successful in-flight write remains a fact after takeover. An unfinished
+    // agent turn must not change state or send a reply on the operator's behalf.
     const [current] = await tx.update(conversations).set({
       agentState: state, lang: state.lang, status, outcome: state.outcome ?? null,
       resolvedAt: status === "resolved" ? conversation.resolvedAt ?? new Date() : null,
-    }).where(eq(conversations.id, conversationId)).returning({ taken: conversations.humanTakeover });
+      finishedAt: finished(status) ? new Date() : null,
+    }).where(and(ownsLease(conversation), eq(conversations.status, conversation.status),
+      !optingOut && !result.actions.length ? eq(conversations.humanTakeover, false) : undefined,
+    )).returning();
+    if (!current) return turnResult((await getConversation(conversationId, tx)).status);
     if (status === "handed_off") await appendTimeline({ ...ref, type: "handoff" }, tx);
-    if (status === "opted_out") await appendTimeline({ ...ref, type: "opt_out" }, tx);
-    if (current.taken) return { messages: [] };
-    return { messages: await recordMessages(tx, conversation, channel, "agent", replies) };
+    if (state.optedOut) await appendTimeline({ ...ref, type: "opt_out" }, tx);
+    if (finished(status)) await closeOpenCall(tx, current);
+    if (current.humanTakeover && !optingOut) return turnResult(status);
+    return turnResult(status, await recordMessages(tx, conversation, channel, "agent", replies));
   });
 }
 
@@ -277,20 +284,24 @@ function unansweredBefore(now: Date, minutes: number) {
   return and(
     inArray(conversations.status, ["active", "awaiting_confirmation"]),
     eq(conversations.humanTakeover, false),
+    sql`${conversations.agentState}->>'optedOut' is distinct from 'true'`,
     isNull(conversations.lastCustomerAt),
     lte(conversations.firstContactAt, new Date(now.getTime() - minutes * 60_000)),
   );
 }
 
-function reminderDue(now: Date) {
-  return and(unansweredBefore(now, getEnv().REMINDER_AFTER_MINUTES), isNull(conversations.reminderSentAt));
+function reminderDue(now: Date, manual = false) {
+  return and(unansweredBefore(now, manual ? 0 : getEnv().REMINDER_AFTER_MINUTES),
+    manual ? undefined : inArray(conversations.channel, ["web", "voice", "twilio"]),
+    isNull(conversations.reminderSentAt), isNull(conversations.voiceCallAt),
+    or(isNull(conversations.lockedUntil), lte(conversations.lockedUntil, sql`now()`)));
 }
 
-export async function sendReminderIfDue(conversationId: string, now: Date): Promise<boolean> {
+export async function sendReminderIfDue(conversationId: string, now: Date, manual = false): Promise<boolean> {
   return getDb().transaction(async tx => {
     // Conditional update claims the reminder even if two cron ticks overlap.
     const [row] = await tx.update(conversations).set({ reminderSentAt: now })
-      .where(and(eq(conversations.id, conversationId), reminderDue(now))).returning();
+      .where(and(eq(conversations.id, conversationId), reminderDue(now, manual))).returning();
     if (!row) return false;
     const text = reminderMessage(row.agentState, context(row.ndr));
     await tx.update(conversations).set({ agentState: { ...row.agentState, reminderSent: true } })
@@ -301,49 +312,73 @@ export async function sendReminderIfDue(conversationId: string, now: Date): Prom
   });
 }
 
-export async function onVoiceDue(conversationId: string): Promise<void> {
-  // TODO: Area D will start the call and record voice_call_at only once it starts.
-  void conversationId;
-}
-
-export async function runTick(now = new Date()) {
+export async function runTick(now = new Date(), deadline = requestDeadline()) {
   const db = getDb();
-  const env = getEnv();
   const due = await db.select({ id: conversations.id }).from(conversations).where(reminderDue(now));
   let reminders = 0;
   for (const { id } of due) {
+    if (Date.now() >= deadline) break;
     if (await sendReminderIfDue(id, now)) reminders++;
   }
-  const rows = await db.select({ id: conversations.id }).from(conversations).where(and(
-    unansweredBefore(now, env.VOICE_AFTER_MINUTES), isNull(conversations.voiceCallAt),
-  ));
-  const voiceDue = rows.map(row => row.id);
-  for (const id of voiceDue) await onVoiceDue(id);
-  const ingested = env.TMS_API_KEY ? (await ingestOpenNdrs()).started : 0;
+  const voiceDue = await runCalls(now, deadline);
+  await reconcileWrites(now, deadline);
+  const ingested = getEnv().TMS_API_KEY && Date.now() < deadline
+    ? (await ingestOpenNdrs(ingestCap, deadline)).started : 0;
   return { reminders, voiceDue, ingested };
+}
+
+export async function tickIfDue(deadline = requestDeadline()) {
+  const [claimed] = await getDb().insert(jobClaims).values({ name: "tick" }).onConflictDoUpdate({
+    target: jobClaims.name, set: { claimedAt: sql`now()` },
+    setWhere: sql`${jobClaims.claimedAt} <= now() - interval '20 seconds'`,
+  }).returning();
+  if (claimed) await runTick(new Date(), deadline);
 }
 
 export async function getChat(token: string) {
   const db = getDb();
-  const [conversation] = await db.select({
-    id: conversations.id, awb: conversations.awb, brand: conversations.brand,
-    lang: conversations.lang, status: conversations.status, reasonCode: conversations.reasonCode,
-    humanTakeover: conversations.humanTakeover, outcome: conversations.outcome,
-  }).from(conversations).where(eq(conversations.token, token));
-  if (!conversation) throw new NotFoundError("Conversation not found");
+  const snapshot = () => db.select({
+    conversation: {
+      id: conversations.id, awb: conversations.awb, brand: conversations.brand,
+      lang: conversations.lang, status: conversations.status, reasonCode: conversations.reasonCode,
+      humanTakeover: conversations.humanTakeover, outcome: conversations.outcome,
+    },
+    call: { id: voiceCalls.id, status: voiceCalls.status, startedAt: voiceCalls.startedAt },
+  }).from(conversations).leftJoin(voiceCalls, and(
+    eq(voiceCalls.conversationId, conversations.id), eq(voiceCalls.kind, "browser"), isNull(voiceCalls.endedAt),
+  )).where(eq(conversations.token, token));
+  let [chat] = await snapshot();
+  if (!chat) throw new NotFoundError("Conversation not found");
+  if (chat.call && expired(chat.call, new Date())) {
+    // Expiry can also change the conversation to no_reply in the same poll.
+    await browserCall(chat.conversation.id, "expire");
+    [chat] = await snapshot();
+  }
+  const { conversation, call } = chat;
   const history = await db.select({
     id: messages.id, role: messages.role, text: messages.text,
     channel: messages.channel, createdAt: messages.createdAt,
   }).from(messages).where(and(eq(messages.conversationId, conversation.id),
     inArray(messages.role, ["agent", "ops", "customer"]))).orderBy(asc(messages.id));
-  return { conversation, messages: history };
+  return { conversation, messages: history, incomingCall: call ? incoming(call) : null };
 }
 
-export async function handleChatMessage(token: string, text: string) {
+async function chatId(token: string) {
   const [row] = await getDb().select({ id: conversations.id }).from(conversations)
     .where(eq(conversations.token, token));
   if (!row) throw new NotFoundError("Conversation not found");
-  return handleCustomerMessage({ conversationId: row.id, text, channel: "web" });
+  return row.id;
+}
+
+export async function handleChatMessage(
+  token: string, text: string, channel: "web" | "voice" = "web", deadline = requestDeadline(),
+) {
+  const { messages } = await handleCustomerMessage({ conversationId: await chatId(token), text, channel }, deadline);
+  return { messages };
+}
+
+export async function handleChatCall(token: string, action: "start" | "accept" | "decline" | "end") {
+  return browserCall(await chatId(token), action);
 }
 
 type Filters = { status?: ConversationStatus; reason?: ReasonCode; brand?: string; lang?: Lang; q?: string };
@@ -379,8 +414,9 @@ export async function getConversationDetail(conversationId: string) {
 export async function setTakeover(conversationId: string, on: boolean) {
   return getDb().transaction(async tx => {
     const [row] = await tx.update(conversations).set({ humanTakeover: on })
-      .where(eq(conversations.id, conversationId)).returning({ id: conversations.id, awb: conversations.awb });
+      .where(eq(conversations.id, conversationId)).returning();
     if (!row) throw new NotFoundError("Conversation not found");
+    if (on) await closeOpenCall(tx, row);
     await appendTimeline({ ...eventRef(row), type: on ? "takeover_on" : "takeover_off" }, tx);
     return { humanTakeover: on };
   });
@@ -388,21 +424,29 @@ export async function setTakeover(conversationId: string, on: boolean) {
 
 export async function sendOpsMessage(conversationId: string, text: string) {
   return getDb().transaction(async tx => {
-    const conversation = await getConversation(conversationId, tx);
-    if (conversation.status === "opted_out") return { messages: [] };
+    const [conversation] = await tx.select().from(conversations)
+      .where(eq(conversations.id, conversationId)).for("update");
+    if (!conversation) throw new NotFoundError("Conversation not found");
+    if (conversation.status === "opted_out" || conversation.agentState.optedOut) return { messages: [] };
     return { messages: await recordMessages(tx, conversation, conversation.channel, "ops", [text]) };
   });
 }
 
-export async function computeMetrics() {
-  const db = getDb();
+export function computeMetrics() {
+  // Keep status totals, durations and costs on the same snapshot during live turns.
+  return getDb().transaction(readMetrics, { isolationLevel: "repeatable read", accessMode: "read only" });
+}
+
+async function readMetrics(db: Database) {
   const groups = await db.select({
-    status: conversations.status, reason: conversations.reasonCode, count: sql<number>`count(*)::int`,
-  }).from(conversations).groupBy(conversations.status, conversations.reasonCode);
+    status: conversations.status, reason: conversations.reasonCode, lang: conversations.lang, count: sql<number>`count(*)::int`,
+  }).from(conversations).groupBy(conversations.status, conversations.reasonCode, conversations.lang);
   const byStatus: Record<string, number> = {};
   const byReason: Record<string, number> = {};
+  const byLanguage: Record<string, number> = {};
   let contacted = 0;
-  for (const { status, reason, count } of groups) {
+  for (const { status, reason, lang, count } of groups) {
+    byLanguage[lang] = (byLanguage[lang] ?? 0) + count;
     byStatus[status] = (byStatus[status] ?? 0) + count;
     byReason[reason] = (byReason[reason] ?? 0) + count;
     contacted += count;
@@ -414,10 +458,16 @@ export async function computeMetrics() {
     ), 0)`.mapWith(Number),
   }).from(conversations).where(eq(conversations.status, "resolved"));
   const [cost] = await db.select({ total: sql`coalesce(sum(${llmUsage.costInr}), 0)`.mapWith(Number) }).from(llmUsage);
+  const [writes] = await db.select({
+    replays: sql`coalesce(sum(${tmsWrites.replays}), 0)`.mapWith(Number),
+  }).from(tmsWrites);
   return {
     contacted, resolved, rescuedPct: contacted ? 100 * resolved / contacted : 0,
-    medianMinutesToResolve: times.median, costPerRescueInr: resolved ? cost.total / resolved : 0,
-    byStatus, byReason,
+    medianMinutesToResolve: times.median, costPerRescueInr: resolved ? cost.total / resolved : null,
+    byStatus, byReason, byLanguage, optedOut: byStatus.opted_out ?? 0,
+    handedOff: (byStatus.handed_off ?? 0) + (byStatus.no_reply ?? 0),
+    awaitingReply: (byStatus.active ?? 0) + (byStatus.awaiting_confirmation ?? 0),
+    repeatedWritesPrevented: writes.replays,
   };
 }
 
@@ -431,9 +481,9 @@ export async function saveBrand(config: BrandConfig) {
   return saved;
 }
 
-export async function startDemoNdr(input: { reason_code: ReasonCode; language: Lang }) {
+export async function startDemoNdr(input: { reason_code: ReasonCode; language: Lang }, deadline = requestDeadline()) {
   const apiKey = requireEnv("TMS_API_KEY");
-  const ndr = await clientFor(apiKey).createSandboxNdr({ ...input, customer_name: "Demo Customer" });
+  const ndr = await clientFor(apiKey, deadline).createSandboxNdr({ ...input, customer_name: "Demo Customer" });
   const result = await startFromSnapshot(ndr, apiKey, "web")
     ?? await existingStart(conversationIdFor(ndr.awb, apiKey));
   if (!result) throw new NotFoundError("Conversation not found");
@@ -441,13 +491,13 @@ export async function startDemoNdr(input: { reason_code: ReasonCode; language: L
 }
 
 const ingestCap = 10;
-export async function ingestOpenNdrs(limit = ingestCap) {
+export async function ingestOpenNdrs(limit = ingestCap, deadline = requestDeadline()) {
   const apiKey = requireEnv("TMS_API_KEY");
-  const client = clientFor(apiKey);
+  const client = clientFor(apiKey, deadline);
   const cap = Math.min(limit, ingestCap);
   let started = 0;
   let page: number | null = 1;
-  while (page !== null && started < cap) {
+  while (page !== null && started < cap && Date.now() < deadline) {
     const { items, nextPage } = await client.listNdr({ status: "open", page, perPage: 50 });
     if (!items.length) break;
     const ids = items.map(ndr => conversationIdFor(ndr.awb, apiKey));
@@ -457,7 +507,7 @@ export async function ingestOpenNdrs(limit = ingestCap) {
     for (const [i, ndr] of items.entries()) {
       if (existing.has(ids[i]) || ndr.status === "closed") continue;
       if (await startFromSnapshot(ndr, apiKey, "web")) started++;
-      if (started >= cap) break;
+      if (started >= cap || Date.now() >= deadline) break;
     }
     if (nextPage === null || nextPage <= page) break;
     page = nextPage;

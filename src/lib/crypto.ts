@@ -1,7 +1,17 @@
 import {
-  createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes,
+  createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual,
 } from "node:crypto";
 import { requireEnv } from "./env";
+
+export function secretMatches(value: string | null, expected: string) {
+  // Hash first so both inputs always have the same byte length.
+  const digest = (text: string) => createHash("sha256").update(text).digest();
+  return timingSafeEqual(digest(value ?? ""), digest(expected));
+}
+
+export function webhookSignature() {
+  return createHmac("sha256", requireEnv("SESSION_SECRET")).update("tms-webhook").digest("hex");
+}
 
 function encryptionKey() {
   return Buffer.from(hkdfSync("sha256", requireEnv("SESSION_SECRET"), "", "ndr/tms-key/v1", 32));
