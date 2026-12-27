@@ -9,7 +9,7 @@ export const sampleSchema = z.object({
     "CUSTOMER_REFUSED",
     "COD_NOT_READY",
   ]),
-  language: z.enum(["en", "hinglish", "hi", "ta"]),
+  language: z.enum(["en", "hinglish", "hi", "ta", "kn"]),
   brand: z.string(),
   city: z.string(),
   customer_turns: z.array(z.string()),

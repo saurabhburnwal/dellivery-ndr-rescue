@@ -2,7 +2,7 @@ import { agentStep, openingMessage, reminderMessage } from "../agent";
 import type { AgentDeps, AgentState, Intent, LlmUsage, NdrContext, TmsAction } from "../agent";
 import type { Sample } from "./sample";
 
-const yes = { en: "yes", hinglish: "haan", hi: "हाँ", ta: "ஆம்" };
+const yes = { en: "yes", hinglish: "haan", hi: "हाँ", ta: "ஆம்", kn: "ಹೌದು" };
 
 export interface ReplayResult {
   now: Date;
