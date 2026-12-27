@@ -40,6 +40,7 @@ import { listTimeline } from "@/lib/timeline";
 import { pauseBucket, takeToken } from "@/lib/tms/bucket";
 import { TmsClient } from "@/lib/tms/client";
 import * as tms from "@/lib/tms/client";
+import { browserCall } from "@/lib/voice/calls";
 import byAwb from "../fixtures/tms/ndr_by_awb.json";
 import ndrList from "../fixtures/tms/ndr_list.json";
 import sandbox from "../fixtures/tms/sandbox_ndr_created.json";
@@ -186,6 +187,39 @@ describe("later delivery attempts", () => {
   const next = { ...ndr, ndr_id: "NDR-second", attempt_no: ndr.attempt_no + 1 };
   const snapshot = () => Response.json({ data: [{ ...ndr, status: "closed" }, next], next_page: null });
 
+  it.each([true, false])("STOP on either attempt closes both before the POST, only for this tenant (older: %s)", async older => {
+    const first = await start();
+    await db.update(conversations).set({ status: "resolved", outcome: "reattempt" });
+    fetchMock.mockResolvedValueOnce(snapshot());
+    const second = await startConversation({ awb, tmsApiKey, channel: "web" });
+    const other = await startConversation({ awb, tmsApiKey: randomUUID(), channel: "web" });
+    expect((await browserCall(second.conversationId, "ring")).incomingCall).toBeTruthy();
+    const real = await vi.importActual<typeof import("@/lib/agent")>("@/lib/agent");
+    vi.mocked(agentStep).mockImplementation(real.agentStep);
+    const source = older ? first : second;
+    const sibling = older ? second : first;
+    const write = vi.spyOn(TmsClient.prototype, "write").mockImplementationOnce(async () => {
+      expect((await getConversationDetail(sibling.conversationId)).conversation).toMatchObject({
+        status: "opted_out", optedOut: true, agentState: { optedOut: true },
+      });
+      expect(await db.select().from(schema.voiceCalls)).toMatchObject([{ status: "ended" }]);
+      return { status: "ok", shipment: { ...scheduled.body, awb, opted_out: true } };
+    });
+    expect((await send(source.conversationId, "STOP")).status).toBe("opted_out");
+    expect((await send(sibling.conversationId, "STOP")).messages).toEqual([]);
+    expect((await send(second.conversationId, "yes")).messages).toEqual([]);
+    expect(write).toHaveBeenCalledOnce();
+    expect(await db.select().from(tmsWrites)).toMatchObject([{ action: "opt_out", status: "ok" }]);
+    expect((await getConversationDetail(first.conversationId)).conversation.outcome).toBe("reattempt");
+    expect((await browserCall(second.conversationId, "ring")).incomingCall).toBeNull();
+    const later = new Date(Date.now() + 180_000);
+    expect(await sendReminderIfDue(second.conversationId, later)).toBe(false);
+    expect(await sendReminderIfDue(other.conversationId, later)).toBe(true);
+    expect((await getConversationDetail(other.conversationId)).conversation).toMatchObject({
+      optedOut: false, status: "active",
+    });
+  });
+
   it.each(["poll", "webhook", "eval"])("starts a new chat only once from %s after a booking", async source => {
     tmsApiKey = "default-key";
     const first = await start();
@@ -230,6 +264,41 @@ describe("later delivery attempts", () => {
     const writes = await db.select().from(tmsWrites);
     expect(writes.map(w => w.idempotencyKey).sort()).toEqual([`${ndr.ndr_id}:reattempt`, `${next.ndr_id}:reattempt`].sort());
     expect(openingMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it("a repeat STOP on a previously isolated opt-out interrupts a newer turn before it writes", async () => {
+    const first = await start();
+    await db.update(conversations).set({ status: "closed" });
+    fetchMock.mockResolvedValueOnce(snapshot());
+    const second = await startConversation({ awb, tmsApiKey, channel: "web" });
+    // Simulate a STOP saved by the old code on just the first attempt.
+    await db.update(conversations).set({ status: "opted_out", optedOut: true })
+      .where(eq(conversations.id, first.conversationId));
+    vi.mocked(agentStep).mockImplementationOnce(async () => {
+      await send(first.conversationId, "STOP");
+      return { state: { ...initial, phase: "closed", outcome: "reattempt" }, replies: ["Booked"], actions: [action] };
+    });
+    expect(await send(second.conversationId)).toMatchObject({ status: "opted_out", messages: [] });
+    expect(await db.select().from(tmsWrites)).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["POST", "GET"])("closes both attempts without retry when %s shows an opt-out but no booking", async method => {
+    vi.stubEnv("TMS_API_KEY", undefined);
+    const first = await start();
+    await db.update(conversations).set({ status: "closed" });
+    fetchMock.mockResolvedValueOnce(snapshot());
+    const second = await start();
+    const unchanged = { ...scheduled.body, awb, next_attempt: null };
+    if (method === "GET") fetchMock.mockResolvedValueOnce(Response.json(unchanged));
+    fetchMock.mockResolvedValueOnce(Response.json({ ...unchanged, opted_out: true, timeline: [] }));
+    expect(await send(second.conversationId)).toMatchObject({ status: "opted_out", messages: [] });
+    expect((await getConversationDetail(first.conversationId)).conversation.optedOut).toBe(true);
+    await runTick(new Date(Date.now() + 180_000));
+    expect(await db.select().from(tmsWrites)).toMatchObject([{
+      action: "reattempt", attempts: 1, status: "failed", lastError: "OPTED_OUT",
+    }]);
+    expect(fetchMock).toHaveBeenCalledTimes(method === "GET" ? 4 : 3);
   });
 
   it("reuses the winning opening when a poll starts the next attempt during an eval lookup", async () => {
@@ -558,12 +627,23 @@ describe("reminders and reporting", () => {
       { ...row, id: "silent", token: "silent", channel: "web" },
     ]);
     expect(await computeMetrics()).toMatchObject({
-      contacted: 5, replied: 2, resolved: 2, rescuedPct: 40, rescuedOfRepliedPct: 50,
+      contacted: 5, replied: 2, resolved: 2, rescuedPct: 40, rescuedReplies: 1, rescuedOfRepliedPct: 50,
       bySource: {
-        eval: { contacted: 1, replied: 1, resolved: 1 },
-        demo: { contacted: 1, replied: 1, resolved: 0 },
-        feed: { contacted: 3, replied: 0, resolved: 1 },
+        eval: { contacted: 1, replied: 1, resolved: 1, rescuedReplies: 1 },
+        demo: { contacted: 1, replied: 1, resolved: 0, rescuedReplies: 0 },
+        feed: { contacted: 3, replied: 0, resolved: 1, rescuedReplies: 0 },
       },
+    });
+  });
+
+  it("counts only the replied rescue even when two rescues share the same source and status", async () => {
+    await start();
+    await db.update(conversations).set({ status: "resolved" });
+    const [row] = await db.select().from(conversations);
+    await db.insert(conversations).values({ ...row, id: "replied", token: "replied", lastCustomerAt: new Date() });
+    expect(await computeMetrics()).toMatchObject({
+      resolved: 2, replied: 1, rescuedReplies: 1, rescuedOfRepliedPct: 100,
+      bySource: { eval: { resolved: 2, replied: 1, rescuedReplies: 1 } },
     });
   });
 
@@ -582,11 +662,11 @@ describe("reminders and reporting", () => {
     }
     expect(await computeMetrics()).toEqual({
       contacted: 5, resolved: 4, rescuedPct: 80, medianMinutesToResolve: 5.5, costPerRescueInr: 0.05,
-      replied: 0, rescuedOfRepliedPct: 0,
+      replied: 0, rescuedReplies: 0, rescuedOfRepliedPct: 0,
       bySource: {
-        feed: { contacted: 5, replied: 0, resolved: 4 },
-        demo: { contacted: 0, replied: 0, resolved: 0 },
-        eval: { contacted: 0, replied: 0, resolved: 0 },
+        feed: { contacted: 5, replied: 0, resolved: 4, rescuedReplies: 0 },
+        demo: { contacted: 0, replied: 0, resolved: 0, rescuedReplies: 0 },
+        eval: { contacted: 0, replied: 0, resolved: 0, rescuedReplies: 0 },
       },
       byStatus: { resolved: 4, rto: 1 }, byReason: { [ndr.reason_code]: 5 }, byLanguage: { en: 5 },
       optedOut: 0, handedOff: 0, noReply: 0, awaitingReply: 0, repeatedWritesPrevented: 0,

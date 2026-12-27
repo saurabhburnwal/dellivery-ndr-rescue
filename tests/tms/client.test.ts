@@ -206,6 +206,22 @@ describe("TMS writes", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
+  it.each(["POST", "GET"])("honors an opt-out on a mismatched %s without confirming the action", async method => {
+    const { client, fetchImpl, sleep } = setup();
+    if (method === "GET") fetchImpl.mockResolvedValueOnce(Response.json({ ...scheduled.body, next_attempt: null }));
+    fetchImpl.mockResolvedValueOnce(Response.json({ ...afterWrites.body, awb }));
+    await expect(client.write(awb, action, key)).rejects.toMatchObject({ code: "OPTED_OUT", retryable: false });
+    expect(fetchImpl).toHaveBeenCalledTimes(method === "POST" ? 1 : 2);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it("ignores opt-out evidence for another AWB on both POST and GET", async () => {
+    const { client, fetchImpl } = setup();
+    fetchImpl.mockImplementation(async () => Response.json({ ...afterWrites.body, awb: "OTHER" }));
+    expect(await client.write(awb, action, key)).toEqual({ status: "unknown" });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it("registers a webhook without repeating a successful empty response", async () => {
     const { client, fetchImpl } = setup();
     fetchImpl.mockResolvedValueOnce(new Response(null, { status: 204 }));

@@ -380,9 +380,9 @@ async function readMetrics(db: Database) {
     inArray(conversations.outcome, ["reattempt", "address_update", "prepaid"]));
   const hasReply = isNotNull(conversations.lastCustomerAt);
   const bySource = {
-    feed: { contacted: 0, replied: 0, resolved: 0 },
-    demo: { contacted: 0, replied: 0, resolved: 0 },
-    eval: { contacted: 0, replied: 0, resolved: 0 },
+    feed: { contacted: 0, replied: 0, resolved: 0, rescuedReplies: 0 },
+    demo: { contacted: 0, replied: 0, resolved: 0, rescuedReplies: 0 },
+    eval: { contacted: 0, replied: 0, resolved: 0, rescuedReplies: 0 },
   };
   const groups = await db.select({
     status: conversations.status, reason: conversations.reasonCode, lang: conversations.lang,
@@ -393,6 +393,7 @@ async function readMetrics(db: Database) {
     count: sql<number>`count(*)::int`,
     replied: sql<number>`count(*) filter (where ${hasReply})::int`,
     resolved: sql<number>`count(*) filter (where ${rescued})::int`,
+    rescuedReplies: sql<number>`count(*) filter (where ${rescued} and ${hasReply})::int`,
   }).from(conversations).groupBy(conversations.status, conversations.reasonCode, conversations.lang, sql`source`);
   const byStatus: Record<string, number> = {};
   const byReason: Record<string, number> = {};
@@ -400,6 +401,7 @@ async function readMetrics(db: Database) {
   let contacted = 0;
   let replied = 0;
   let resolved = 0;
+  let rescuedReplies = 0;
   for (const group of groups) {
     const { status, reason, lang, count, source } = group;
     byLanguage[lang] = (byLanguage[lang] ?? 0) + count;
@@ -408,12 +410,13 @@ async function readMetrics(db: Database) {
     bySource[source].contacted += count;
     bySource[source].replied += group.replied;
     bySource[source].resolved += group.resolved;
+    bySource[source].rescuedReplies += group.rescuedReplies;
     contacted += count;
     replied += group.replied;
     resolved += group.resolved;
+    rescuedReplies += group.rescuedReplies;
   }
   const [times] = await db.select({
-    rescuedReplies: sql<number>`count(*) filter (where ${rescued} and ${hasReply})::int`,
     optedOut: sql<number>`count(*) filter (where ${conversations.optedOut})::int`,
     median: sql<number>`coalesce(percentile_cont(0.5) within group (
       order by extract(epoch from (${conversations.resolvedAt} - ${conversations.firstContactAt})) / 60
@@ -425,7 +428,7 @@ async function readMetrics(db: Database) {
   }).from(tmsWrites);
   return {
     contacted, replied, resolved, rescuedPct: contacted ? 100 * resolved / contacted : 0,
-    rescuedOfRepliedPct: replied ? 100 * times.rescuedReplies / replied : 0, bySource,
+    rescuedReplies, rescuedOfRepliedPct: replied ? 100 * rescuedReplies / replied : 0, bySource,
     medianMinutesToResolve: times.median, costPerRescueInr: resolved ? cost.total / resolved : null,
     byStatus, byReason, byLanguage, optedOut: times.optedOut,
     handedOff: byStatus.handed_off ?? 0,
