@@ -20,10 +20,9 @@ The pilot tests whether asking earlier for a slot, address correction or prepaid
 
 ## In scope
 
-- Webhooks, open NDR polling, the demo page and the judge API can start chats.
 - The agent uses English, Hinglish, Hindi, Tamil and Kannada. It reads back proposed changes and waits for consent. An unclear return goes to the desk after one repeat.
 - Slots cover today through three days ahead, excluding Sundays. An address needs a house number, a landmark and a pincode the TMS serves.
-- Outside evaluation, an unanswered opening can trigger one reminder and a browser ring. A chat that goes quiet after a reply can receive a reminder without a call. STOP blocks outreach.
+- An unanswered chat gets one reminder and one browser call. STOP ends all contact.
 - Desk agents can filter, take over, reply and close a chat. [Feature checks](../README.md#feature-status) describe the evidence.
 
 ## Exclusions
@@ -32,7 +31,7 @@ The pilot tests whether asking earlier for a slot, address correction or prepaid
 - SMS or WhatsApp delivery of the link. The demo shares a link and QR code.
 - Calls to customer phone numbers. Twilio can dial only one demo number.
 - Payment collection, refunds, discounts and free delivery promises.
-- Manual shipment changes in the console. Operators resolve booking disputes in the TMS. Closing a chat leaves the shipment unchanged.
+- Manual shipment changes in the console. Operators make those in the TMS.
 
 ## Success in four weeks
 
@@ -53,13 +52,12 @@ The demo has no real customers or final delivery results. The 18% first-attempt 
 | --- | --- |
 | Contacted | Chats opened, even if the customer never saw the message |
 | Replied | Chats with at least one customer message |
-| Handed off | Chats currently marked `handed_off` for desk attention |
-| No reply | Chats marked `no_reply` after follow-up, including those that went quiet mid-chat |
+| Handed off, No reply | Chats waiting for the desk, and chats that went quiet |
 | Rescued | Confirmed new slot, address correction or prepaid switch, as a share of contacted and of replied |
 | Median time to resolve | First contact to confirmed rescue |
 | Cost per rescue | Estimated model and server speech costs divided by rescues, excluding Twilio |
 
-Live feed, demo and judge API each show contacted, replied and rescued counts. The sandbox creates chats without sending links, so many remain unanswered.
+The sandbox creates chats without sending links, so many remain unanswered.
 
 ## Risks and open questions
 
@@ -67,5 +65,7 @@ Live feed, demo and judge API each show contacted, replied and rescued counts. T
 | --- | --- | --- |
 | Duplicate booking | Retries reuse one key per change | What request rate can the pilot use? |
 | Misunderstood request | Consent checks use the customer's words | Can the desk share more real chats, including Kannada? |
-| Personal data exposure | Recognised addresses stay out of live model prompts and server speech. Missed details can reach models. Voice providers may receive greetings and customer audio | Which providers may process personal data, and for how long? |
+| Personal data exposure | Recognised details are hidden from models. Missed ones and customer audio can reach providers | Which providers may process personal data, and for how long? |
+| Lost webhooks, TMS errors and rate limits | Polling every 15 minutes finds missed NDRs. A large backlog can take longer than 30 minutes | How many NDRs arrive in the busiest hour? |
+| Unauthorised promises or disputed returns | Agent replies are fixed text. Desk replies that promise money are blocked when recognised. A return needs a clear yes | Who approves refunds and settles disputes? |
 | Unwanted contact | Scheduled reminders and calls run only from 09:00 to 21:00 IST, but page activity can trigger them at any hour | Who sends the links and what quiet hours apply? |

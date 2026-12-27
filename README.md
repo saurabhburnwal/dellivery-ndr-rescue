@@ -15,7 +15,7 @@ The app opens a web chat for a non-delivery report (NDR) after a failed cash-on-
 ## Operator console
 
 - **Conversations** opens the priority queue. Search by waybill (AWB), brand or name. Use the filter button for a delivery issue, language, brand or status. Use **Previous** and **Next** to page through all matches. Each chat keeps its own draft while you stay in the queue.
-- On smaller screens, switch between **Chat** and **Shipment & timeline**. The open chat combines local events across attempts with shipment history from the TMS. If the shipment read fails, use **Retry**. A later successful write in this chat clears its warning.
+- On smaller screens, switch between **Chat** and **Shipment & timeline**. The open chat combines local events across attempts with shipment history from the TMS. If the shipment read fails, use **Try now**. A later successful write in this chat clears its warning.
 - **Metrics** starts with the rescue rate among customers who replied, the median time to resolve, cost per rescue and repeated writes prevented. Below that are the number contacted, how many have yet to answer and all rescues as a share of those contacted. **Handed off** and **No reply** are separate. **By source** compares live feed, demo and judge API chats.
 - **Conversations by language** shows each language’s share of all conversations. Select a language under **Delivery issues** to see percentages within that language. Select a row to open the matching queue.
 - **Brands** lists brands found in shipments and saved settings. Select a brand to edit its tone, actions and languages. The default language applies when a customer has no language preference. Changes take effect after saving.
@@ -32,7 +32,7 @@ npm ci
 cp -n .env.example .env
 ```
 
-Edit `.env` before migrating. The template suggests `.env.local`. Use `.env` here because `drizzle.config.ts` and the scripts load it by default through `dotenv/config`. Keep any overrides consistent.
+Edit `.env` before migrating. Use `.env` rather than `.env.local` because `drizzle.config.ts` and the scripts load it by default through `dotenv/config`. Keep any overrides consistent.
 
 - Set `DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/ndr_rescue`.
 - Set `SESSION_SECRET` to a private, stable random value. Supply a sandbox `TMS_API_KEY` for the demo and keep the example `TMS_BASE_URL` and `OPS_USERS`.
