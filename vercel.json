@@ -1,5 +1,15 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "regions": ["sin1"]
+  "regions": [
+    "sin1"
+  ],
+  "schedules": {
+    "follow-up": {
+      "schedule": "*/15 9-20 * * *",
+      "timezone": "Asia/Kolkata",
+      "path": "/api/cron/tick",
+      "requestMethod": "GET"
+    }
+  }
 }
