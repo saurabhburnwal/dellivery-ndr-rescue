@@ -317,7 +317,10 @@ function clockSlot(text: string, match: RegExpExecArray) {
   // Explicit "subah 7 baje" takes precedence over the usual 7 pm delivery hour.
   const lead = text.slice(0, match.index).split(/[,;.!?।]|\b(?:but|instead|lekin)\b|लेकिन|ஆனால்|ಆದರೆ/iu).at(-1) ?? "";
   const early = morning.test(lead) && !evening.test(lead) && !afternoon.test(lead);
-  let hour24 = early ? Number(hour) : deliveryHour(Number(hour));
+  // "Shaam 9 baje" and "9 baje shaam ko" both mean nine at night.
+  const around = lead + " " + (after.split(/[,;.!?।]/)[0] ?? "");
+  const late = evening.test(around) && !morning.test(around) && !afternoon.test(around) && Number(hour) < 12;
+  let hour24 = early ? Number(hour) : late ? Number(hour) + 12 : deliveryHour(Number(hour));
   if (ampm) hour24 = to24HourAmPm(+hour, ampm.toLowerCase() === "p");
   else if (minute && hour.length === 2) hour24 = Number(hour);
   // Moving one minute handles "after 4 pm" and "before 12" at the slot boundaries.

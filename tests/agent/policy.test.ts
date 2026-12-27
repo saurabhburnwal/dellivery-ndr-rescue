@@ -146,3 +146,11 @@ it("rejects a slot that has already ended today", async () => {
   expect(slotHasPassed("2026-12-28", "evening", sixPm)).toBe(false);
   expect(slotHasPassed("2026-12-29", "morning", sixPm)).toBe(false);
 });
+
+it.each([
+  ["kal shaam 9 baje", "evening"], ["9 baje shaam ko", "evening"], ["कल शाम 9 बजे", "evening"], ["tomorrow evening at 7", "evening"],
+  ["kal subah 9 baje", "morning"], ["tomorrow at 9", "morning"], ["kal 9 baje", "morning"], ["evening nahi, subah 9 baje", "morning"],
+])("reads the part of the day before the clock hour — %s", async (text, slot) => {
+  const { parseTimeSlot } = await import("@/lib/agent/policy");
+  expect(parseTimeSlot(text)).toBe(slot);
+});

@@ -335,6 +335,9 @@ function instructs(action: Change, text: string) {
   }
 }
 
+const informationWords = phrases("date", "time", "slot", "details", "number", "status", "message", "msg", "confirmation", "receipt",
+  "samay", "tareekh", "तारीख", "समय", "नंबर", "मैसेज", "தேதி", "நேரம்", "நம்பர்", "மெசேஜ்", "ದಿನಾಂಕ", "ಸಮಯ", "ನಂಬರ್", "ಮೆಸೇಜ್");
+
 // Only instructions for this proposal get a small allowance for incidental
 // words. A plain yes still has to account for every word.
 function consentPattern(action: Change, verbs: string[], commands: string[]) {
@@ -349,6 +352,9 @@ function consentPattern(action: Change, verbs: string[], commands: string[]) {
       return "";
     });
     const rest = remainder.trim();
+    // "Text me the date" asks for information. It does not book the delivery.
+    if (action === "reattempt" && (/\b(?:text|share|forward|issue|generate)\b|शेयर|ஷேர்|ಶೇರ್/u.test(text)
+        || (!agreed && sendVerb.test(text) && informationWords.test(text) && !parcel.test(text)))) return false;
     // "Yes, send the order" asks for delivery, not for a return.
     if (action === "rto" && sendVerb.test(text) && !returnVerb.test(text) && !/\bback\b/.test(text)
         && (parcel.test(text) || /order|ऑर्डर|ஆர்டர|ಆರ್ಡರ್|\bsend it\b/u.test(text))) return false;
