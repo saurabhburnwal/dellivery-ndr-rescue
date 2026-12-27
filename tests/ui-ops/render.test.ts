@@ -8,21 +8,38 @@ import { useReplyDraft } from "@/components/ops/drafts";
 import { Thread } from "@/components/ops/Thread";
 
 let total = 1;
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
+let query = "";
+const metrics = {
+  contacted: 20, replied: 10, resolved: 8, rescuedPct: 40, rescuedOfRepliedPct: 80,
+  medianMinutesToResolve: 1, costPerRescueInr: 0.5,
+  bySource: {
+    feed: { contacted: 12, replied: 3, resolved: 2 },
+    demo: { contacted: 5, replied: 4, resolved: 3 },
+    eval: { contacted: 3, replied: 3, resolved: 3 },
+  },
+  byReason: {}, byStatus: {}, byLanguage: { ta: 13, hi: 7 },
+  optedOut: 2, handedOff: 4, awaitingReply: 6, repeatedWritesPrevented: 3,
+};
+let noReplies = false;
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(query) }));
 vi.mock("@/components/ops/api", () => ({
   useResource(path: string) {
-    if (path === "/api/ops/metrics") return { data: {
-      contacted: 20, resolved: 8, rescuedPct: 40, medianMinutesToResolve: 1, costPerRescueInr: 0.5,
-      byReason: {}, byStatus: {}, byLanguage: { ta: 13, hi: 7 },
-      optedOut: 2, handedOff: 4, awaitingReply: 6, repeatedWritesPrevented: 3,
-    } };
-    if (path === "/api/ops/conversations") {
-      const conversations = Array.from({ length: Math.min(total, 100) }, (_, i) => ({
-        id: String(i), awb: "ORDER-42", customerName: "Private Name", brand: "Store", lang: "hi",
+    if (path === "/api/ops/metrics") {
+      const empty = { contacted: 0, replied: 0, resolved: 0 };
+      return { data: noReplies ? {
+        ...metrics, replied: 0, resolved: 0, rescuedPct: 0, rescuedOfRepliedPct: 0, costPerRescueInr: null,
+        bySource: { feed: { ...empty, contacted: 20 }, demo: empty, eval: empty },
+      } : metrics };
+    }
+    if (path.startsWith("/api/ops/conversations")) {
+      const page = Number(new URL(path, "https://example.test").searchParams.get("page") ?? 1);
+      const offset = (page - 1) * 100;
+      const conversations = Array.from({ length: Math.min(total - offset, 100) }, (_, i) => ({
+        id: String(offset + i), awb: "ORDER-42", customerName: "Private Name", brand: "Store", lang: "hi",
         reasonCode: "COD_NOT_READY", status: "active", createdAt: "2026-12-27T10:00:00Z",
         lastMessage: { role: "customer", text: "कल सुबह", createdAt: "2026-12-27T10:05:00Z" },
       }));
-      return { data: { total, conversations } };
+      return { data: { total, page, pageSize: 100, conversations } };
     }
     return {};
   },
@@ -38,15 +55,58 @@ it("shows the latest message and its time in place of the customer's name", () =
   expect(thread).toMatch(/role="log"[^>]*aria-label="Chat messages"[^>]*tabindex="0"/i);
 });
 
-it("shows the matching count only when the queue is truncated", () => {
+it("shows the matching range and page limits only for a multi-page queue", () => {
   const render = () => renderToStaticMarkup(createElement(MetricsProvider, null, createElement(Workspace)));
   try {
     total = 100;
-    expect(render()).not.toContain("Showing ");
+    const single = render();
+    expect(single).not.toContain("Conversation pages");
+    expect(single).not.toContain("1–100 of 100");
+    expect(single).not.toContain("Showing ");
     total = 268;
-    expect(render()).toContain("Showing 100 of 268");
+    const first = render();
+    expect(first).toContain("1–100 of 268");
+    expect(first).toMatch(/<button[^>]*disabled=""[^>]*>Previous/);
+    expect(first).not.toMatch(/<button[^>]*disabled=""[^>]*>Next/);
+    query = "page=2";
+    const middle = render();
+    expect(middle).toContain("101–200 of 268");
+    expect(middle).not.toMatch(/<button[^>]*disabled=""[^>]*>(Previous|Next)/);
+    query = "page=3";
+    const last = render();
+    expect(last).toContain("201–268 of 268");
+    expect(last).not.toMatch(/<button[^>]*disabled=""[^>]*>Previous/);
+    expect(last).toMatch(/<button[^>]*disabled=""[^>]*>Next/);
+    query = "page=4";
+    expect(render()).toContain("Go to first page");
   } finally {
     total = 1;
+    query = "";
+  }
+});
+
+function metricsText() {
+  return renderToStaticMarkup(createElement(MetricsProvider, null, createElement(MetricsPage)))
+    .replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+}
+
+it("distinguishes the two rescue rates and shows the source breakdown", () => {
+  const text = metricsText();
+  expect(text).toContain("Rescued, of customers who replied 80% 8 of 10 who replied Median time to resolve 1 min Cost per rescue ₹0.50 Repeated writes prevented 3");
+  expect(text).toContain("20 contacted · 10 not answered yet · 8 rescued, 40% of contacted");
+  expect(text).toContain("Live feed 12 3 2 66.7% Demo 5 4 3 75% Judge API 3 3 3 100%");
+  expect(text).toContain("does not send the link by SMS or WhatsApp");
+});
+
+it("shows no rescue rate for a zero reply count, including empty sources", () => {
+  noReplies = true;
+  try {
+    const text = metricsText();
+    expect(text).toContain("Rescued, of customers who replied — No replies yet");
+    expect(text).toContain("Live feed 20 0 0 — Demo 0 0 0 — Judge API 0 0 0 —");
+    expect(text).not.toMatch(/NaN|Infinity/);
+  } finally {
+    noReplies = false;
   }
 });
 
@@ -71,9 +131,8 @@ it("keeps a separate draft for each conversation and clears only the sent one", 
 });
 
 it("renders language and follow-up totals directly from the metrics response", () => {
-  const html = renderToStaticMarkup(createElement(MetricsProvider, null, createElement(MetricsPage)));
-  const text = html.replace(/<[^>]+>/g, " ");
+  const text = metricsText();
   for (const pair of ["Tamil 13", "Hindi 7", "Opted out 2", "Handed off 4", "Awaiting reply 6", "Repeated writes prevented 3"]) {
-    expect(text.replace(/\s+/g, " ")).toContain(pair);
+    expect(text).toContain(pair);
   }
 });

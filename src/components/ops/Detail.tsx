@@ -5,7 +5,7 @@ import { useState } from "react";
 import { send, useAction, useResource } from "./api";
 import { CallDialog } from "./CallActions";
 import { ChatDialog } from "./ChatCode";
-import { type ConversationDetail, conversationUrl, maskPhone, time } from "./data";
+import { type ConversationDetail, conversationUrl, maskPhone, type ShipmentHistory, time } from "./data";
 import type { ReplyDraft } from "./drafts";
 import { describeEvent, writeProblem } from "./events";
 import { Thread } from "./Thread";
@@ -69,14 +69,19 @@ function Conversation({ data, refresh, stale, draft }: {
   data: ConversationDetail; refresh: () => Promise<void> | undefined; stale: boolean; draft: ReplyDraft;
 }) {
   const { conversation, messages, timeline } = data;
-  const { id, humanTakeover: taken, status } = conversation;
+  const { id, humanTakeover: taken, status, outcome } = conversation;
   const [history, setHistory] = useState(false);
   const action = useAction();
-  const optedOut = status === "opted_out";
+  const optedOut = conversation.optedOut || status === "opted_out";
   const disabled = !!action.pending || stale || optedOut;
   const newestFirst = [...timeline].reverse();
   const since = newestFirst.find(e => e.type === "takeover_on");
   const failure = newestFirst.find(e => writeProblem(e.type));
+  // Chat polls replace the timeline array. Only a changed result should read the TMS again.
+  const lastWrite = newestFirst.find(e => e.type === "tms_write_ok" || writeProblem(e.type));
+  const revision = [status, outcome, lastWrite?.id].join("/");
+  const shipment = useResource<ShipmentHistory>(conversationUrl(id) + "/shipment", 0, revision);
+  const eventCount = timeline.length + (shipment.data?.timeline.length ?? 0);
   function toggle() {
     action.run("takeover", async () => {
       await send(conversationUrl(id) + "/takeover", { on: !taken });
@@ -98,7 +103,12 @@ function Conversation({ data, refresh, stale, draft }: {
         </div>
       </header>
       <Feedback error={action.error} />
-      {taken && (
+      {optedOut && (
+        <p role="status" className="border-b border-line bg-surface-low px-3 py-2 text-[13px] font-medium xl:px-6">
+          Customer opted out. Messages and calls are disabled.
+        </p>
+      )}
+      {taken && !optedOut && (
         <div role="status" className="flex flex-wrap items-center justify-between gap-1 border-b border-accent/40 bg-warning-soft px-3 py-2 text-[13px]/[18px] font-medium text-on-warning-soft xl:px-6">
           <span className="flex items-center gap-2"><CirclePause size={17} aria-hidden />You are replying, bot paused</span>
           {since && <span className="hidden text-xs font-semibold lg:inline">Manual mode active since {time(since.createdAt)} IST</span>}
@@ -112,17 +122,17 @@ function Conversation({ data, refresh, stale, draft }: {
       )}
       <div className="flex border-b border-line bg-card text-[13px] font-medium xl:hidden">
         <button aria-pressed={!history} onClick={() => setHistory(false)}
-          className="flex-1 p-2 aria-pressed:bg-surface-low aria-pressed:text-on-primary-soft">Chat</button>
+          className="min-h-11 flex-1 p-2 aria-pressed:bg-surface-low aria-pressed:text-on-primary-soft">Chat</button>
         <button aria-pressed={history} onClick={() => setHistory(true)}
-          className="flex-1 p-2 aria-pressed:bg-surface-low aria-pressed:text-on-primary-soft">Timeline ({timeline.length})</button>
+          className="min-h-11 flex-1 p-2 aria-pressed:bg-surface-low aria-pressed:text-on-primary-soft">Timeline ({eventCount})</button>
       </div>
       <div className="flex min-h-0 flex-1">
         <div className={`min-w-0 flex-1 flex-col xl:flex ${history ? "hidden" : "flex"}`}>
           <Thread messages={messages} phone={conversation.ndr.customer.phone} />
           <Reply id={id} draft={draft} enabled={taken && !disabled} optedOut={optedOut} refresh={refresh} />
         </div>
-        <div className={`w-full xl:block xl:w-[270px] ${history ? "" : "hidden"}`}>
-          <Timeline events={timeline} />
+        <div className={`min-w-0 w-full xl:block xl:w-[270px] ${history ? "" : "hidden"}`}>
+          <Timeline events={timeline} shipment={shipment} phone={conversation.ndr.customer.phone} />
         </div>
       </div>
     </>

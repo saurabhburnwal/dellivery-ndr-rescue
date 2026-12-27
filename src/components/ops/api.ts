@@ -56,7 +56,7 @@ export function errorMessage(error: unknown) {
 
 type Result<T> = { path: string; data?: T; error?: string };
 
-export function useResource<T>(path: string | null, interval = 0) {
+export function useResource<T>(path: string | null, interval = 0, revision?: string) {
   const [result, setResult] = useState<Result<T>>();
   const reload = useRef<(() => Promise<void>) | null>(null);
 
@@ -64,6 +64,8 @@ export function useResource<T>(path: string | null, interval = 0) {
     if (!path) return;
     let pending: AbortController | null = null;
     async function load(url: string) {
+      // One-off reads should show loading again on a new revision or retry.
+      if (!interval) setResult(undefined);
       // A manual refresh after a write supersedes any earlier poll.
       pending?.abort();
       pending = new AbortController();
@@ -90,7 +92,7 @@ export function useResource<T>(path: string | null, interval = 0) {
       pending?.abort();
       stop?.();
     };
-  }, [path, interval]);
+  }, [path, interval, revision]);
 
   const current = result?.path === path ? result : undefined;
   return { data: current?.data, error: current?.error, refresh: () => reload.current?.() };

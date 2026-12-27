@@ -5,7 +5,10 @@ import type { computeMetrics, getConversationDetail, listConversations } from "@
 // These endpoints return the orchestrator results as JSON, with ISO timestamps.
 type JsonDates<T> = T extends Date ? string : T extends object ? { [K in keyof T]: JsonDates<T[K]> } : T;
 type Detail = Awaited<ReturnType<typeof getConversationDetail>>;
-export type ConversationList = JsonDates<Awaited<ReturnType<typeof listConversations>>>;
+export type ConversationList = JsonDates<Awaited<ReturnType<typeof listConversations>>> & {
+  page: number;
+  pageSize: number;
+};
 export type ConversationRow = ConversationList["conversations"][number];
 export type Message = JsonDates<Detail["messages"][number]>;
 export type ShipmentEvent = JsonDates<Detail["timeline"][number]>;
@@ -14,8 +17,23 @@ export type ConversationDetail = {
   messages: Message[];
   timeline: ShipmentEvent[];
 };
+export type ShipmentHistory = {
+  shipment: {
+    status: string;
+    nextAttempt: { date: string; slot: string } | null;
+    paymentMode: string;
+    optedOut: boolean;
+  };
+  timeline: { event: string; at: string; detail: string }[];
+  attemptNo: number;
+  courierRemark?: string | null;
+};
 export type Counts = Record<string, number>;
-export type Metrics = Awaited<ReturnType<typeof computeMetrics>>;
+export type Metrics = Awaited<ReturnType<typeof computeMetrics>> & {
+  replied: number;
+  rescuedOfRepliedPct: number;
+  bySource: Record<"feed" | "demo" | "eval", { contacted: number; replied: number; resolved: number }>;
+};
 
 export const statuses: Record<ConversationStatus, string> = {
   active: "Active", awaiting_confirmation: "Awaiting confirmation", resolved: "Resolved",

@@ -3,7 +3,7 @@ import {
   PackageOpen, PhoneCall, PhoneOff, RefreshCw, Repeat2, RotateCcw, Send, Sparkles, Undo2,
   type LucideIcon,
 } from "lucide-react";
-import { label } from "./data";
+import { label, type ShipmentEvent, type ShipmentHistory } from "./data";
 
 function event(icon: LucideIcon, title: string, detail: string, color = "bg-surface text-ink-muted") {
   return { icon, title, detail, color };
@@ -16,6 +16,28 @@ const green = "bg-success-soft text-success";
 
 export function writeProblem(type: string) {
   return type === "tms_write_failed" || type === "tms_write_unknown";
+}
+
+export function shipmentLabel(value: string) {
+  switch (value.toUpperCase()) {
+    case "NDR": return "Delivery failed";
+    case "RTO_CONFIRMED": return "Return to sender confirmed";
+    case "REATTEMPT_SCHEDULED": return "Delivery rescheduled";
+    case "COD": return "Cash on delivery";
+    case "PREPAID_PENDING": return "Online payment pending";
+    default: return label(value);
+  }
+}
+
+export function mergeEvents(events: ShipmentEvent[], timeline: ShipmentHistory["timeline"] = []) {
+  const local = events.map(({ id, type, data, createdAt }) => ({
+    id, createdAt, tms: false, problem: writeProblem(type), ...describeEvent(type, data),
+  }));
+  const remote = timeline.map(({ event: name, at, detail }, index) => ({
+    id: "tms-" + index, createdAt: at, tms: true, problem: false,
+    ...event(PackageOpen, shipmentLabel(name), /^[A-Z]+(_[A-Z]+)+$/.test(detail) ? label(detail) : detail, primary),
+  }));
+  return [...local, ...remote].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
 }
 
 export function describeEvent(type: string, data: Record<string, unknown>) {
