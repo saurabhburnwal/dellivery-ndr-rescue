@@ -1,14 +1,15 @@
-import { missingFields } from "./address";
+import { missingFields, reconcileAddress } from "./address";
 import {
   checkExplicitConsent,
-  checkRtoInsistence,
   isCancelWithdrawal,
   isClosedBookingChangeRequest,
   isDeclinePrepaid,
+  isExplicitRefusal,
   isExplicitStop,
 } from "./consent";
-import { detectLanguage, extractKeywords } from "./keywords";
-import { containsMaskedToken, maskPIIWithMap, unmaskHouseSequence } from "./pii";
+import { detectLanguage, extractKeywords, reconcileIntent } from "./keywords";
+import { explicitYes, normalize, openingYes } from "./lexicon";
+import { maskPIIWithMap } from "./pii";
 import {
   formatIstDate,
   getAllowedReattemptDates,
@@ -223,18 +224,6 @@ function scheduleChoice(masked: string, extraction: Extraction, now: Date, state
   return { date: resolved?.date, error: resolved?.reason, slot };
 }
 
-// Ignore placeholders that could not be restored. Corrections replace only
-// the supplied fields; all other checked address data stays in the draft.
-function addressParts(extraction: Extraction, originals: string[]) {
-  const restored = unmaskHouseSequence(extraction, originals);
-  const parts: AgentState["collected"] = {};
-  for (const key of ["line1", "landmark", "city", "pincode"] as const) {
-    const value = key === "line1" || key === "landmark" ? restored[key] : extraction[key];
-    if (value?.trim() && !containsMaskedToken(value)) parts[key] = value.trim();
-  }
-  return parts;
-}
-
 export function openingMessage(
   ndr: NdrContext,
   brand?: BrandConfig,
@@ -308,8 +297,10 @@ export async function agentStep(
   const context = extractionContext(state, ndr, today);
   const model = await deps.extract(masked, context);
   // A model alone cannot opt a customer out.
-  let extracted: Extraction = model.intent === "stop" ? extractKeywords(masked, context) : model;
-  const lang = VALID_LANGS.has(extracted.language) ? extracted.language : state.lang;
+  const fallback = extractKeywords(masked, context, false);
+  const proposal = model.intent === "stop" ? extractKeywords(masked, context) : model;
+  let extracted = reconcileIntent(proposal, fallback, masked);
+  const lang = VALID_LANGS.has(proposal.language) ? proposal.language : state.lang;
   const dates = getAllowedReattemptDates(now);
   const pending = state.phase.startsWith("confirm_") ? state.pending : undefined;
   const base: AgentState = {
@@ -360,22 +351,40 @@ export async function agentStep(
     return reply(state.phase, message, { pending: action, blockedConfirmations: count });
   }
 
-  const withdrawing = isCancelWithdrawal(customerText) || isDeclinePrepaid(customerText);
-  if (pending && extracted.intent === "confirm_yes" && !withdrawing) {
-    const details = { ...extracted, ...addressParts(extracted, houseOriginals) };
+  // Extract the request independently of any yes. Use the same cleaned fields
+  // for both the consent comparison and the next read-back.
+  const incoming = reconcileAddress(proposal, fallback, masked, houseOriginals);
+  const hasAddress = Object.keys(incoming).length > 0;
+  const withdrawing = isCancelWithdrawal(customerText, state.phase) || isDeclinePrepaid(customerText);
+  // Use the customer's words even when the model mistakes a withdrawal
+  // for an interruption or an agreement with the return.
+  if (pending?.type === "rto" && withdrawing) extracted = fallback;
+  const text = normalize(customerText);
+  const leadingYes = openingYes.test(text);
+  const restatement = (pending?.type === "reattempt" && proposal.intent === "provide_slot")
+    || (pending?.type === "address" && proposal.intent === "provide_address")
+    || (pending?.type === "payment_mode" && proposal.intent === "want_prepaid")
+    || (pending?.type === "rto" && (isExplicitRefusal(customerText)
+      || (["refuse", "not_ordered"].includes(extracted.intent) && explicitYes.test(text))));
+  const interruption = ["abuse", "refund_or_discount", "off_topic", "question"].includes(extracted.intent);
+  if (pending && !withdrawing && !interruption && (proposal.intent === "confirm_yes" || leadingYes || restatement)) {
+    const { date, weekday, dayOffset, slot } = proposal;
+    const details = { date, weekday, dayOffset, slot, ...incoming };
     const consent = checkExplicitConsent(customerText, pending, now, details);
     if (consent.allowed) return commit(pending);
 
-    const fallback = extractKeywords(masked, context, false);
     if (fallback.intent === "unclear" || fallback.intent === "question") {
       // The model may have understood a correction in words unknown to the fallback.
-      if (details.line1 || details.landmark || details.pincode || details.city) {
+      if (hasAddress) {
         extracted = { ...model, intent: "provide_address" };
       } else if (hasSchedule(details)) {
         extracted = { ...model, intent: "provide_slot" };
       } else {
         return repeat(pending);
       }
+    } else if (fallback.intent === "provide_slot") {
+      // scheduleChoice prefers local mentions and retains any model-only field.
+      extracted = { ...extracted, intent: "provide_slot" };
     } else {
       extracted = fallback;
     }
@@ -396,9 +405,6 @@ export async function agentStep(
     if (!hasSchedule(schedule)) return askForSlot();
     extracted = { intent: "provide_slot", language: lang, ...schedule };
   }
-
-  if (pending?.type === "rto" && ["refuse", "not_ordered", "confirm_no"].includes(extracted.intent)
-      && checkRtoInsistence(customerText)) return commit(pending);
 
   if (extracted.intent === "confirm_no" && (pending || state.phase === "offer_prepaid")) {
     if (pending?.type === "address") {
@@ -428,12 +434,14 @@ export async function agentStep(
   if (extracted.intent === "provide_address" ||
       (state.phase === "collect_address" && /\[(?:PHONE|EMAIL)\]/.test(masked))) {
     if (!isActionAllowed("address", deps.brand)) return handoff();
-    const incoming = addressParts(extracted, houseOriginals);
-    if (pending?.type === "address" && Object.keys(incoming).length === 0) {
+    if (pending?.type === "address" && !hasAddress) {
       // An address change without replacement fields cannot reconfirm the old address.
       return reply("collect_address", askAddressMissingText(lang, missingFields({}), tone), { collected: {} });
     }
-    const collected = { ...state.collected, ...incoming };
+    const previous = pending?.type === "address"
+      ? { line1: pending.line1, landmark: pending.landmark, city: pending.city, pincode: pending.pincode }
+      : state.collected;
+    const collected = { ...previous, ...incoming };
     if (incoming.pincode) {
       const pin = incoming.pincode;
       const check = /^\d{6}$/.test(pin) ? await deps.checkPincode(pin) : undefined;

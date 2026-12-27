@@ -28,6 +28,18 @@ function offTopic(text: string, question: boolean) {
   return !/\b(?:parcel|package|order|courier|deliver\w*|slot|payment|pin|stop|near|address|make it)\b|डिलीवरी|पार्सल|டெலிவரி|பார்சல்|ಡೆಲಿವರಿ|ಪಾರ್ಸೆಲ್/iu.test(text);
 }
 
+// Only decisive local evidence overrides the proposed intent. In particular,
+// frustration can accompany a real request, and asking how to pay is still
+// a request for the prepaid offer, never permission to switch immediately.
+export function reconcileIntent(model: Extraction, local: Extraction, masked: string): Extraction {
+  if (local.intent === "abuse" || local.intent === "off_topic" || local.intent === "refund_or_discount") return local;
+  if (local.intent === "want_prepaid") return local;
+  if (local.intent === "provide_address" && (local.line1 || local.landmark || local.pincode || local.city)) return local;
+  if (model.intent === "abuse" && words.complaint.test(words.normalize(masked))
+      && local.intent === "provide_slot") return local;
+  return model;
+}
+
 // Classify the request separately from a possible yes. If a model calls a
 // correction "confirm_yes", the machine can still recover the new request.
 export function extractKeywords(
@@ -47,7 +59,7 @@ export function extractKeywords(
 
   const schedule = { ...parseDayWord(raw), slot: parseTimeSlot(raw) };
   const scheduled = hasSchedule(schedule);
-  if (isCancelWithdrawal(raw) || isDeclinePrepaid(raw)) {
+  if (isCancelWithdrawal(raw, ctx.phase) || isDeclinePrepaid(raw)) {
     return scheduled ? result("provide_slot", schedule) : result("confirm_no");
   }
   if (words.notOrdered.test(text)) return result("not_ordered");
@@ -71,7 +83,9 @@ export function extractKeywords(
   if (ctx.phase.startsWith("confirm_") && yes && !no) {
     // This is only a candidate. The guard checks the actual plan and the raw
     // text before the state machine may emit any action.
-    return result("confirm_yes", { ...schedule, ...address });
+    // The guard checks all raw time mentions outside a repeated address.
+    // Do not add a second interpretation of words inside the address as dates.
+    return result("confirm_yes", ctx.phase === "confirm_address" && addressDetail ? address : { ...schedule, ...address });
   }
   if (addressDetail || words.addressChange.test(text)) return result("provide_address", address);
   if (payment) return result("want_prepaid");
