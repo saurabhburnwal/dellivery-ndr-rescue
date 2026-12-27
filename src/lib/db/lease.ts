@@ -11,6 +11,7 @@ export class ConversationBusyError extends Error {
   }
 }
 export class TakeoverRequiredError extends Error {}
+export class PromiseError extends Error {}
 
 export function ownsLease(row: Conversation) {
   return and(eq(conversations.id, row.id), eq(conversations.lockToken, row.lockToken!),

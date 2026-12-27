@@ -220,6 +220,30 @@ describe("later delivery attempts", () => {
     });
   });
 
+  it("STOP covers the customer's other shipments from the feed, but not sandbox chats that share a number", async () => {
+    tmsApiKey = "default-key";
+    const chat = async (id: string, channel: "web" | "eval", phone = ndr.customer.phone, name = ndr.customer.name) => {
+      const event = { ...ndr, awb: id, ndr_id: "NDR-" + id, customer: { ...ndr.customer, phone, name } };
+      fetchMock.mockResolvedValueOnce(Response.json({ data: [event], next_page: null }));
+      return startConversation({ awb: id, tmsApiKey, channel });
+    };
+    const first = await chat(awb, "web");
+    const second = await chat("AWB-second", "web");
+    const others = [
+      await chat("AWB-eval", "eval"), await chat("AWB-demo", "web", ndr.customer.phone, "Demo Customer"),
+      await chat("AWB-neighbour", "web", "9000000001"),
+    ];
+    const real = await vi.importActual<typeof import("@/lib/agent")>("@/lib/agent");
+    vi.mocked(agentStep).mockImplementation(real.agentStep);
+    fetchMock.mockResolvedValueOnce(Response.json({ ...scheduled.body, awb, opted_out: true }));
+    await send(first.conversationId, "STOP");
+    const state = async (id: string) => (await getConversationDetail(id)).conversation.optedOut;
+    expect(await state(second.conversationId)).toBe(true);
+    expect(await Promise.all(others.map(other => state(other.conversationId)))).toEqual([false, false, false]);
+    await expect(chat("AWB-third", "web")).rejects.toThrow("not found");
+    expect((await chat("AWB-new-eval", "eval")).messages).toHaveLength(1);
+  });
+
   it.each(["poll", "webhook", "eval"])("starts a new chat only once from %s after a booking", async source => {
     tmsApiKey = "default-key";
     const first = await start();

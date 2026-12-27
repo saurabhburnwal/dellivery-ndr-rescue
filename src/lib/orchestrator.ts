@@ -3,6 +3,7 @@ import { nanoid } from "nanoid";
 import {
   openingMessage, type BrandConfig, type Lang, type ReasonCode, type Slot,
 } from "./agent";
+import { promisesMoney } from "./agent/consent";
 import { contactFilter } from "./chat-view";
 import { conversationIdFor, decrypt, encrypt } from "./crypto";
 import { getDb, type Database } from "./db";
@@ -12,14 +13,14 @@ import {
 } from "./db/schema";
 import { getEnv, requireEnv } from "./env";
 import { appendTimeline, listTimeline } from "./timeline";
-import { NotFoundError, TakeoverRequiredError } from "./db/lease";
+import { NotFoundError, PromiseError, TakeoverRequiredError } from "./db/lease";
 import { canCloseChat, statusFor, transition } from "./db/lifecycle";
 import { checkBackgroundKeys, withBackgroundTms, type Priority } from "./tms/bucket";
 import { requestDeadline, TmsClient, TmsDeferred, TmsError, tmsKeyHash } from "./tms/client";
 import { reconcileWrites } from "./tms/journal";
 import { browserCall, closeOpenCall, expired, incoming, runCalls } from "./voice/calls";
 import type { NdrEvent } from "./tms/types";
-import { attemptsFor, blocksNewAttempt, canStart } from "./orchestrator/attempts";
+import { attemptsFor, blocksNewAttempt, canStart, customerOptedOut, demoCustomer } from "./orchestrator/attempts";
 import { brandFor, clientFor, context, eventRef, recordMessages } from "./orchestrator/shared";
 import { handleCustomerMessage, resumeTurns, type ChatOptions } from "./orchestrator/inbox";
 import { runFollowUps, sendReminderIfDue } from "./orchestrator/follow-up";
@@ -53,6 +54,7 @@ async function startFromSnapshot(ndr: NdrEvent, apiKey: string, channel: Channel
   const firstId = conversationIdFor(ndr.awb, apiKey);
   const brand = await brandFor(ndr.brand);
   return getDb().transaction(async tx => {
+    if (await customerOptedOut(tx, ndr, channel, apiKey)) return null;
     // Serialize later attempts on the original row. Recheck after the lock in
     // case a poll and a webhook saw different snapshots at the same time.
     const [first] = await tx.select({ id: conversations.id }).from(conversations)
@@ -360,6 +362,7 @@ export async function closeChat(conversationId: string) {
 }
 
 export async function sendOpsMessage(conversationId: string, text: string) {
+  if (promisesMoney(text)) throw new PromiseError();
   return getDb().transaction(async tx => {
     const [conversation] = await tx.select().from(conversations)
       .where(eq(conversations.id, conversationId)).for("update");
@@ -374,8 +377,6 @@ export function computeMetrics() {
   // Keep status totals, durations and costs on the same snapshot during live turns.
   return getDb().transaction(readMetrics, { isolationLevel: "repeatable read", accessMode: "read only" });
 }
-
-const demoCustomer = "Demo Customer";
 
 async function readMetrics(db: Database) {
   // Use the saved outcome after handoff or STOP. Older rows may only have a status.

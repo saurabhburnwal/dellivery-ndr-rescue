@@ -233,6 +233,15 @@ export function isBargaining(raw: string) {
   return words.bargain.test(raw) || /(?:\d+\s*%|\bknock\b.*\boff\b|\d+\s*(?:rs|rupees)?\s*off\b)/i.test(raw);
 }
 
+/** An operator may refuse, ask or point to support, but may not offer money back or a lower price. */
+export function promisesMoney(raw: string) {
+  return raw.split(/[.!;।\n]+|(?<=\?)|\bbut\b/i).some(clause => {
+    const text = words.normalize(clause);
+    return isBargaining(clause) && !/[?？]/.test(clause) && !words.negation.test(text)
+      && !/\b(?:no|nahi|nahin|illa|illai|unable|support|seller|brand)\b|नहीं|இல்லை|முடியாது|ಇಲ್ಲ|ಆಗಲ್ಲ/u.test(text);
+  });
+}
+
 function withoutRepeatedParts(text: string, parts: string[]) {
   for (const part of parts) {
     text = (" " + text + " ").replace(" " + part + " ", " ").trim();

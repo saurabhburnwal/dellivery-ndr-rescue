@@ -224,3 +224,11 @@ it("reads the proposal back after a takeover instead of booking on the operator'
   await send("yes");
   expect((await detail()).conversation.status).toBe("resolved");
 });
+
+it("refuses an operator reply that promises money", async () => {
+  const { conversationId, detail } = await open();
+  await setTakeover(conversationId, true);
+  await expect(sendOpsMessage(conversationId, "We'll give you 10% off")).rejects.toThrow();
+  expect((await detail()).messages.some(message => message.role === "ops")).toBe(false);
+  expect((await sendOpsMessage(conversationId, "We can't offer a discount")).messages).toHaveLength(1);
+});

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { agentStep, openingMessage, reminderMessage, writeFailedMessage } from "@/lib/agent";
-import { checkExplicitConsent, isCancelWithdrawal, isExplicitStop } from "@/lib/agent/consent";
+import { checkExplicitConsent, isCancelWithdrawal, isExplicitStop, promisesMoney } from "@/lib/agent/consent";
 import { extractKeywords } from "@/lib/agent/keywords";
 import * as templates from "@/lib/agent/templates";
 import type { AgentDeps, Lang, NdrContext, ReasonCode } from "@/lib/agent/types";
@@ -434,3 +434,15 @@ it.each(["yes return it", "ok cancel and return", "haan wapas bhej do", "हा�
   "still accepts a clear return — %s", raw => {
     expect(checkExplicitConsent(raw, { type: "rto", reason: "Customer refused" }).allowed).toBe(true);
   });
+
+describe("operator promises", () => {
+  it.each(["We'll give you 10% off", "You will get a refund", "Free delivery from us today", "Aapko 50 rs off milega",
+    "We can't deliver today but we'll refund you", "आपको छूट मिलेगी", "discount kar denge"])("blocks: %s", text => {
+    expect(promisesMoney(text)).toBe(true);
+  });
+  it.each(["We can't offer a refund", "Sorry, no discount on this order", "Did you ask for a refund?", "Refund nahi milega",
+    "For a refund please contact the seller", "Your rider comes at 6 pm", "Please keep the full COD amount ready", "छूट नहीं मिलेगी",
+  ])("allows: %s", text => {
+    expect(promisesMoney(text)).toBe(false);
+  });
+});
