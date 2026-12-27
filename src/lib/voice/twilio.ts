@@ -1,5 +1,7 @@
+import { createHmac } from "node:crypto";
 import twilio from "twilio";
-import { getEnv } from "../env";
+import { secretMatches } from "../crypto";
+import { getEnv, requireEnv } from "../env";
 import type { Lang } from "@/lib/agent/types";
 import { languageCodes } from "./languages";
 
@@ -8,6 +10,28 @@ export function twimlPath(conversationId: string, turn?: number): string {
   const query = new URLSearchParams({ conversationId });
   if (turn !== undefined) query.set("turn", String(turn));
   return `/api/voice/twilio/${turn === undefined ? "twiml" : "gather"}?${query}`;
+}
+
+const linkFields = ["conversationId", "callId", "turn", "startedAt", "version"];
+
+function linkSignature(url: URL) {
+  const values = linkFields.map(name => url.searchParams.get(name));
+  return createHmac("sha256", requireEnv("SESSION_SECRET"))
+    .update(JSON.stringify(["twilio-callback", url.pathname, ...values])).digest("base64url");
+}
+
+// On a trial account Twilio fetches TwiML through its own interceptor, so the request does not carry
+// a signature for our URL. Each link therefore also carries a signature made with our own secret.
+// The link is absolute, because the interceptor has a different host.
+export function signedLink(path: string, baseUrl: string) {
+  const url = new URL(path, baseUrl);
+  url.searchParams.set("sig", linkSignature(url));
+  return url.href;
+}
+
+export function isSignedLink(url: string) {
+  const link = new URL(url);
+  return secretMatches(link.searchParams.get("sig"), linkSignature(link));
 }
 
 export function twilioConfigured() {
@@ -26,15 +50,12 @@ export async function placeCall({ conversationId, baseUrl, callId }: {
     throw new Error("Twilio and DEMO_CALL_TO must be configured");
   }
   const client = twilio(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN);
-  const url = new URL(twimlPath(conversationId), baseUrl);
-  url.searchParams.set("callId", String(callId));
-  const callback = new URL("/api/voice/twilio/status", baseUrl);
-  callback.search = url.search;
+  const query = new URLSearchParams({ conversationId, callId: String(callId) });
   const call = await client.calls.create({
     to: DEMO_CALL_TO,
     from: TWILIO_FROM_NUMBER,
-    url: url.href,
-    statusCallback: callback.href,
+    url: signedLink(`/api/voice/twilio/twiml?${query}`, baseUrl),
+    statusCallback: signedLink(`/api/voice/twilio/status?${query}`, baseUrl),
   });
   return { sid: call.sid };
 }

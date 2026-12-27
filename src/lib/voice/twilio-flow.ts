@@ -49,6 +49,8 @@ export interface GatherDeps {
   /** Null if speech was disabled while the turn was running. */
   langOf(conversationId: string, resultStatus?: string): Promise<Lang | null>;
   ttsUrl(text: string, lang: Lang): string;
+  /** Makes the next callback absolute and signs it. */
+  link(path: string): string;
 }
 
 export function validTurn(turn: number) {
@@ -67,11 +69,11 @@ export async function handleGather(params: GatherParams, deps: GatherDeps): Prom
   const result = await deps.handle(conversationId, text, "twilio");
   // The customer may have switched languages during this turn.
   const lang = await deps.langOf(conversationId, result.status);
-  return lang ? turnReply(conversationId, turn, result, lang, deps.ttsUrl) : twimlHangup();
+  return lang ? turnReply(conversationId, turn, result, lang, deps) : twimlHangup();
 }
 
 export function turnReply(
-  conversationId: string, turn: number, result: TurnResult, lang: Lang, ttsUrl: GatherDeps["ttsUrl"],
+  conversationId: string, turn: number, result: TurnResult, lang: Lang, { ttsUrl, link }: Pick<GatherDeps, "ttsUrl" | "link">,
 ) {
   const reply = result.messages.map(({ text }) => text.trim()).filter(Boolean).join(" ");
   if (!reply) return twimlHangup();
@@ -81,7 +83,7 @@ export function turnReply(
   if (turn === maxTurns) {
     return twimlHangup(ttsUrl(`${reply} ${goodbye[lang]}`, lang));
   }
-  return twimlSay(lang, ttsUrl(reply, lang), twimlPath(conversationId, turn + 1));
+  return twimlSay(lang, ttsUrl(reply, lang), link(twimlPath(conversationId, turn + 1)));
 }
 
 export function waitForReply(

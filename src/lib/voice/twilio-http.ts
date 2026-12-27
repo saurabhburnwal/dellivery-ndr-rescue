@@ -10,7 +10,9 @@ import { finished, greeting, reserveTwilio, updateTwilio } from "./calls";
 import { encryptedTtsUrl } from "./tts-url";
 import { handleGather, validTurn } from "./twilio-flow";
 import { storedTurn, turnClientId } from "./twilio-turn";
-import { isValidTwilioRequest, placeCall, twilioConfigured, twimlHangup, twimlPath, twimlSay } from "./twilio";
+import {
+  isSignedLink, isValidTwilioRequest, placeCall, signedLink, twilioConfigured, twimlHangup, twimlPath, twimlSay,
+} from "./twilio";
 
 function publicBase(request: Request) {
   return getEnv().PUBLIC_BASE_URL ?? new URL(request.url).origin;
@@ -65,7 +67,7 @@ export async function twilioCallback(request: Request, kind: Callback) {
   const body = kind === "gather" || kind === "wait" ? await before(request.text(), respondBy) : await request.text();
   if (body === undefined) return xml(twimlHangup());
   const fields = Object.fromEntries(new URLSearchParams(body));
-  if (!isValidTwilioRequest(request, publicUrl, fields)) {
+  if (!isValidTwilioRequest(request, publicUrl, fields) && !isSignedLink(publicUrl)) {
     return Response.json({ error: "Invalid Twilio signature" }, { status: 403 });
   }
   const conversationId = url.searchParams.get("conversationId");
@@ -73,6 +75,8 @@ export async function twilioCallback(request: Request, kind: Callback) {
   const sid = fields.CallSid;
   if (!conversationId || !sid) return new Response(null, { status: 400 });
   const ttsUrl = (text: string, lang: Lang) => encryptedTtsUrl(base, { conversationId, lang, text });
+  const link = (path: string) => signedLink(path, base);
+  const speech = { ttsUrl, link };
   const turn = Number(url.searchParams.get("turn") ?? "1");
   if (kind === "wait") {
     const start = Number(url.searchParams.get("startedAt") ?? NaN);
@@ -81,7 +85,7 @@ export async function twilioCallback(request: Request, kind: Callback) {
         start > startedAt || !Number.isSafeInteger(version) || version < 0) return xml(twimlHangup());
     const result = await before(storedTurn({
       conversationId, sid, turn, startedAt: start, takeoverVersion: version,
-    }, "wait", ttsUrl), respondBy);
+    }, "wait", speech), respondBy);
     return xml(result ?? twimlHangup());
   }
 
@@ -106,17 +110,17 @@ export async function twilioCallback(request: Request, kind: Callback) {
   if (kind === "twiml") {
     const opening = await greeting(conversationId);
     const lang = await langOf(conversationId);
-    return xml(lang ? twimlSay(lang, ttsUrl(opening, lang), twimlPath(conversationId, 1)) : twimlHangup());
+    return xml(lang ? twimlSay(lang, ttsUrl(opening, lang), link(twimlPath(conversationId, 1))) : twimlHangup());
   }
   const context = { conversationId, sid, turn, startedAt, takeoverVersion: row.takeoverVersion };
   const gather = async () => {
-    const prior = await storedTurn(context, "gather", ttsUrl);
+    const prior = await storedTurn(context, "gather", speech);
     if (prior) return xml(prior);
     return xml(await handleGather({ conversationId, SpeechResult: fields.SpeechResult, turn }, {
       handle: (id, text, channel) => handleCustomerMessage({
         conversationId: id, text, channel, clientId: turnClientId(sid, turn),
       }, deadline),
-      langOf, ttsUrl,
+      langOf, ...speech,
     }));
   };
 
@@ -127,6 +131,6 @@ export async function twilioCallback(request: Request, kind: Callback) {
   // Keep the original 90s turn alive after sending TwiML. Next logs rejected
   // after tasks, so consume errors here. The inbox can resume queued work.
   after(work.catch(() => undefined));
-  const pending = await before(storedTurn(context, "timeout", ttsUrl), respondBy);
+  const pending = await before(storedTurn(context, "timeout", speech), respondBy);
   return xml(pending ?? twimlHangup());
 }

@@ -45,6 +45,7 @@ describe("Twilio", () => {
     vi.stubEnv("TWILIO_AUTH_TOKEN", "test-token");
     vi.stubEnv("TWILIO_FROM_NUMBER", "+15555550100");
     vi.stubEnv("DEMO_CALL_TO", "+15555550101");
+    vi.stubEnv("SESSION_SECRET", "twilio link test secret");
     create.mockResolvedValueOnce({ sid: "CAexample", status: "queued" });
     const call = await placeCall({
       baseUrl: "https://rescue.example/", callId: 7, conversationId: "a&b",
@@ -52,8 +53,8 @@ describe("Twilio", () => {
     expect(twilio).toHaveBeenCalledWith("ACtest", "test-token");
     expect(create).toHaveBeenCalledWith({
       from: "+15555550100", to: "+15555550101",
-      url: "https://rescue.example/api/voice/twilio/twiml?conversationId=a%26b&callId=7",
-      statusCallback: "https://rescue.example/api/voice/twilio/status?conversationId=a%26b&callId=7",
+      url: expect.stringMatching(/^https:\/\/rescue\.example\/api\/voice\/twilio\/twiml\?conversationId=a%26b&callId=7&sig=[\w-]{43}$/),
+      statusCallback: expect.stringMatching(/^https:\/\/rescue\.example\/api\/voice\/twilio\/status\?conversationId=a%26b&callId=7&sig=[\w-]{43}$/),
     });
     expect(call).toEqual({ sid: "CAexample" });
   });
@@ -96,6 +97,7 @@ function dependencies(reply: Awaited<ReturnType<GatherDeps["handle"]>>) {
     handle: vi.fn<GatherDeps["handle"]>().mockResolvedValue(reply),
     langOf: vi.fn<GatherDeps["langOf"]>().mockResolvedValue("ta"),
     ttsUrl: vi.fn<GatherDeps["ttsUrl"]>().mockReturnValue("https://rescue.example/audio"),
+    link: (path: string) => path,
   };
 }
 
@@ -424,7 +426,7 @@ describe("Twilio HTTP callbacks", () => {
     const { hold, complete } = await slowBooking();
     const url = redirect(hold);
     const request = signed(url, { CallSid: sid });
-    expect((await wait(new Request(request.url + "&extra=1", request))).status).toBe(403);
+    expect((await wait(new Request(request.url.replace(/startedAt=\d+/, "startedAt=1"), request))).status).toBe(403);
     const wrong = await wait(signed(url, { CallSid: "CA-other" }));
     expect(await wrong.text()).toBe(twimlHangup());
     await complete();
@@ -448,6 +450,18 @@ describe("Twilio HTTP callbacks", () => {
     const result = await status(signed(statusCallback, { CallStatus: "completed", CallSid: sid }));
     expect(result.status).toBe(204);
     expect(await db.select().from(voiceCalls)).toMatchObject([{ status: "completed", endedAt: expect.any(Date) }]);
+  });
+
+  it("accepts our own signed link when a trial account's interceptor drops Twilio's signature", async () => {
+    const { url } = await dial();
+    const plain = (target: string, params: Record<string, string>) => new Request(target.replace(base, "https://internal.test"), {
+      method: "POST", body: new URLSearchParams(params),
+    });
+    expect((await twiml(plain(url.replace("conversationId=demo", "conversationId=other"), { CallSid: sid }))).status).toBe(403);
+    expect((await twiml(plain(url.replace(/&sig=.*/, ""), { CallSid: sid }))).status).toBe(403);
+    const opening = await twiml(plain(url, { CallSid: sid }));
+    expect(opening.status).toBe(200);
+    expect(await opening.text()).toContain("<Gather");
   });
 
   it("rejects unsigned callbacks before making any state change", async () => {
@@ -482,7 +496,7 @@ describe("Twilio HTTP callbacks", () => {
     expect(body).toContain("/api/voice/tts?t=");
     expect(body).not.toContain("Hello");
     expect(audio(body).text).toContain("Hello");
-    expect(body).toContain('action="/api/voice/twilio/gather?conversationId=demo&amp;turn=1"');
+    expect(body).toContain('action="https://rescue.example/api/voice/twilio/gather?conversationId=demo&amp;turn=1&amp;sig=');
     const [row] = await db.select().from(conversations);
     const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ ...optedOut.body, awb: row.awb }));
     vi.stubGlobal("fetch", fetchMock);

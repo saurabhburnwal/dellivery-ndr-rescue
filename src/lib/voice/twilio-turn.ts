@@ -31,7 +31,7 @@ const reply = alias(messages, "reply");
 // Only a new Gather with no stored message may submit speech to the inbox.
 export async function storedTurn(
   { conversationId, sid, turn, startedAt, takeoverVersion }: Turn,
-  mode: "gather" | "timeout" | "wait", ttsUrl: GatherDeps["ttsUrl"],
+  mode: "gather" | "timeout" | "wait", { ttsUrl, link }: Pick<GatherDeps, "ttsUrl" | "link">,
 ) {
   const rows = await getDb().select({
     lang: conversations.lang, status: conversations.status, finishedAt: conversations.finishedAt,
@@ -60,7 +60,7 @@ export async function storedTurn(
   }
   if (row.receivedAt && !row.pending) {
     const messages = rows.map(({ text }) => ({ text: text ?? "" }));
-    return turnReply(conversationId, turn, { messages, status: row.status }, row.lang, ttsUrl);
+    return turnReply(conversationId, turn, { messages, status: row.status }, row.lang, { ttsUrl, link });
   }
   if (!row.receivedAt && mode === "gather") return null;
 
@@ -69,5 +69,5 @@ export async function storedTurn(
   const query = new URLSearchParams({
     conversationId, turn: String(turn), startedAt: String(start), version: String(takeoverVersion),
   });
-  return waitForReply(`/api/voice/twilio/wait?${query}`, start, mode !== "wait", row.lang, ttsUrl);
+  return waitForReply(link(`/api/voice/twilio/wait?${query}`), start, mode !== "wait", row.lang, ttsUrl);
 }
