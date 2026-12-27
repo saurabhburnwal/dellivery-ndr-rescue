@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Download, ExternalLink, QrCode } from "lucide-react";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { send, useAction, useResource } from "@/components/ops/api";
 import { CallActions } from "@/components/ops/CallActions";
 import { ChatCode } from "@/components/ops/ChatCode";
@@ -38,7 +39,22 @@ function Ingest() {
   );
 }
 
-function CreateSession({ onCreate, awb }: { onCreate: (session: Session) => void; awb?: string }) {
+type CreateProps = { onCreate: (session: Session) => void; awb?: string };
+
+function PreselectedSession(props: CreateProps) {
+  const params = useSearchParams();
+  const reason = params.get("reason");
+  const language = params.get("language");
+  return (
+    <CreateSession {...props}
+      initialReason={reason && Object.hasOwn(reasons, reason) ? reason : undefined}
+      initialLanguage={language && Object.hasOwn(languages, language) ? language : undefined} />
+  );
+}
+
+function CreateSession({ onCreate, awb, initialReason, initialLanguage = "hi" }: CreateProps & {
+  initialReason?: string; initialLanguage?: string;
+}) {
   const action = useAction();
   function create(form: HTMLFormElement) {
     const fields = new FormData(form);
@@ -58,13 +74,13 @@ function CreateSession({ onCreate, awb }: { onCreate: (session: Session) => void
       </div>
       <label className="grid gap-1">
         NDR reason
-        <select name="reason_code" className={field} disabled={!!action.pending}>
+        <select name="reason_code" key={initialReason} defaultValue={initialReason} className={field} disabled={!!action.pending}>
           {Object.entries(reasons).map(([code, reason]) => <option key={code} value={code}>{reason}</option>)}
         </select>
       </label>
       <label className="grid gap-1">
         Customer language
-        <select name="language" defaultValue="hi" className={field} disabled={!!action.pending}>
+        <select name="language" key={initialLanguage} defaultValue={initialLanguage} className={field} disabled={!!action.pending}>
           {Object.entries(languages).map(([code, lang]) => (
             <option key={code} value={code}>{lang}{({ hi: " — हिन्दी", ta: " — தமிழ்", kn: " — ಕನ್ನಡ" } as Record<string, string>)[code]}</option>
           ))}
@@ -125,12 +141,18 @@ export default function DemoPage() {
   const [session, setSession] = useState<Session>();
   const metrics = useMetrics();
   const { data, error, refresh } = useResource<ConversationDetail>(session ? conversationUrl(session.conversationId) : null, 3000);
+  const createProps: CreateProps = {
+    onCreate: next => { setSession(next); void metrics.refresh(); },
+    awb: data?.conversation.awb,
+  };
   return (
     <>
       <PageHeader title="Demo Panel" description="Create a failed cash-on-delivery order to test the AI agent on your phone." />
       <div className="grid w-full max-w-5xl gap-6 p-4 sm:p-8">
         <div className="grid gap-6 lg:grid-cols-12">
-          <CreateSession onCreate={next => { setSession(next); void metrics.refresh(); }} awb={data?.conversation.awb} />
+          <Suspense fallback={<CreateSession {...createProps} />}>
+            <PreselectedSession {...createProps} />
+          </Suspense>
           {session ? (
             <SessionCard key={session.conversationId} session={session} data={data} refresh={refresh} />
           ) : (
