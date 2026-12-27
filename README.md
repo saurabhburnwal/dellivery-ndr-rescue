@@ -114,7 +114,15 @@ Starting again with the same AWB and key returns the stored opening. Choose a da
 
 ## Evaluation
 
-EVAL_RESULTS
+Results on 27 December 2026:
+
+| Chats | With Gemini 3.5 Flash-Lite | Keywords only |
+| --- | --- | --- |
+| 75 held-out chats in five languages, never used for fixes | 68 of 75 | 61 of 75 |
+| 48 practice chats, used to find and fix faults | 46 of 48 | 44 of 48 |
+| 300 pilot samples, used during the build | Not scored | 300 of 300 |
+
+No scored chat produced a wrong type of write or a repeated write. The held-out figure is the one to trust, because the agent was built on the other two sets. We looked only at its totals, not at the failed chats. Its weakest areas are opt-outs that do not use the word STOP (2 of 4) and addresses (13 of 15).
 
 `npm run eval` replays the 300 chats in `tests/fixtures/samples/sample_conversations.scrubbed.jsonl` offline with keywords. `npm run eval -- --llm` uses configured models and needs at least one model API key. Both modes simulate pincode checks and collect agent actions locally. They make no TMS writes. If a sample ends at a confirmation prompt, the harness adds a yes in the sample language.
 
