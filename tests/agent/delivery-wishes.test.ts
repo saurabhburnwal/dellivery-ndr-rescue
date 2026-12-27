@@ -141,3 +141,111 @@ it.each(["yes I want to collect the parcel", "yes I need a receipt", "yes I need
     expect((await answer("confirm_slot", text, "en", "confirm_yes")).actions).toEqual([]);
   },
 );
+
+const ambiguousReplies: Record<Lang, string[]> = {
+  en: [
+    "yes let it come", "yes I am listening", "yes set it aside", "yes please let it through",
+    "yes leave it there", "yes she is around", "yes my brother is here", "yes the gate is open",
+    "yes put it away", "yes please do it quietly", "yes it can stay", "yes I understand", "yes wrong number", "yes wrong person",
+  ],
+  hinglish: [
+    "haan rakhna hai mujhe", "haan aane do", "ji haan sunte hain", "haan bhai yahin hu", "ji haan sun raha hu", "haan sun liya",
+    "haan woh rahega", "haan darwaza khula hai", "haan bhai sambhal lo", "haan aap boliye",
+    "haan mera hai", "haan kar do aaram se", "haan mummy hain", "ji haan rehne do",
+  ],
+  hi: [
+    "हाँ इसे आने दो", "हाँ मैं सुन रहा हूँ", "हाँ रख दो", "जी हाँ कोई है",
+    "हाँ भाई को बता देना", "हाँ दरवाज़ा खुला है", "हाँ इसे रहने देना", "जी हाँ वो यहीं है",
+    "हाँ समझ गया", "हाँ आप बोलिए", "हाँ आराम से कर दो", "जी वो मेरा है",
+  ],
+  ta: [
+    "ஆம் வரட்டும்", "சரி இங்கே வையுங்கள்", "ஆம் நான் இருக்கிறேன்", "ஆமா அம்மா இருக்காங்க",
+    "ஆம் அது என்னுடையது", "ஆம் புரிந்தது", "ஆமாம் கதவு திறந்திருக்கிறது", "சரி பேசுங்க",
+    "ஆம் அங்கே இருக்கட்டும்", "ஆம் பத்திரமாக வைக்கவும்", "சரி மெதுவாக செய்யுங்கள்", "aama varattum",
+  ],
+  kn: [
+    "ಹೌದು ಬರಲಿ", "ಸರಿ ಇಲ್ಲೇ ಇಡಿ", "ಹೌದು ನಾನು ಇದ್ದೇನೆ", "ಹೌದು ಅಮ್ಮ ಇದ್ದಾರೆ",
+    "ಸರಿ ಹಾಗೇ ಇರಲಿ", "ಹೌದು ಅದು ನನ್ನದು", "ಹೌದು ಅರ್ಥ ಆಯಿತು", "ಹೌದು ಬಾಗಿಲು ತೆರೆದಿದೆ",
+    "ಸರಿ ಹೇಳಿ", "ಹೌದು ನಿಧಾನವಾಗಿ ಮಾಡಿ", "ಹೌದು ಅಲ್ಲೇ ಇರಲಿ", "haudu barali",
+  ],
+};
+
+const returnConfirmations: Record<Lang, string[]> = {
+  en: [
+    "YES!", "yes please", "Please, yes sir", "yes do it", "yes go ahead", "sure, thank you",
+    "okay please proceed", "yes please send it back", "cancel my order", "it isn't mine", "yes return please",
+  ],
+  hinglish: [
+    "haan", "ji haan bilkul", "haan bhai kar do", "haan bhej do", "haan ji please", "haan bhaiya kardo",
+    "theek hai sir", "haan wapas bhejo", "mujhe nahi chahiye", "maine order nahi kiya", "haan return krdo",
+  ],
+  hi: [
+    "हाँ", "जी हाँ बिल्कुल", "हाँ भाई कर दो", "हाँ भेज दो", "हाँ जी कर दीजिए", "ठीक है भैया",
+    "जी हाँ कृपया", "इसे रद्द करो", "वापस भेज दीजिए", "मैंने ऑर्डर नहीं किया", "जी हाँ रिटर्न कर दो", "हाँ भैया करदो",
+  ],
+  ta: [
+    "ஆம் சரி", "ஆமாம்", "ஆமா சார்", "சரி பண்ணுங்க", "ஆம் அனுப்புங்கள்", "சரி அண்ணா",
+    "aama seri pannunga", "திருப்பி அனுப்புங்கள்", "பார்சல் வேண்டாம்", "நான் ஆர்டர் செய்யவில்லை", "ஆமாங்க பண்ணிடுங்க",
+  ],
+  kn: [
+    "ಹೌದು ಮಾಡಿ", "ಹೌದು ಸರಿ", "ಸರಿ ಸರ್", "ದಯವಿಟ್ಟು ಹೌದು", "ಹೌದು ಕಳಿಸಿ", "ಸರಿ ಅಣ್ಣ",
+    "haudu maadi", "ರದ್ದು ಮಾಡಿ", "ಪಾರ್ಸೆಲ್ ಬೇಡ", "ನಾನು ಆರ್ಡರ್ ಮಾಡಿಲ್ಲ",
+  ],
+};
+
+for (const lang of Object.keys(ambiguousReplies) as Lang[]) {
+  describe(`return confirmation in ${lang}`, () => {
+    it.each(ambiguousReplies[lang])("does not infer consent from a partial match — %s", async text => {
+      expect(checkExplicitConsent(text, rto, now).allowed).toBe(false);
+      for (const intent of intents) {
+        const first = await answer("confirm_rto", text, lang, intent);
+        expect(first.actions, intent).toEqual([]);
+        expect(first.state.phase, intent).toBe("confirm_rto");
+        expect(first.state.pending, intent).toEqual(rto);
+      }
+    });
+
+    it.each(returnConfirmations[lang])("commits immediately — %s", async text => {
+      for (const intent of [undefined, "confirm_yes", "confirm_no", "refuse", "not_ordered", "unclear"] as const) {
+        const result = await answer("confirm_rto", text, lang, intent);
+        expect(result.actions, intent).toEqual([rto]);
+        expect(result.state.phase).toBe("closed");
+      }
+    });
+
+    it("repeats the return once, then hands off or accepts a clear reply exactly once", async () => {
+      const [first, second] = ambiguousReplies[lang];
+      const deps = {
+        extract: async () => ({ intent: "confirm_yes" as const, language: lang }),
+        now: () => now,
+        checkPincode: async () => ({ serviceable: true }),
+      };
+      const read = await agentStep(openingMessage(ndr).state, ndr, "cancel", {
+        ...deps, extract: async () => ({ intent: "refuse", language: lang }),
+      });
+      expect(read.state.phase).toBe("confirm_rto");
+      const repeated = await agentStep(read.state, ndr, first, deps);
+      expect(repeated.replies).toEqual(read.replies);
+      expect(repeated.actions).toEqual([]);
+      for (const intent of intents) {
+        const escalated = await agentStep(repeated.state, ndr, second, {
+          ...deps, extract: async () => ({ intent, language: lang }),
+        });
+        expect(escalated.state.phase, intent).toBe("handed_off");
+        expect(escalated.actions, intent).toEqual([]);
+        expect((await agentStep(escalated.state, ndr, "yes", deps)).actions).toEqual([]);
+      }
+      const confirmed = await agentStep(repeated.state, ndr, returnConfirmations[lang][0], deps);
+      expect(confirmed.actions).toEqual([read.state.pending]);
+      expect((await agentStep(confirmed.state, ndr, "yes", deps)).actions).toEqual([]);
+    });
+  });
+}
+
+it.each(["yes on Sun", "yes?", "yes please do", "please do it", "ji bhai", "सर जी", "कर दो", "செய்யுங்கள்", "ಮಾಡಿ"])(
+  "neither a possible day, a question nor fillers alone authorize a return — %s", async text => {
+    for (const intent of intents) {
+      expect((await answer("confirm_rto", text, "en", intent)).actions, intent).toEqual([]);
+    }
+  },
+);

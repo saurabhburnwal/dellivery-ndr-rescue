@@ -815,7 +815,10 @@ describe("browser calls and follow-up", () => {
   it("stops a ringing follow-up when the customer replies in chat and leaves the conversation open", async () => {
     const { token, conversationId } = await startConversation({ awb, tmsApiKey, channel: "web" });
     await db.update(conversations).set({ firstContactAt: new Date(Date.now() - 300_000) });
-    await runTick();
+    // Both are overdue, but the call must wait for a reply to the reminder.
+    expect(await runTick()).toMatchObject({ reminders: 1, voiceDue: [] });
+    expect(await db.select().from(schema.voiceCalls)).toHaveLength(0);
+    await runTick(new Date(Date.now() + 121_000));
     expect(await db.select().from(schema.voiceCalls)).toMatchObject([{ status: "ringing" }]);
     vi.mocked(agentStep).mockResolvedValueOnce({
       state: { ...initial, phase: "confirm_slot", pending: action },

@@ -1,119 +1,164 @@
-# Dellivery NDR Rescue: Architecture
+# Dellivery NDR Rescue architecture
 
-## 1. System and Rescue Diagrams
+Next.js 15 serves the customer chat, operator console and Node.js API routes. Drizzle uses PostgreSQL with `prepare: false`. The app stores each non-delivery report (NDR) and sends confirmed shipment changes to the Transport Management System (TMS). The [HTTP contract](docs/CONTRACT.md) lists the routes and payloads.
+
+## System
 
 ```mermaid
 flowchart TB
-  Judge["Judge Harness"] -->|"POST /api/eval/*"| EvalAPI["Judge Endpoints (EVAL_HOOKS_ENABLED)"]
-  TMS["TMS Sandbox API"] -->|"POST /api/webhooks/tms?sig="| Ingest["Webhook & Open-NDR Polling"]
-  Cron["GET /api/cron/tick & after() tickIfDue"] --> Ingest
-  Ingest -->|"GET /v1/ndr"| TMS
-
-  Chat["Customer Chat (/c/[token])"] -->|"GET & POST /api/chat/[token]"| Orch["Orchestrator (src/lib/orchestrator.ts)"]
-  Voice["Browser Call & Twilio (/api/voice/*)"] -->|"STT / TTS via Sarvam with Gnani backup"| Orch
-  Ops["Ops Console (/console & /api/ops/*)"] -->|"Takeover, Manual Reply, Demo, Metrics"| Orch
-  EvalAPI --> Orch
-  Ingest --> Orch
-
-  Orch -->|"120s Row Lease, Journal, Shared Bucket"| DB[("PostgreSQL (Drizzle ORM)")]
-  Orch -->|"Masked Text + Safe Context"| Agent["Agent + Consent & Policy Guard (src/lib/agent)"]
-  Agent -->|"Strict JSON Extraction"| LLM["LLM Chain: Gemini -> Groq -> Keywords"]
-  Agent -->|"GET /v1/pincodes/{pin}"| TmsClient["TmsClient + Write Journal (src/lib/tms)"]
-  Orch -->|"Ordered Idempotent Writes"| TmsClient
-  TmsClient -->|"Bearer Key + Idempotency-Key"| TMS
+  Chat["Customer chat and browser call"] --> API["Chat routes"]
+  Chat --> Speech["Speech routes"]
+  Phone["Twilio"] -->|Gather| Inbox["Customer message inbox"]
+  Phone -->|Wait| Wait["Read stored replies"]
+  Wait --> DB[(PostgreSQL)]
+  Phone -->|Signed playback URL| Speech
+  Speech --> Providers["Sarvam then Gnani"]
+  API --> Inbox
+  Eval["Eval routes"] --> Inbox
+  Eval --> Start["Start or resume conversation"]
+  Ingest["TMS webhook, demo and open NDR polling"] --> Start
+  Start --> Client["TMS client"]
+  Start --> DB
+  Ops["Ops API"] -->|Takeover and manual replies| DB
+  Inbox --> DB
+  Inbox --> Worker["Turn worker"]
+  Worker --> Agent["Agent and consent checks"]
+  Agent --> Extract["Gemini, Groq, then keywords"]
+  Agent -->|Pincode lookup| Client
+  Worker --> Journal["Write journal"]
+  Journal --> DB
+  Journal --> Client
+  Client --> TMS["TMS sandbox"]
 ```
+
+## One booking with a lost response
+
+The customer selects a valid slot. The first TMS request succeeds but its response never arrives.
 
 ```mermaid
 sequenceDiagram
-  autonumber
-  participant C as Customer (/c/[token])
+  participant C as Customer
   participant O as Orchestrator
-  participant A as Agent + Consent Guard
-  participant L as LLM Chain
-  participant DB as PostgreSQL
-  participant T as TmsClient + TMS API
-
-  C->>O: POST /api/chat/{token} ("Tomorrow evening")
-  O->>DB: Acquire 120s lease (lock_token) & store message
-  O->>A: agentStep(state, ndr, text)
-  A->>L: maskPII(text) -> Gemini / Groq / Keywords
-  L-->>A: {intent: "provide_slot", dayOffset: 1, slot: "evening"}
-  A-->>O: Validate IST date (no Sunday), stage pending, confirm_slot read-back
-  O->>DB: Save awaiting_confirmation + read-back reply, release lease
-  O-->>C: "To confirm: re-attempt delivery on YYYY-MM-DD (evening)..."
-
-  C->>O: POST /api/chat/{token} ("Yes")
-  O->>DB: Acquire 120s lease & store message
-  O->>A: agentStep(confirm_slot, pending, "Yes")
-  A-->>O: Consent verified -> emit reattempt action
-  O->>DB: Insert tms_writes (key = "{ndrId}:reattempt", status = "pending")
-  O->>T: POST /v1/shipments/{awb}/reattempt (Idempotency-Key: "{ndrId}:reattempt")
-  Note over O,T: TMS commits reschedule, but HTTP response is lost (timeout)
-  O->>T: Backoff & retry POST with SAME Idempotency-Key: "{ndrId}:reattempt"
-  T-->>O: 200 OK (idempotent-replay: true, shipment)
-  O->>DB: Mark tms_writes "ok" (attempts=2, replays=1), status="resolved", save reply, release lease
-  O-->>C: "Done! Your delivery is scheduled..."
+  participant D as PostgreSQL
+  participant A as Agent
+  participant T as TMS
+  C->>O: Request a day and slot
+  O->>D: Queue message, then acquire 30-second lease
+  O->>A: Interpret the request and validate the date
+  A-->>O: Pending reattempt and read-back
+  O->>D: Save proposal and reply, clear queue flag
+  O->>D: Release lease
+  O-->>C: Ask for confirmation
+  C->>O: Confirm the displayed proposal
+  O->>D: Queue confirmation, then acquire a new lease
+  O->>A: Check consent and revalidate date
+  A-->>O: Reattempt action
+  O->>D: Commit pending write and payload
+  O->>T: POST reattempt with idempotency key
+  Note over O,T: Response lost after booking
+  O->>D: Recheck ownership and record retry
+  O->>T: Retry with the same key and body
+  T-->>O: Replay of the successful write
+  O->>D: Mark write ok, then save resolution and reply
+  O->>D: Release lease
+  O-->>C: Confirm the booking
 ```
 
-## 2. Data Model (`src/lib/db/schema.ts`)
+## Conversation and turn order
 
-PostgreSQL is accessed through Drizzle ORM (`prepare: false` in `src/lib/db/index.ts` for Neon transaction poolers) across ten tables defined in `drizzle/0000_minor_rockslide.sql` and `drizzle/0001_conversation_safety_and_calls.sql`:
+1. `src/lib/orchestrator.ts` looks up the conversation by ID. The ID is an HMAC-SHA256 of a version tag, waybill number (AWB) and TMS key, signed with `SESSION_SECRET`. A repeat start returns the saved opening. A new start saves the NDR snapshot, a random chat token, the opening and the first timeline events together.
+2. `src/lib/orchestrator/inbox.ts` briefly locks the conversation row, saves the customer message with `queued_turn` and records `last_customer_at`. The first explicit `STOP` sets `opted_out` and closes any open call immediately, even during takeover. Only that turn requests opt-out and an acknowledgement. The local block survives a TMS failure.
+3. `src/lib/db/lease.ts` claims a **30-second lease** with a new `lock_token`. Every **10 seconds** the worker resets `locked_until` to 30 seconds from database time if the token still matches and the lease has not expired. Waiting requests retry at intervals of up to 200 ms. Recovery skips busy rows. Cleanup stops renewal and releases only the matching token.
+4. The worker processes queued messages in ID order through the requested message. `src/lib/orchestrator/turn.ts` checks status, opt-out and takeover. A change to `takeover_version` invalidates earlier automated work even if the operator has already released control. A stale `pendingId` cannot confirm a different proposal.
+5. The worker runs actions in order. It checks lease ownership again before clearing `queued_turn` and saving state and linked replies in one transaction. A write already in flight can succeed during takeover. Its result is recorded and the operator handles the reply.
+6. A repeated `clientId` in the same conversation reuses the stored message and its linked replies. If work remains queued at the deadline, chat returns a retryable 409 and eval returns 503. A retry, a later message or a background tick can resume it.
 
-| Table | Purpose | Key Columns |
+The chat and eval message routes set `maxDuration = 120` seconds. `requestDeadline()` in `src/lib/tms/client.ts` gives the request a 90-second budget. The inbox reserves 1.5 seconds for saving and releasing the lease.
+
+## Interpretation and consent
+
+`src/lib/agent/machine.ts` handles explicit opt-outs locally. For extraction, `src/lib/agent/pii.ts` masks recognized names, phone numbers, email addresses and house numbers while keeping pincodes. The prompt includes masked text, phase, language, reason, IST date and relevant dialogue context. House numbers are restored locally. The NDR snapshot and stored transcript can still contain personal data.
+
+`src/lib/agent/llm.ts` tries configured models in order. `src/lib/env.ts` trims comma-separated lists and supplies these defaults.
+
+| Order | Provider | Models in order |
 | --- | --- | --- |
-| `conversations` | One rescue thread per `(awb, tmsApiKey)` | `id` (HMAC PK), `token` (unique chat secret), `awb`, `ndr_id`, `tms_key_enc`, `reason_code`, `brand`, `lang`, `status`, `outcome`, `agent_state` (JSONB), `human_takeover`, `ndr` (JSONB), `lock_token`, `locked_until`, `first_contact_at`, `reminder_sent_at`, `voice_call_at`, `resolved_at`, `finished_at`, `tts_calls`, `tts_characters`, `stt_seconds` |
-| `messages` | Ordered chat and voice transcript | `id`, `conversation_id`, `role` (`customer \| agent \| ops \| system`), `text`, `channel` (`web \| eval \| voice \| twilio`), `created_at` |
-| `timeline_events` | Per-shipment audit log rendered in `/console` | `id`, `awb`, `conversation_id`, `type` (17 lifecycle/write event types), `data` (JSONB), `created_at` |
-| `tms_writes` | Write-ahead journal for idempotent TMS mutations | `idempotency_key` (`${ndrId}:${action}` PK), `conversation_id`, `awb`, `action`, `payload` (JSONB), `status` (`pending \| ok \| unknown \| failed`), `attempts`, `replays`, `last_error`, `updated_at` |
-| `tms_buckets` | Cross-instance token bucket per TMS API key | `key_hash` (SHA-256 PK), `tokens`, `updated_at`, `paused_until` |
-| `brand_configs` | Per-brand tone, action, and language policy (G2) | `brand` (PK), `tone` (`friendly \| formal`), `allowed_actions` (`text[]`), `languages` (`text[]`), `updated_at` |
-| `llm_usage` | INR cost ledger for LLM tokens and speech from Sarvam or Gnani | `id`, `conversation_id`, `provider`, `model`, `input_tokens`, `output_tokens`, `cost_inr`, `created_at` |
-| `voice_calls` | Browser and Twilio call state tracking | `id`, `conversation_id`, `kind` (`browser \| twilio`), `status`, `twilio_sid`, `follow_up`, `started_at`, `ended_at` |
-| `login_failures` | Brute-force throttle for operator login | `email_hash` (SHA-256 PK), `failures`, `window_start` |
-| `job_claims` | Distributed lock throttling background ticks to 20s | `name` (PK), `claimed_at` |
+| 1 | Gemini (`GEMINI_MODEL`) | `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite` |
+| 2 | Groq (`GROQ_MODEL`) | `qwen/qwen3.8-27b`, `openai/gpt-oss-20b` |
+| 3 | Local | `extractKeywords` in `src/lib/agent/keywords.ts` |
 
-## 3. How a Turn Works
+- A missing key skips the provider. Each attempt gets at most 4 seconds and the chain gets 10 seconds total. Two full timeouts leave at most 2 seconds for the next model.
+- Each process remembers skips per provider and model across turns. HTTP 404 skips for 10 minutes. HTTP 429 uses `Retry-After` in seconds or HTTP-date form, then a provider `retryDelay`, then 20 seconds by default. The cap is 60 seconds. Overlapping failures cannot shorten a skip.
+- Errors, timeouts, malformed JSON or a missing `intent` advance the chain. An object with an `intent` that fails schema validation yields `unclear`. With no usable model or time left, keyword rules extract language, intent, dates, slots and address details.
+- The agent compares the extraction with local rules. `src/lib/agent/consent.ts` checks the customer's actual words against the pending proposal. `src/lib/agent/templates.ts` supplies replies, including refusals of discounts, refunds and free delivery.
 
-1. **Ingress and deadline:** `src/app/api/chat/[token]/route.ts`, `src/app/api/eval/conversations/[id]/messages/route.ts`, or `src/lib/voice/twilio-http.ts` validates input via `src/app/api/_route.ts`, sets a 90-second turn deadline (`requestDeadline()` in `src/lib/tms/client.ts`), and calls `handleCustomerMessage` (`src/lib/orchestrator.ts`).
-2. **Lease acquisition:** `withLease` (`src/lib/db/lease.ts`) claims `lock_token` and `locked_until = now() + 120s` on `conversations`, polling every 200 ms until `deadline` if another turn is active.
-3. **Inbound persistence and fast guards:** Inside a transaction, `processTurn` (`src/lib/orchestrator.ts`) updates `last_customer_at`, inserts the customer row in `messages`, appends `message_received` (`src/lib/timeline.ts`), and ends any ringing follow-up call (`src/lib/voice/calls.ts`). Opted-out chats return `[]`. `extractKeywords` (`src/lib/agent/keywords.ts`) checks for `STOP` immediately; non-`STOP` turns exit early if `human_takeover` is active or the status is final.
-4. **Masking and extraction:** `agentStep` (`src/lib/agent/machine.ts`) masks PII via `maskPIIWithMap` (`src/lib/agent/pii.ts`) and calls `createLlmExtractor` (`src/lib/agent/llm.ts`), racing against `deadline - 1500ms`.
-5. **Policy and read-back:** `src/lib/agent/policy.ts` and `src/lib/agent/machine.ts` validate IST dates, slots, brand `allowedActions`, and 6-digit pincodes (`TmsClient.checkPincode`), staging `state.pending` until `confirm_yes`. `llm_usage` and `outcome_extracted` are logged.
-6. **Journaled writes:** Each emitted `TmsAction` runs sequentially through `writeAction` (`src/lib/tms/journal.ts`) and `TmsClient.write` (`src/lib/tms/client.ts`) after re-checking `human_takeover` and lease ownership. Any failed or `unknown` non-`opt_out` write transitions the turn to `handed_off` with `writeFailedMessage`.
-7. **Commit and release:** A final transaction verifies `ownsLease`, updates `conversations`, stores agent `messages` only after all writes settle, and releases `lock_token` in `finally`.
+A proposed slot, address or prepaid switch needs a read-back and explicit agreement. A yes may repeat matching details. A correction needs a fresh read-back. `src/lib/agent/policy.ts` permits today through three days ahead in IST, excluding Sundays, and rechecks the date at confirmation. A new pincode must have six digits and pass the TMS serviceability check before address read-back.
 
-## 4. Reliability
+**Return consent rule.** In `confirm_rto`, accept only a plain yes or a message that explicitly requests a return or cancellation, refuses the parcel or says “I didn't order this.” Otherwise repeat the read-back once, then hand off to a person if still unconfirmed. A recognized request to change a completed booking goes to an operator.
 
-- **Retry and backoff:** `TmsClient` retries `5xx`, `429`, network errors, and 10-second per-attempt timeouts up to 6 attempts with `min(8000, 500 * 2^(attempt - 1))` ms backoff plus 0–249 ms jitter, honoring `Retry-After` headers. Non-429 `4xx` responses are final.
-- **Shared rate limiter:** `src/lib/tms/bucket.ts` enforces 28 requests/minute per hashed TMS key in Postgres (`tms_buckets`) via atomic conditional upserts and shares `429` pause windows across instances, falling back to in-process memory only if Postgres is unreachable.
-- **Deadline:** Every turn shares a 90-second budget (inside Vercel's 120-second `maxDuration`), reserving 1.5 seconds to persist handoff state and release the lease if providers stall.
-- **Idempotency key design:** `writeAction` commits `${ndrId}:${actionType}` and its JSON payload to `tms_writes` before any HTTP POST. Retries always reuse the journaled key and payload; conflicting later payloads fail with `PAYLOAD_CONFLICT` and hand off. Conversation creation is likewise deduplicated via `HMAC-SHA256(SESSION_SECRET, ["ndr/conversation/v1", awb, apiKey])`.
-- **Verification:** If retries exhaust without a definitive response, `TmsClient.write` calls `GET /v1/shipments/{awb}` once and verifies whether `next_attempt`, `address`, `payment_mode`, `opted_out`, or `RTO*` status matches the requested change before returning `ok` or `unknown`.
-- **Reconciliation:** `reconcileWrites` (`src/lib/tms/journal.ts`), invoked by `GET /api/cron/tick` and `after(() => tickIfDue())` (throttled via `job_claims`), replays `pending` or `unknown` writes older than 120 seconds under a non-blocking lease and repairs conversation status.
-- **Per-conversation lease:** Database row leases (`lock_token`, `locked_until`) outlive pooled transaction connections while waiting on LLM/TMS I/O, and `ownsLease` predicates prevent stale workers from overwriting newer state or releasing another worker's lock.
+## TMS writes and recovery
 
-## 5. Safety
+- `src/lib/tms/journal.ts` commits the key `${ndrId}:${actionType}` and payload to `tms_writes` before sending a shipment update. Retries reuse both. An identical successful write can be reused locally. A different payload for that key produces `PAYLOAD_CONFLICT` and requires an operator.
+- `src/lib/tms/bucket.ts` shares a PostgreSQL request count per hashed key. It allows 28 requests in each clock minute of the database, because the TMS counts its limit of 30 the same way. Customer turns, demo creation, eval calls and operator actions may use all 28. Background work leaves 16 of them free and stops until the next tick instead of waiting. A 429 pauses that key across workers for the specified `Retry-After` delay. Database errors fall back to a process-local bucket.
+- The client makes at most **6 attempts** per request, each limited to 10 seconds or the time left. It retries 429, 5xx, network errors, timeouts and invalid success responses. Other 4xx responses are final. Backoff starts at 500 ms, doubles to 8 seconds and adds 0–249 ms of jitter. A longer `Retry-After` takes precedence.
+- After an uncertain write or mismatched AWB, the client tries `GET /v1/shipments/{awb}` once if time remains. It checks the AWB and the requested change. Without confirmation the write is `unknown`. A failed or unknown booking goes to the desk without a success reply. A TMS opt-out blocks further contact.
+- A tick can reconcile `pending` and `unknown` writes last updated at least 120 seconds ago. It retries the journaled payload under a lease. Except for opt-out, recovery requires no takeover, no opt-out and the original takeover version.
 
-- **Consent guard:** `src/lib/agent/machine.ts` never emits `reattempt`, `address`, `payment_mode`, or `rto` on the proposal turn; it reads back `state.pending` in a `confirm_*` phase and writes only on explicit `confirm_yes`, while `src/lib/agent/keywords.ts` blocks `confirm_yes` when negation tokens or new slot/address fields appear.
-- **Date and pincode rules in code:** `src/lib/agent/policy.ts` enforces IST (`UTC+05:30`) dates from `today` to `today + 3` excluding Sundays and deterministic slot boundaries (`<12` morning, `12–16` afternoon, `>16` evening). `machine.ts` checks `/^\d{6}$/` and live `checkPincode` serviceability before address read-back.
-- **PII masking:** `src/lib/agent/pii.ts` replaces emails, 10–13 digit phone numbers, house/flat numbers (`[HOUSE]`), and first names before LLM calls while keeping 6-digit pincodes, restoring `[HOUSE]` locally afterward. UI surfaces mask AWBs and phone numbers, and error handlers strip raw payloads.
-- **STOP:** Global `STOP` detection bypasses the LLM, takeover, and terminal states, commits `optedOut: true` and ends open calls before the TMS `/opt-out` request leaves, sends one confirmation, and permanently blocks further outreach.
-- **No promises:** `refund_or_discount` intents return fixed `noPromiseText` templates refusing discounts, refunds, or free delivery; template-only replies prevent hallucinated concessions.
-- **Encrypted TMS key:** `src/lib/crypto.ts` derives an HKDF-SHA256 key from `SESSION_SECRET` to encrypt `tms_key_enc` with AES-256-GCM and random 12-byte nonces, omitting `tmsKeyEnc` from general queries.
-- **Never dialling TMS numbers:** `placeCall` (`src/lib/voice/twilio.ts`) accepts no phone parameter and dials only `DEMO_CALL_TO`.
+## Polling and follow-up
 
-## 6. Trade-Offs
+`src/components/poll.ts` pauses polling in hidden tabs or after 10 minutes of inactivity. It catches up when the page becomes visible or the user returns. Chat, queue, detail and demo preview poll every 3 seconds. Metrics poll every 15 seconds. Chat continues polling during a ringing or active browser call to support call state and heartbeats.
 
-- **Next.js monolith:** *Decision:* Run API routes, orchestrator, customer chat, and ops console in one Next.js 15 Node app. *Why:* Zero cross-service deployment drift for a 5-day build on Vercel. *Gave up:* Independent scaling and long-lived background workers beyond 120-second request limits.
-- **Postgres lease instead of a queue:** *Decision:* Serialize turns and ticks with `conversations` row leases and `job_claims` in Postgres. *Why:* Avoided operating Redis/SQS while remaining safe on Neon transaction poolers. *Gave up:* High-throughput backpressure, dead-letter queues, and sub-50ms job dispatch.
-- **Polling instead of WebSockets:** *Decision:* Poll `/api/chat/[token]` and `/api/ops/*` every 3 seconds (piggybacking `after()` ticks). *Why:* Stateless serverless compatibility without a sticky socket tier. *Gave up:* Sub-second push updates and lower idle database read volume.
-- **LLM only for understanding, templates for replies:** *Decision:* Restrict LLMs to Zod-validated `Extraction` JSON and render all customer text from `src/lib/agent/templates.ts`. *Why:* Guarantees policy compliance, zero false promises, and accurate Tamil/Hindi/Kannada scripts. *Gave up:* Open-ended conversational nuance on unusual questions.
-- **Gemini then Groq then keywords:** *Decision:* Try `gemini-3.5-flash-lite` -> `gemini-3.1-flash-lite` -> `qwen/qwen3.8-27b` -> `openai/gpt-oss-20b` -> deterministic `extractKeywords` (4s per model, 10s total). *Why:* Keeps low cost/latency on Gemini, survives single-provider outages via Groq, and keeps `STOP`/slots/pincodes working with zero keys. *Gave up:* Consistent extraction quality when degraded to regex rules on complex prose.
-- **Speech failover.** Browser calls and Twilio playback use Sarvam (`saaras:v4`, `bulbul:v4-flash`) first and Gnani Vachana (`prisma-v3.0`, `timbre-v3.0`) as backup. Each request reserves conversation budget once and logs the answering provider's cost. Both providers share a 20-second deadline. Sarvam gets 8 seconds per attempt. The process skips Sarvam for 10 minutes after HTTP 401, 402 or 403 and 30 seconds after 429. Gnani retries a 429 once after 1.1 seconds. Browser calls can fall back to Web Speech.
-- **One reschedule per NDR, changes go to a human:** *Decision:* Key `tms_writes` by `${ndrId}:${actionType}` and hand off `PAYLOAD_CONFLICT`. *Why:* Eliminates duplicate courier re-attempts and conflicting retries. *Gave up:* Self-service rescheduling if a customer changes their mind after confirming.
+Successful chat and ops conversation-list GETs schedule `tickIfDue` with `after`. A database claim allows one such tick every 20 seconds. Authenticated `GET /api/cron/tick` calls `runTick` directly. `vercel.json` defines no cron schedule.
 
-## 7. Production Changes at 2,000 Brands
+A tick sends due reminders, checks calls, resumes queued turns, reconciles writes and polls open NDRs if a default TMS key is set. Polling requests at most 3 pages of 50 records and starts at most 10 new conversations per run. It reads page 1 for new events, then continues older pages from a cursor in `job_claims`.
 
-- **Real messaging and compliant telephony:** Integrate WhatsApp Business API templates with SMS fallback, and replace `DEMO_CALL_TO` with verified customer dialing backed by TRAI/DND checks and quiet-hour rules.
-- **Dedicated event queue and per-tenant TMS budgets:** Replace 3-second poll-driven `after()` ticks and the 10-NDR ingest cap with durable queues (SQS or Kafka) and per-brand TMS credentials/rate tiers above 28 req/min.
-- **Streaming voice, push console, and enterprise security:** Move Twilio and browser calls to bidirectional WebSocket audio streams, replace `/console` polling with SSE/WebSockets + cursor pagination, adopt SSO/RBAC in place of `OPS_USERS`, and move `tms_key_enc` encryption to KMS-managed envelope keys with rotation.
+For unanswered conversations outside eval, a tick can send one reminder after 2 minutes and ring the browser after 4 minutes by default. Both thresholds run from first contact. The automatic ring requires a reminder sent at least 2 minutes before and no earlier call. Takeover, opt-out or a finished status stops automatic follow-up.
+
+`src/lib/voice/calls.ts` expires ringing calls after 45 seconds, active browser calls after 60 seconds without a heartbeat and active Twilio calls 10 minutes after starting. Ending an unanswered follow-up while still eligible records `no_reply` and a handoff.
+
+## Speech and phone calls
+
+`src/lib/voice/speech.ts` tries configured providers in order for speech to text (STT) and text to speech (TTS). `src/lib/voice/provider.ts` shares a 20-second deadline across admission, attempts and cost recording.
+
+| Provider | STT / TTS | Failure handling |
+| --- | --- | --- |
+| Sarvam | `saaras:v4` / `bulbul:v4-flash` | Up to 8 seconds per attempt. Skip for 10 minutes on 401, 402 or 403, and 30 seconds on 429. Both directions share this process-local skip. Retry a 5xx once only if no Gnani key is set. |
+| Gnani Vachana | `prisma-v3.0` / `timbre-v3.0` | Uses remaining time. Retries 429 once after 1.1 seconds if time permits. |
+
+Sarvam unavailability can trigger Gnani. Input errors such as 400 and 422 stop the request. Server STT requests transliteration for Hinglish and rejects Indic-script output for that hint. Other languages use automatic detection. After a 503 or 429 with `fallback: "browser"`, supported browsers can use Web Speech. Switching to browser recognition requires the customer to repeat the message.
+
+`src/lib/voice/budget.ts` reserves at most once per server request across retries and provider switches. Each conversation allows 180 STT seconds and up to 12 TTS requests totaling at most 2,000 characters. Only the provider returning nonempty output gets a cost entry.
+
+Twilio dials only `DEMO_CALL_TO`. It plays signed TTS audio and uses its own `<Gather input="speech">` for up to six turns. `src/lib/voice/twilio-http.ts` validates callback signatures and targets a 2.9-second response for Gather and Wait. The call SID and turn number determine a stable `clientId`.
+
+For a slow turn, Gather stops waiting for a direct reply 2.4 seconds after entry. The original work continues via `after`. If still pending, `src/lib/voice/twilio-flow.ts` asks Twilio to play a short prompt, pause up to 4 seconds and POST to `/api/voice/twilio/wait`. Later pauses last up to 14 seconds. `src/lib/voice/twilio-turn.ts` checks stored replies and call eligibility without resubmitting speech. If the turn is still pending at the 60-second cutoff, Twilio plays a follow-up notice and hangs up. The original work can still finish.
+
+## Data model
+
+`src/lib/db/schema.ts` defines ten tables. The migrations are `drizzle/0000_minor_rockslide.sql`, `drizzle/0001_conversation_safety_and_calls.sql` and `drizzle/0002_durable_turns_and_call_heartbeat.sql`.
+
+| Table | Purpose | Columns |
+| --- | --- | --- |
+| `conversations` | One thread per AWB and TMS key. `id` is the primary key and `token` is unique. | `id`, `token`, `awb`, `ndr_id`, `tms_key_enc`, `reason_code`, `brand`, `lang`, `status`, `outcome`, `opted_out`, `agent_state`, `human_takeover`, `takeover_version`, `channel`, `ndr`, `created_at`, `first_contact_at`, `last_customer_at`, `resolved_at`, `reminder_sent_at`, `voice_call_at`, `finished_at`, `lock_token`, `locked_until`, `tts_calls`, `tts_characters`, `stt_seconds` |
+| `messages` | Transcript and pending work. Client UUIDs are unique per conversation. | `id`, `conversation_id`, `role`, `client_id`, `queued_turn`, `reply_to_id`, `text`, `channel`, `created_at` |
+| `timeline_events` | Local history of messages, decisions, writes, calls and takeover | `id`, `awb`, `conversation_id`, `type`, `data`, `created_at` |
+| `tms_writes` | Shipment journal keyed by `idempotency_key` | `idempotency_key`, `conversation_id`, `awb`, `action`, `takeover_version`, `payload`, `status`, `attempts`, `replays`, `last_error`, `created_at`, `updated_at` |
+| `tms_buckets` | Shared rate limits | `key_hash`, `tokens`, `updated_at`, `paused_until` |
+| `brand_configs` | Brand preferences and allowed changes | `brand`, `tone`, `allowed_actions`, `languages`, `updated_at` |
+| `llm_usage` | Estimated extraction and speech costs | `id`, `conversation_id`, `provider`, `model`, `input_tokens`, `output_tokens`, `cost_inr`, `created_at` |
+| `voice_calls` | Browser and Twilio calls | `id`, `conversation_id`, `kind`, `status`, `twilio_sid`, `follow_up`, `started_at`, `heartbeat_at`, `accepted_at`, `ended_at` |
+| `login_failures` | Login throttling per normalized email hash | `email_hash`, `failures`, `window_start` |
+| `job_claims` | Last claim for a poll-triggered tick and the polling cursor | `name`, `claimed_at`, `next_page` |
+
+`src/lib/crypto.ts` encrypts the TMS key with AES-256-GCM using a key derived from `SESSION_SECRET`. Changing the secret affects both conversation lookup and decryption. `src/lib/db/lifecycle.ts` preserves a recorded booking outcome and resolution time across later status changes such as handoff or opt-out.
+
+## Trade-offs
+
+- **PostgreSQL for coordination.** Leases, queued messages and the journal survive a worker exit without a separate queue service. Recovery depends on later requests or ticks. Renewal and polling add database traffic.
+- **Polling.** Short HTTP requests keep deployment simple. Updates can lag until the next poll. Timely follow-up without active users needs a scheduled tick.
+- **Templates and local consent checks.** The model extracts fields and the agent controls the reply and actions. Unusual phrasing can require another question or an operator.
+- **One key per action type and NDR.** Retries can recover a lost response. A later change to a completed booking needs human review.
+
+## Beyond the demo
+
+For a larger pilot, schedule follow-up independently of page traffic, separate TMS rate limits by tenant and arrange delivery of the private chat links. Before dialing customer numbers, define consent and quiet hours. The current phone flow is limited to the demo destination.

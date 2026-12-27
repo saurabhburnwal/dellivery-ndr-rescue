@@ -1,14 +1,13 @@
-import { missingFields, reconcileAddress } from "./address";
+import { keepsOriginalAddress, missingFields, reconcileAddress } from "./address";
 import {
   checkExplicitConsent,
   isCancelWithdrawal,
   isClosedBookingChangeRequest,
   isDeclinePrepaid,
-  isExplicitRefusal,
   isExplicitStop,
 } from "./consent";
 import { detectLanguage, extractKeywords, reconcileIntent } from "./keywords";
-import { explicitYes, normalize, openingYes } from "./lexicon";
+import { callbackRequest, differentAddress, hasNegation, normalize, openingYes } from "./lexicon";
 import { maskPIIWithMap } from "./pii";
 import {
   formatIstDate,
@@ -36,7 +35,9 @@ import {
   noPromiseText,
   openingText,
   optOutConfirmText,
+  pincodeChoicesText,
   pincodeNotServedText,
+  pincodeRetryText,
   politeCloseAbuseText,
   prepaidDoneText,
   reattemptDoneText,
@@ -60,6 +61,9 @@ import type {
   Phase,
   TmsAction,
 } from "./types";
+
+// Private, serializable state. Older conversations start with no failed PINs.
+type ConversationState = AgentState & { pincodeFailures?: number };
 
 const VALID_LANGS = new Set<Lang>(["en", "hinglish", "hi", "ta", "kn"]);
 const FINISHED_BOOKING_OUTCOMES = new Set<Outcome>([
@@ -303,7 +307,7 @@ export async function agentStep(
   const lang = VALID_LANGS.has(proposal.language) ? proposal.language : state.lang;
   const dates = getAllowedReattemptDates(now);
   const pending = state.phase.startsWith("confirm_") ? state.pending : undefined;
-  const base: AgentState = {
+  const base: ConversationState = {
     ...state, turns, lang, pending: undefined, slotDraft: undefined, unclearCount: 0, blockedConfirmations: 0,
   };
 
@@ -337,8 +341,15 @@ export async function agentStep(
     return result;
   }
 
-  function askForSlot() {
-    return reply("collect_slot", askSlotText(lang, dates, tone, today));
+  function askForSlot(changes: Partial<AgentState> = {}) {
+    return reply("collect_slot", askSlotText(lang, dates, tone, today), changes);
+  }
+
+  const keep = { pending, slotDraft: state.slotDraft, blockedConfirmations: state.blockedConfirmations };
+  function unclear(message: string) {
+    const unclearCount = state.unclearCount + 1;
+    if (unclearCount >= 2) return handoff(unclearCount);
+    return reply(state.phase, message, { ...keep, unclearCount });
   }
 
   function repeat(action: TmsAction) {
@@ -359,21 +370,47 @@ export async function agentStep(
   // Use the customer's words even when the model mistakes a withdrawal
   // for an interruption or an agreement with the return.
   if (pending?.type === "rto" && withdrawing) extracted = fallback;
+
   const text = normalize(customerText);
+  const collectingAddress = state.phase === "collect_address";
+  if (collectingAddress && base.pincodeFailures === 2 && !hasNegation(text)
+      && !fallback.pincode && !fallback.line1 && !fallback.landmark) {
+    if (callbackRequest.test(text)) return handoff();
+    if (differentAddress.test(text)) {
+      return reply("collect_address", askAddressMissingText(lang, missingFields({}), tone), { collected: {} });
+    }
+  }
+
+  // An explicit return to the saved address withdraws any pending edit.
+  if ((collectingAddress || pending?.type === "address") && keepsOriginalAddress(customerText, collectingAddress)
+      && !fallback.pincode && !houseOriginals.length
+      && !["refuse", "not_ordered", "abuse", "off_topic"].includes(fallback.intent)) {
+    return askForSlot({ collected: {} });
+  }
+
   const leadingYes = openingYes.test(text);
   const restatement = (pending?.type === "reattempt" && proposal.intent === "provide_slot")
     || (pending?.type === "address" && proposal.intent === "provide_address")
-    || (pending?.type === "payment_mode" && proposal.intent === "want_prepaid")
-    || (pending?.type === "rto" && (isExplicitRefusal(customerText)
-      || (["refuse", "not_ordered"].includes(extracted.intent) && explicitYes.test(text))));
+    || (pending?.type === "payment_mode" && proposal.intent === "want_prepaid");
   const interruption = ["abuse", "refund_or_discount", "off_topic", "question"].includes(extracted.intent);
-  if (pending && !withdrawing && !interruption && (proposal.intent === "confirm_yes" || leadingYes || restatement)) {
-    const { date, weekday, dayOffset, slot } = proposal;
-    const details = { date, weekday, dayOffset, slot, ...incoming };
-    const consent = checkExplicitConsent(customerText, pending, now, details);
-    if (consent.allowed) return commit(pending);
+  const candidate = !interruption && (proposal.intent === "confirm_yes" || leadingYes || restatement);
+  const { date, weekday, dayOffset, slot } = proposal;
+  const details = { date, weekday, dayOffset, slot, ...incoming };
+  const consent = pending && !withdrawing && (pending.type === "rto" || candidate)
+    ? checkExplicitConsent(customerText, pending, now, details) : undefined;
 
-    if (fallback.intent === "unclear" || fallback.intent === "question") {
+  // Re-read an ambiguous return once, regardless of the model label. Keep
+  // withdrawals, explicit interruptions and new plans on their own paths.
+  const ambiguous = fallback.intent === "unclear" || fallback.intent === "question";
+  // A wrong contact can trigger "not_ordered" without denying ownership.
+  const unresolved = ambiguous || (fallback.intent === "not_ordered" && consent?.reason === "not_affirmative");
+  if (pending?.type === "rto" && consent && !consent.allowed && unresolved && !hasAddress && !hasSchedule(details)) {
+    return unclear(readBack(pending));
+  }
+
+  if (pending && consent && !interruption) {
+    if (consent.allowed) return commit(pending);
+    if (ambiguous) {
       // The model may have understood a correction in words unknown to the fallback.
       if (hasAddress) {
         extracted = { ...model, intent: "provide_address" };
@@ -444,11 +481,18 @@ export async function agentStep(
     const collected = { ...previous, ...incoming };
     if (incoming.pincode) {
       const pin = incoming.pincode;
-      const check = /^\d{6}$/.test(pin) ? await deps.checkPincode(pin) : undefined;
+      const malformed = !/^\d{6}$/.test(pin);
+      const check = malformed ? undefined : await deps.checkPincode(pin);
       if (!check?.serviceable || check.valid === false) {
         delete collected.pincode;
-        return reply("collect_address", pincodeNotServedText(lang, pin, !check, tone), { collected });
+        if (!malformed && !check) return reply("collect_address", pincodeRetryText[lang], { collected });
+        base.pincodeFailures = (base.pincodeFailures ?? 0) + 1;
+        if (base.pincodeFailures >= 3) return handoff();
+        const prompt = base.pincodeFailures === 2
+          ? pincodeChoicesText[lang] : pincodeNotServedText(lang, pin, malformed || check?.valid === false, tone);
+        return reply("collect_address", prompt, { collected });
       }
+      delete base.pincodeFailures;
     }
     const { line1, landmark, city = ndr.city, pincode } = collected;
     if (!line1 || !landmark || !pincode) {
@@ -477,7 +521,6 @@ export async function agentStep(
     return askForSlot();
   }
 
-  const keep = { pending, slotDraft: state.slotDraft, blockedConfirmations: state.blockedConfirmations };
   if (pending) {
     const reason = checkExplicitConsent(customerText, pending, now).reason;
     if (extracted.intent === "question" || reason === "wait" || reason === "hedge" || reason === "negation") {
@@ -485,7 +528,5 @@ export async function agentStep(
     }
   }
   if (extracted.intent === "question") return reply(state.phase, redirectOffTopicText(lang, state.phase, tone), keep);
-  const unclearCount = state.unclearCount + 1;
-  if (unclearCount >= 2) return handoff(unclearCount);
-  return reply(state.phase, unclearReaskText(lang, state.phase, tone), { ...keep, unclearCount });
+  return unclear(unclearReaskText(lang, state.phase, tone));
 }

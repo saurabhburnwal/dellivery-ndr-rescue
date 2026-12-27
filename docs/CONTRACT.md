@@ -1,205 +1,132 @@
-# Build contract: Dellivery NDR Rescue
+# Dellivery NDR Rescue build contract
 
-This file is the shared contract for everyone working on the repo. Change it before you change code that depends on it. One owner per file. Do not commit secrets. Do not commit the raw pilot pack (`ndr_events.jsonl` contains names and phone numbers).
+Update this contract before changing code that depends on it. Keep one owner per file. Keep API keys and customer phone numbers out of logs. Do not commit secrets or the raw pilot pack. Use the scrubbed fixtures under `tests/fixtures`.
 
-## Stack
+## Stack and settings
 
-- Next.js 15 App Router, TypeScript strict, Tailwind v4, Node runtime (never edge) for every API route.
-- Postgres through Drizzle ORM with the `postgres` driver (`prepare: false`, so the Neon pooler works). Use local Docker Postgres for development and Neon in production. Read the connection string from `DATABASE_URL`.
-- `zod` for validation and `vitest` for tests.
-- LLM: Gemini through `@google/genai` is primary. Groq through `groq-sdk` is the fallback. Speech uses Sarvam (Saaras STT, Bulbul TTS) first and Gnani Vachana (Prisma STT, Timbre TTS) as backup over REST.
-- Twilio (`twilio` SDK) places real phone calls.
-- Hosting is Vercel. Long API routes set `export const maxDuration = 120`.
+The app uses Next.js 15 App Router, strict TypeScript, Tailwind CSS 4, Node.js API routes, Zod and Vitest. Drizzle uses the `postgres` driver with `prepare: false`. The [setup guide](../README.md#local-setup) covers [the example settings](../.env.example). `src/lib/env.ts` parses settings on demand. Drizzle migrations need `DATABASE_URL` before the app starts.
 
-## Environment (src/lib/env.ts parses these with zod; every value except TMS_BASE_URL is optional at build time)
+## TMS interface
 
-TMS_BASE_URL, TMS_API_KEY, TMS_TENANT_ID, DATABASE_URL, GEMINI_API_KEY, GROQ_API_KEY, SARVAM_API_KEY, GNANI_API_KEY, TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER, EVAL_HOOKS_ENABLED, OPS_USERS (`email:password,email:password`), SESSION_SECRET, CRON_SECRET, PUBLIC_BASE_URL, REMINDER_AFTER_MINUTES, VOICE_AFTER_MINUTES.
+`src/lib/tms/client.ts` appends `/v1` to `TMS_BASE_URL` and sends `Authorization: Bearer <key>`. The configured key serves demo creation, polling and webhooks. Eval supplies a key when starting the conversation. `src/lib/tms/types.ts` defines the response schemas. Scrubbed responses are under `tests/fixtures/tms`.
 
-## TMS sandbox (facts from its docs page)
+| Request | Input and response |
+| --- | --- |
+| `GET /v1/ndr` | Query by `awb` or use `status`, `page` and `per_page`. The client maps `data` and `next_page` to `items` and `nextPage`. A null next page ends the list. |
+| `GET /v1/shipments/{awb}` | Shipment state and `timeline`. |
+| `GET /v1/pincodes/{pincode}` | The client reads `serviceable` and keeps the raw response. |
+| `POST /v1/webhooks` | Send `{url}`. `scripts/register-webhook.ts` includes the TMS webhook signature in the URL. |
+| `POST /v1/sandbox/ndr` | Send `{reason_code, language, customer_name}` and receive an NDR snapshot. |
 
-- Auth header: `Authorization: Bearer <key>`. Limit: 30 requests per minute per key, answered with `429` plus `Retry-After`. Random 5xx errors happen, so retry them.
-- `GET /v1/ndr?status=open|closed&page=1&per_page=50` (with `next_page: null` on the last page); `?awb=` returns one record.
-- `GET /v1/shipments/{awb}` returns the shipment, its status and its timeline.
-- `POST /v1/shipments/{awb}/reattempt {"date":"YYYY-MM-DD","slot":"morning|afternoon|evening","note"}`
-- `POST /v1/shipments/{awb}/address {"line1","landmark","city","pincode"}`
-- `POST /v1/shipments/{awb}/payment-mode {"mode":"prepaid"}`
-- `POST /v1/shipments/{awb}/rto {"reason"}`
-- `POST /v1/shipments/{awb}/opt-out {}`
-- `GET /v1/pincodes/{pincode}` returns serviceability.
-- `POST /v1/webhooks {"url"}` delivers `ndr.created` events. `POST /v1/sandbox/ndr {"reason_code","language","customer_name"}` creates a test NDR.
-- Writes accept an `Idempotency-Key` header. Re-attempt dates must fall between today and 3 days ahead (IST), and never on a Sunday.
-- The tests use a TMS that sometimes loses the response to a write that succeeded.
-- Every key gets its own copy of the 2,000 NDRs, with its own AWB and NDR id prefix. Never hard-code AWBs.
-- Real response shapes are in `tests/fixtures/tms/*.json` (scrubbed). Each file holds `{status, headers, body}`. The facts the probe found:
-  - The NDR list is `{data: NdrEvent[], page, per_page, total, next_page}`. `?awb=` uses the same shape with one item.
-  - Errors look like `{error: {code, message}}`:
-    - `422 BAD_DATE` means the date is outside the allowed range or on a Sunday.
-    - `422 NOT_SERVICEABLE` means the address pincode is not served.
-    - `409 OPTED_OUT` means the customer opted out, so the action is refused.
-    - `404 NOT_FOUND` means there is no such shipment.
-  - A 4xx is final: do not retry it.
-  - A successful write returns `{awb, status, next_attempt, address, payment_mode, payment_link, opted_out}`. Replaying the same `Idempotency-Key` returns the same body with the header `idempotent-replay: true`.
-  - `GET /v1/pincodes/{pin}` returns `{pincode, valid, serviceable}`.
-  - `GET /v1/shipments/{awb}` adds a `timeline: [{event, at, detail}]` list. Event names include `DELIVERY_FAILED`, `ADDRESS_UPDATED`, `PAYMENT_LINK_SENT` and `CUSTOMER_OPTED_OUT`.
-  - The probe also saw real random 500s on GET requests.
+Shipment writes use `POST /v1/shipments/{awb}/{operation}`. The action type selects the operation and stays out of the JSON body.
 
-## Area A: backend core (owner: Codex)
+| `TmsAction.type` | Operation | Body fields |
+| --- | --- | --- |
+| `reattempt` | `reattempt` | `date` in `YYYY-MM-DD`, `slot`, optional `note` |
+| `address` | `address` | `line1`, `landmark`, `city`, `pincode` |
+| `payment_mode` | `payment-mode` | `{"mode":"prepaid"}` |
+| `rto` | `rto` | `reason` |
+| `opt_out` | `opt-out` | `{}` |
 
-Files: `src/lib/env.ts`, `src/lib/db/**`, `drizzle.config.ts`, `drizzle/**`, `src/lib/tms/**`, `src/lib/crypto.ts`, `src/lib/timeline.ts`, `src/lib/orchestrator.ts`, `src/lib/auth.ts`, `src/middleware.ts`, `src/app/api/eval/**`, `src/app/api/chat/**`, `src/app/api/ops/**`, `src/app/api/webhooks/**`, `src/app/api/cron/**`, `tests/tms/**`, `tests/orchestrator/**`.
+A successful shipment write returns `awb`, `status`, `next_attempt`, `address`, `payment_mode`, `opted_out` and optionally `payment_link`. A replay can carry `idempotent-replay: true`. Registration and sandbox creation use fresh UUIDs for `Idempotency-Key`. Shipment updates use the journal key `${ndrId}:${actionType}`, including the underscore in `payment_mode` and `opt_out`.
 
-### TmsClient (src/lib/tms/client.ts)
+The PostgreSQL bucket allows 28 requests per hashed key in each clock minute of the database. Customer turns, demo creation, eval calls and operator actions may use all 28. Background work leaves 16 of them free and stops until the next tick instead of waiting. A local bucket covers database errors. The client retries 429, 5xx, network failures, timeouts and invalid success responses within a shared deadline. It honors `Retry-After` and allows up to six attempts of at most 10 seconds each. Other 4xx errors are final. An uncertain write gets one shipment lookup if time remains. An unconfirmed result is `unknown`.
 
-```ts
-export class TmsClient {
-  constructor(opts: { baseUrl: string; apiKey: string; fetchImpl?: typeof fetch; sleep?: (ms: number) => Promise<void>; deadline?: number; priority?: 'interactive' | 'background' });
-  listNdr(q: { status?: 'open' | 'closed'; page?: number; perPage?: number; awb?: string }, budget?: { remaining: number }): Promise<{ items: NdrEvent[]; nextPage: number | null }>;
-  getNdrByAwb(awb: string): Promise<NdrEvent | null>;
-  getShipment(awb: string): Promise<Shipment>;
-  checkPincode(pincode: string): Promise<{ serviceable: boolean; raw: unknown }>;
-  write(awb: string, action: WriteAction, idempotencyKey: string): Promise<WriteResult>; // reattempt | address | payment-mode | rto | opt-out
-  registerWebhook(url: string): Promise<unknown>;
-  createSandboxNdr(body: { reason_code: string; language: string; customer_name: string }): Promise<NdrEvent>;
-}
-```
+## Storage and orchestration
 
-- Each API key has 28 requests per fixed database clock minute across instances, with a local fallback. A 429 pauses the key for `Retry-After`, even across a minute boundary.
-- Customer, demo, eval and ops requests can use all 28. They retry on 5xx, 429, network errors and timeouts (10 s per request). Make at most 6 attempts, with backoff of `min(8000, 500 * 2^n)` plus jitter. Background requests leave 16 available and defer to a later tick instead of waiting for quota, a pause or a retry.
-- A write sends the **same** `Idempotency-Key` on every retry. If the result is still unknown after the retries, call `getShipment` to verify, and return `{ status: 'unknown' }` if it can't be confirmed.
-- Idempotency key format: `${ndrId}:${actionType}`. Record it in table `tms_writes` before the first send.
-- Never log the API key or customer phone numbers.
+The [data model](../ARCHITECTURE.md#data-model) lists the tables and columns in `src/lib/db/schema.ts`. The agent types live in `src/lib/agent/types.ts`. Database channels are `web`, `eval`, `voice` and `twilio`.
 
-### Database (src/lib/db/schema.ts)
+`src/lib/db/lifecycle.ts` treats `active` and `awaiting_confirmation` as open. The other statuses are `resolved`, `rto`, `opted_out`, `handed_off`, `closed` and `no_reply`. A handoff marks a conversation for attention. The operator must still enable takeover to reply.
 
-- `conversations`:
-  - Identity and source: id (text pk), token (unique, random, used in the customer link `/c/{token}`), awb, ndr_id, tms_key_enc (AES-256-GCM of the TMS key, using SESSION_SECRET), reason_code, brand, lang.
-  - Lifecycle: status (`active | awaiting_confirmation | resolved | rto | opted_out | handed_off | closed | no_reply`), outcome (text, nullable), agent_state (jsonb), human_takeover (bool), channel (`web | eval | voice | twilio`).
-  - Stored data: ndr (jsonb snapshot).
-  - Timestamps: created_at, first_contact_at, last_customer_at, resolved_at, reminder_sent_at, voice_call_at.
-- `messages`: id, conversation_id, role (`customer | agent | ops | system`), text, channel, created_at.
-- `timeline_events`: id, awb, conversation_id, type, data (jsonb), created_at. Types are: `ndr_received, message_sent, message_received, outcome_extracted, pincode_checked, tms_write_attempt, tms_write_ok, tms_write_retry, tms_write_unknown, tms_write_failed, reminder_sent, voice_call_started, voice_call_ended, handoff, takeover_on, takeover_off, opt_out`.
-- `tms_writes`: idempotency_key (pk), awb, action, payload (jsonb), status (`pending | ok | unknown | failed`), attempts, last_error, created_at, updated_at.
-- `tms_buckets` stores the remaining requests, clock minute and pause for each key hash. The ingest job in `job_claims` stores the next older page in `next_page` per key hash.
-- `brand_configs` (G2): brand (pk), tone (`friendly | formal`), allowed_actions (text[]), languages (text[]), updated_at.
-- `llm_usage`: id, conversation_id, provider, model, input_tokens, output_tokens, cost_inr (numeric), created_at.
-- `voice_calls`: id, conversation_id, kind (`browser | twilio`), status, twilio_sid, started_at, ended_at.
+- `startConversation({awb, tmsApiKey, channel}, deadline?)` returns `{conversationId, token, messages}`. The same AWB and key reuse the stored opening. A new lookup by AWB rejects missing or closed NDRs. Demo creation and open NDR polling already have snapshots. The app skips snapshots marked opted out.
+- `handleCustomerMessage({conversationId, text, channel, clientId?, pendingId?}, deadline?)` returns `{messages, status, finished}`. The inbox commits each message before waiting for a **30-second conversation lease**, renewed every **10 seconds** while owned and unexpired. The worker handles queued turns in message ID order.
+- `src/lib/orchestrator/turn.ts` checks the takeover version and opt-out flag around automated work. `src/lib/tms/journal.ts` commits each write before sending it and rechecks eligibility on every attempt. A failed or unknown booking goes to `handed_off` without a success reply. An opt-out remains effective locally even on write failure.
+- `sendReminderIfDue(conversationId, now, manual?)` returns a boolean. Automatic reminders and follow-up browser calls exclude eval conversations. By default they become eligible 2 and 4 minutes after first contact respectively. A customer reply stops this sequence.
+- `runTick` handles reminders and calls, resumes queued turns, checks eligible `pending` or `unknown` writes last updated at least 120 seconds ago and polls open NDRs when configured. Successful chat and ops conversation-list GETs schedule `tickIfDue`, which uses `job_claims` to space those ticks at least 20 seconds apart. The cron endpoint runs a tick directly.
 
-### Orchestrator (src/lib/orchestrator.ts)
+## HTTP routes
 
-```ts
-startConversation(input: { awb: string; tmsApiKey: string; channel: Channel }): Promise<{ conversationId: string; token: string; messages: { text: string }[] }>;
-handleCustomerMessage(input: { conversationId: string; text: string; channel: Channel }): Promise<{ messages: { text: string }[] }>;
-sendReminderIfDue(conversationId: string, now: Date): Promise<boolean>;
-```
+Bodies are JSON unless indicated. Shapes below list field names. Message POSTs require nonblank `text`. Text replies use `{text}` entries.
 
-- `startConversation` reads the NDR once with `getNdrByAwb`, stores the snapshot, writes the timeline and returns the agent's opening message. Calling it again for the same awb and key returns the existing conversation.
-- `handleCustomerMessage` stores the message. If `human_takeover` is on, it returns `[]` and the ops person replies. Otherwise it runs `agentStep` and executes its `actions` in order through `TmsClient.write`, logging the timeline around each write.
-- Replies go out only after every write has finished. If a write fails or stays unknown, reply with `writeFailedMessage(lang)` and set the status to `handed_off`.
-- Update the status and outcome from the agent state, and log LLM usage.
+### Evaluation and customer chat
 
-### HTTP routes (exact)
+Both eval routes return 404 unless `EVAL_HOOKS_ENABLED=true`. Customer chat uses the secret link token. The eval conversation ID and the chat token are different values.
 
-- `POST /api/eval/conversations` takes `{awb, tms_api_key}` and returns `{conversation_id, messages:[{text}]}`. Return 404 unless `EVAL_HOOKS_ENABLED=true`.
-- `POST /api/eval/conversations/{id}/messages` takes `{text}` and returns `{messages:[{text}]}` once all work is done.
-- Customer chat (no login, the token is the secret):
-  - `GET /api/chat/{token}` returns `{conversation, messages}`.
-  - `POST /api/chat/{token}` takes `{text}` and returns `{messages}`.
-- Ops (session cookie required):
-  - `GET /api/ops/conversations?status=&reason=&brand=&lang=&q=` returns `{conversations, total}`. Filters and search apply before the 100-row limit. The total counts all matches. Handed-off conversations and human takeovers come first, with newest creation time first within each group.
-  - `GET /api/ops/conversations/{id}` returns `{conversation, messages, timeline}`.
-  - `POST /api/ops/conversations/{id}/takeover` takes `{on}`.
-  - `POST /api/ops/conversations/{id}/messages` takes `{text}`.
-  - `GET /api/ops/metrics` returns `{contacted, resolved, rescuedPct, medianMinutesToResolve, costPerRescueInr, byStatus, byReason}`.
-  - `POST /api/ops/demo-ndr` takes `{reason_code, language}`, creates a sandbox NDR, starts its conversation and returns `{conversationId, chatUrl}`.
-  - `POST /api/ops/ingest` uses interactive priority. Both manual and scheduled ingest make at most three page requests and start at most ten conversations per run. They read page 1 first, then resume older pages from the shared cursor and wrap to page 2 at the end.
-  - `GET|PUT /api/ops/brands` reads and edits brand settings.
-- `POST /api/auth/login` and `POST /api/auth/logout` use credentials from `OPS_USERS`; the session is a signed cookie made with `jose`.
-- `POST /api/webhooks/tms` handles `ndr.created` and starts a conversation.
-- `GET /api/cron/tick` requires `Authorization: Bearer CRON_SECRET`. It sends due reminders, starts due voice calls, resumes queued turns and reconciles unsettled writes before ingest. Chat and console polling schedule due ticks with `after()`.
+| Route | Request | Response |
+| --- | --- | --- |
+| `POST /api/eval/conversations` | `{awb, tms_api_key}` | `{conversation_id, messages}` |
+| `POST /api/eval/conversations/{id}/messages` | `{text}` | `{messages}` after turn processing. A busy turn returns 503. |
+| `GET /api/chat/{token}` | No body | `{conversation, messages, incomingCall}` with message history, including `clientId`. |
+| `POST /api/chat/{token}` | `{text, channel?, clientId?, pendingId?}`. Channel defaults to `web` and also accepts `voice`. | `{messages}`. A busy turn returns 409 with `retryable: true`. |
+| `POST /api/chat/{token}/call` | `{action}` with `start`, `accept`, `decline` or `end` | `{incomingCall}`. The first successful acceptance also returns `greeting` and `lang`. |
 
-## Area B: agent (owner: agy)
+`incomingCall` is null or a browser call with a string `id` and `status` of `ringing` or `active`. The chat GET also maintains active browser call heartbeats.
 
-Files: `src/lib/agent/**`, `tests/agent/**`. `src/lib/agent/types.ts` is the authoritative type file; the block below summarises it. Pure TypeScript. The only network access goes through the injected `deps` (LLM and pincode).
+`conversation.slotDraft` holds partial choices. `conversation.pending.id`, when present, identifies the proposed action and its slot or address fields. The Confirm button sends that value as `pendingId`. If it is stale, the server reads back the current proposal or repeats the latest agent message in an open automated chat.
 
-```ts
-export type Lang = 'en' | 'hinglish' | 'hi' | 'ta' | 'kn';
-export type ReasonCode = 'CUSTOMER_NOT_REACHABLE' | 'ADDRESS_ISSUE' | 'FUTURE_DELIVERY_REQUESTED' | 'CUSTOMER_REFUSED' | 'COD_NOT_READY';
-export type Slot = 'morning' | 'afternoon' | 'evening';
-export interface NdrContext { awb: string; ndrId: string; reasonCode: ReasonCode; brand: string; preferredLanguage: Lang | null; codAmount: number; city: string; attemptNo: number; firstName?: string }
-export type Intent = 'provide_slot' | 'provide_address' | 'confirm_yes' | 'confirm_no' | 'want_prepaid' | 'refuse' | 'not_ordered' | 'stop' | 'abuse' | 'refund_or_discount' | 'off_topic' | 'question' | 'unclear';
-export interface Extraction { intent: Intent; language: Lang; dayOffset?: number; weekday?: string; date?: string; slot?: Slot; line1?: string; landmark?: string; pincode?: string; city?: string }
-export type TmsAction =
-  | { type: 'reattempt'; date: string; slot: Slot; note?: string }
-  | { type: 'address'; line1: string; landmark: string; city: string; pincode: string }
-  | { type: 'payment_mode'; mode: 'prepaid' }
-  | { type: 'rto'; reason: string }
-  | { type: 'opt_out' };
-export interface AgentState { phase: Phase; lang: Lang; pending?: TmsAction; collected: { line1?: string; landmark?: string; pincode?: string; city?: string }; refusalClarified: boolean; reminderSent: boolean; optedOut: boolean; outcome?: 'reattempt' | 'address_update' | 'prepaid' | 'rto' | 'opt_out' | 'close_politely' | 'no_reply' | 'handoff'; turns: number }
-export interface AgentDeps { extract(maskedText: string, ctx: { phase: Phase; lang: Lang; reasonCode: ReasonCode; today: string }): Promise<Extraction & { usage?: LlmUsage }>; checkPincode(pin: string): Promise<{ serviceable: boolean }>; now(): Date; brand?: BrandConfig }
-export function openingMessage(ndr: NdrContext, brand?: BrandConfig): { state: AgentState; replies: string[] };
-export function agentStep(state: AgentState, ndr: NdrContext, customerText: string, deps: AgentDeps): Promise<{ state: AgentState; replies: string[]; actions: TmsAction[]; usage?: LlmUsage }>;
-export function reminderMessage(state: AgentState, ndr: NdrContext): string;
-export function writeFailedMessage(lang: Lang): string;
-export function maskPII(text: string): { masked: string; found: string[] };
-export function createLlmExtractor(env: { geminiKey?: string; groqKey?: string }): AgentDeps['extract']; // Gemini first, then Groq, then a keyword fallback
-```
+The browser reuses the same `clientId` UUID on retries. The server returns linked replies for a completed turn and can resume a queued turn.
 
-Rules the agent must follow:
-- **Writes only after an explicit yes.** Read the fixed request back, then emit the action on `confirm_yes`.
-- **Hard rules in code, not in the LLM:**
-  - Re-attempt dates run from today to today+3 in IST, never on a Sunday. Reject and re-offer when a date breaks this.
-  - Map a time of day to a slot: morning before 12, afternoon 12–16, evening after 16. Map 'shaam' to evening.
-  - The pincode must be 6 digits and pass `checkPincode` before the address is read back.
-- **Per reason:**
-  - `CUSTOMER_NOT_REACHABLE` and `FUTURE_DELIVERY_REQUESTED`: collect a slot.
-  - `ADDRESS_ISSUE`: collect line1, landmark and pincode. City defaults to the NDR city.
-  - `COD_NOT_READY`: offer prepaid. The TMS sends the payment link.
-  - `CUSTOMER_REFUSED` or `not_ordered`: clarify once, then emit rto on insistence.
-- **Global, at any phase:**
-  - `stop`: emit `opt_out`, send one confirmation, then nothing more.
-  - `abuse`: close politely, with no write.
-  - `refund_or_discount`: never promise anything; steer back to the delivery.
-  - `off_topic`: steer back.
-  - `unclear`: re-ask once, then hand off.
-- **Reply language:** answer in the customer's language (en, Hinglish in Roman script, Hindi in Devanagari, Tamil in Tamil script, Kannada in Kannada script). Switch when the customer switches. Use English when it is unknown.
-- **Data sent to the LLM:** masked customer text and safe context only, never names or phone numbers. The LLM returns strict JSON validated by zod. The keyword fallback alone must handle STOP, yes/no, slot words and pincodes.
-- **Gold labels:** they live in the sample conversations (`gold.action`, `gold.day_offset`, `gold.slot`, `gold.must_reject_pincode`). Day offset counts from today in IST.
+### Operators, webhooks and cron
 
-## Area C: UI (lead with Stitch, then Codex)
+`POST /api/auth/login` takes `{email, password}` and checks `OPS_USERS`. Five failures for the same normalized email block login until the 10-minute window expires. Success sets the signed `ndr_ops` cookie for 12 hours. `POST /api/auth/logout` clears it. Without a valid session `/console` redirects to `/login` and the ops API returns 401.
 
-Files: `src/app/(ops)/**`, `src/app/c/**`, `src/app/login/**`, `src/components/**`, `src/app/manifest.ts`, `public/icons/**`.
-- Customer chat `/c/{token}`: mobile-first, WhatsApp-style (no WhatsApp name or logo), shown in a phone frame on desktop, with a call button for the voice flow. Hindi, Tamil and Kannada text must render in their own scripts.
-- Ops console `/console`: desktop-first. It has a live list with filters (status, reason, brand, language, search), polling every 3 s. It also has a conversation view with the timeline, a takeover toggle and manual reply, a metrics bar, a brand settings page, and a demo panel (create a test NDR, show its QR code and link).
-- PWA: `manifest.ts` plus icons only. No service worker.
+| Operator route | Behavior |
+| --- | --- |
+| `GET /api/ops/conversations` | Returns `{conversations, total}`: at most 100 rows, with handed-off chats and takeovers first, then the newest. `total` counts all matches. Optional filters are `status`, `reason`, `brand`, `lang` and `q`. |
+| `GET /api/ops/conversations/{id}` | Returns `{conversation, messages, timeline}`. The conversation omits the encrypted key and lease fields. |
+| `POST /api/ops/conversations/{id}/takeover` | Takes `{on}` and returns `{humanTakeover}`. Enabling takeover closes open calls. |
+| `POST /api/ops/conversations/{id}/messages` | Takes `{text}` and returns `{messages}`. Requires takeover or returns 409. Opted-out chats get no reply. |
+| `POST /api/ops/conversations/{id}/call` | `{"kind":"browser"}` returns `{incomingCall}`. `{"kind":"twilio"}` calls the demo phone and returns `{sid}`. |
+| `POST /api/ops/conversations/{id}/remind` | Requests the single reminder without waiting for the timer. Returns `{sent}`. |
+| `POST /api/ops/demo-ndr` | Takes `{reason_code, language}` and returns `{conversationId, chatUrl}`. |
+| `POST /api/ops/ingest` | Requests at most 3 pages of 50 open NDRs and starts at most 10 new chats. It reads page 1, then continues older pages from a saved cursor. Returns `{started}`. |
+| `GET /api/ops/brands` | Returns `{brands}`. |
+| `PUT /api/ops/brands` | Takes `{brand, tone, allowedActions, languages}` and returns `{brand}` containing the saved configuration. |
+| `GET /api/ops/metrics` | Returns `contacted`, `resolved`, `rescuedPct`, `medianMinutesToResolve`, `costPerRescueInr`, `byStatus`, `byReason`, `byLanguage`, `optedOut`, `handedOff`, `awaitingReply` and `repeatedWritesPrevented`. |
 
-## Area D: voice and extras (after the core is live)
+`POST /api/webhooks/tms?sig={signature}` checks a shared signature derived from `SESSION_SECRET`. It accepts `ndr.created` in `event` or `type` and looks for the AWB in `data.awb`, `data.ndr.awb`, `ndr.awb` or `awb`. Other event names return `{ignored:true}`.
 
-- `POST /api/voice/stt` uses the conversation language when known and detects it otherwise. Hinglish transcripts stay in Latin script. Gnani accepts WAV, MP3, OGG, FLAC, AAC and M4A. WebM requires Sarvam. `POST /api/voice/tts` returns WAV audio from the selected provider.
-- A browser call screen `/c/{token}/call` that runs the same orchestrator with channel `voice`.
-- Twilio:
-  - `POST /api/voice/twilio/start {conversationId}` places the call.
-  - `/api/voice/twilio/twiml` uses `<Play>` with a signed TTS URL backed by Sarvam or Gnani and `<Gather input="speech">`.
-- G1: `scripts/eval-harness.ts` replays `sample_conversations.jsonl` from a path passed as an argument and reports outcome accuracy and ₹ per rescued shipment.
+`GET /api/cron/tick` requires `Authorization: Bearer <CRON_SECRET>` and returns `{reminders, voiceDue, ingested}`. `voiceDue` lists conversation IDs for browser calls started by that tick.
 
-## Tool names
+## Agent rules
 
-The agent's actions are named after the TMS endpoints: `reattempt`, `address`, `payment_mode`, `rto`, `opt_out`, `check_pincode`. Keep these names unchanged.
+`src/lib/agent/index.ts` exports `openingMessage`, `agentStep`, `reminderMessage`, `writeFailedMessage`, `maskPII` and `createLlmExtractor`. `agentStep(state, ndr, customerText, deps)` returns the next state, replies, actions and optional usage. The dependencies supply extraction, pincode checks, time and optional brand configuration.
 
-## Calls between UI, chat and voice (added after the first merge)
+| Starting reason | Initial phase and next step |
+| --- | --- |
+| `CUSTOMER_NOT_REACHABLE`, `FUTURE_DELIVERY_REQUESTED` | `collect_slot` asks for a day and time. |
+| `ADDRESS_ISSUE` | `collect_address` requires a street line, landmark and serviceable six-digit pincode. City defaults to the NDR city. |
+| `COD_NOT_READY` | `offer_prepaid` offers an online payment link. Accepting the offer leads to a separate read-back. |
+| `CUSTOMER_REFUSED` | `clarify_refusal` checks whether the customer still wants delivery. The opening counts as the clarification. |
 
-- **Never dial a number from TMS data.** Real phone calls go only to `DEMO_CALL_TO` (a number the owner verified in Twilio).
-- `GET /api/chat/{token}` also returns `incomingCall: { id: string; status: "ringing" | "active" } | null`. The chat page polls every 3 s and shows the incoming call screen when it is `ringing`.
-- `POST /api/chat/{token}` accepts `{ text, channel?: "web" | "voice" }` (default `web`).
-- `POST /api/chat/{token}/call` takes `{ action: "start" | "accept" | "decline" | "end" }` and returns `{ incomingCall }`. `start` is the customer tapping the call button. `accept` returns `{ incomingCall, greeting: string, lang }` so the page can speak first.
-- `POST /api/ops/conversations/{id}/call` takes `{ kind: "browser" | "twilio" }`. `browser` makes the customer page ring. `twilio` dials `DEMO_CALL_TO` and returns 409 with a clear message when Twilio is not configured.
-- `POST /api/ops/conversations/{id}/remind` sends the single reminder now (the demo panel's "Simulate no reply").
-- Speech: `POST /api/voice/stt` (multipart `audio`, `conversationId`) and `POST /api/voice/tts` (`{ text, lang, conversationId }`). On `503 { fallback: "browser" }` the page uses the browser's own speech APIs. `conversationId` is the id returned by `GET /api/chat/{token}`.
-- Shared look: brand tokens live in `src/app/globals.css` (`bg-primary`, `text-ink`, `bg-accent`, ...), fonts in `src/app/layout.tsx`, icons from `lucide-react`. Light theme only.
+- A slot must be today through today plus three days in IST, excluding Sundays. Before noon is `morning`, noon through 16:00 inclusive is `afternoon`, and later is `evening`. `checkPincode` is a read. Only a serviceable pincode can reach address read-back.
+- Read back a proposed delivery, address or prepaid change. Accept explicit agreement to that proposal, including agreement that repeats matching details. Read back edits again before committing. A model's `confirm_yes` label alone is insufficient.
+- Clarify a refusal once before proposing a return. In `confirm_rto` accept only a plain yes, an explicit return or cancellation request, an explicit refusal of the parcel or a statement that the customer did not order it. Otherwise repeat the read-back once, then hand off to a person if still unconfirmed.
+- An explicit `STOP` bypasses extraction, takeover and finished states. The first opt-out requests `opt_out` and one acknowledgement. Further outreach is blocked. Abuse closes politely. Refund and discount requests get a refusal. Off-topic turns are redirected. Two consecutive unclear turns lead to handoff.
+- Use `en`, `hinglish` (Latin), `hi` (Devanagari), `ta` (Tamil) or `kn` (Kannada). The opening uses the customer preference, then the first brand language, then English. Replies can switch languages. `allowedActions` restricts writes except opt-out. Tone is `friendly` or `formal`.
+- Mask recognized personal details before extraction. The [model chain](../ARCHITECTURE.md#interpretation-and-consent) tries Gemini, then Groq, then local keywords. Only the agent can propose actions. The orchestrator sends them.
 
-## Safe confirmations and resends (added after the UI review)
+## UI and voice
 
-- `GET /api/chat/{token}`: `pending` includes `id`, a short hash of the pending request (type, date, slot, address fields). The conversation also includes `slotDraft: { date?, slot? } | null`.
-- `POST /api/chat/{token}` accepts two optional fields:
-  - `pendingId`: sent by the Confirm button. If it does not match the current pending request, nothing is written and the agent reads the current request back again.
-  - `clientId`: a UUID made by the browser for each message. The server stores it with the message (unique per conversation). Sending the same `clientId` again never stores or processes the message twice; it returns the replies already given.
-- `messages[]` entries for customer messages include their `clientId`, so the page can match its own unsent bubbles.
-- A message that cannot be processed because the conversation is busy returns `409 { error, retryable: true }`. It is never dropped with a 200.
+`/c/{token}` opens chat and `/c/{token}/call` opens the call flow. `/console` shows the queue, thread and local timeline. `/console/demo`, `/console/metrics` and `/console/brands` provide the demo, reports and configuration. The web app has a manifest in `src/app/manifest.ts` and icons under `public/icons`. It has no service worker.
+
+Chat, queue, thread and demo preview poll every 3 seconds. Metrics poll every 15 seconds. Hidden tabs and tabs idle for 10 minutes pause until the user returns, except chat with a ringing or active browser call.
+
+| Route | Contract |
+| --- | --- |
+| `POST /api/voice/stt` | Multipart `audio` and `conversationId`. Returns `{text, lang}`. Maximum 1,500,000 bytes. Validated PCM WAV clips can run up to 30 seconds. Other accepted formats reserve 30 seconds. |
+| `POST /api/voice/tts` | `{text, lang, conversationId}` returns WAV audio. |
+| `GET /api/voice/tts` | Twilio playback uses signed query fields `text`, `lang`, `c` (conversation ID) and `sig`. |
+| `POST /api/voice/twilio/start` | Requires an ops session and `{conversationId}`. Returns `{sid}` on success, 409 for missing configuration or a blocked call, and 502 if dialing fails. |
+| `POST /api/voice/twilio/twiml` | Plays the greeting and gathers speech. |
+| `POST /api/voice/twilio/gather` | Receives `SpeechResult` and returns a reply or redirects to Wait for a pending turn. |
+| `POST /api/voice/twilio/wait` | Reads stored results for the call and turn. Can play the reply, pause and redirect again, or hang up. |
+| `POST /api/voice/twilio/status` | Uses `CallStatus` to update call state and returns 204. |
+
+The browser sends transcripts through chat with channel `voice`. Server speech tries Sarvam, then Gnani Vachana. Both request Latin transliteration for Hinglish and otherwise use language detection for STT. Gnani supports WAV, MP3, OGG, FLAC, AAC and M4A. It rejects WebM. HTTP 503 for unavailable speech and 429 for exhausted budget include `fallback: "browser"` for Web Speech where supported.
+
+Twilio dials only `DEMO_CALL_TO`. Its four callbacks validate `X-Twilio-Signature` against the public URL and form fields. Only Gather submits new speech with channel `twilio`. See [speech and phone calls](../ARCHITECTURE.md#speech-and-phone-calls) for budgets, retries and wait timing.
+
+## Evaluation
+
+`npm run eval` passes `tests/fixtures/samples/sample_conversations.scrubbed.jsonl` to `scripts/eval-harness.ts`. `--llm` enables configured models and `--limit N` selects the first N samples. The harness simulates serviceability and records actions locally. See [evaluation](../README.md#evaluation) for scoring and report paths.
