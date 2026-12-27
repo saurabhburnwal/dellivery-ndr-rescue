@@ -200,7 +200,10 @@ export class TmsClient {
     } catch (error) {
       if (!(error instanceof TmsError) || !error.retryable) throw error;
     }
+    return this.verifyWrite(awb, action);
+  }
 
+  async verifyWrite(awb: string, action: WriteAction): Promise<WriteResult> {
     // A lost reply does not mean the write failed. Require evidence of the
     // requested change on this shipment before confirming it to the customer.
     if (Date.now() >= this.deadline) return { status: "unknown" };

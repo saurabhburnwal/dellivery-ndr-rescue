@@ -1,11 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
-import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import type { Outcome, TmsAction } from "../agent";
+import { isExplicitRefusal } from "../agent/consent";
+import { hasNegation, normalize, plainNo, redelivery } from "../agent/lexicon";
 import { decrypt } from "../crypto";
 import { getDb, type Database } from "../db";
 import { canAutomate, ownsLease, withLease } from "../db/lease";
 import { transition } from "../db/lifecycle";
-import { conversations, tmsWrites, type Conversation } from "../db/schema";
+import { conversations, messages, tmsWrites, type Conversation } from "../db/schema";
 import { requireEnv } from "../env";
 import { isCurrentAttempt } from "../orchestrator/attempts";
 import { appendTimeline } from "../timeline";
@@ -67,6 +69,20 @@ export async function writeAction(client: TmsClient, conversation: Conversation,
   return send(client, conversation, prior, false);
 }
 
+// Handoff suppresses agent replies, but the inbox still persists withdrawals.
+// Anchor the check to write creation so it survives later lookups.
+async function bookingWithdrawn(db: Database, row: Conversation, write: Write) {
+  const replies = await db.select({ text: messages.text }).from(messages).where(and(
+    eq(messages.conversationId, row.id), eq(messages.role, "customer"), gte(messages.createdAt, write.createdAt),
+  ));
+  return replies.some(({ text }) => {
+    const normalized = normalize(text);
+    return plainNo.test(normalized) || isExplicitRefusal(text)
+      || (redelivery.test(normalized) && hasNegation(normalized))
+      || /\b(?:cancel|withdraw|revoke) (?:my |the |this )?(?:booking|slot|consent|reattempt|reschedule)\b/.test(normalized);
+  });
+}
+
 async function send(client: TmsClient, row: Conversation, write: Write, reconciling: boolean) {
   const db = getDb();
   const { idempotencyKey, action, payload, awb } = write;
@@ -77,17 +93,20 @@ async function send(client: TmsClient, row: Conversation, write: Write, reconcil
   const ref = { conversationId: row.id, awb };
   const data = { action, idempotencyKey, reconciling };
   const command = { ...payload, type: action } as TmsAction;
+  const retryBooking = action === "reattempt" && (reconciling || write.attempts > 0 || write.status === "unknown");
   let status: Write["status"];
   let lastError: string | null = null;
   let replayed = false;
   let optedOut = false;
   try {
-    const result = await client.write(awb, command, idempotencyKey, async (_, previousError) => {
+    const onAttempt = async (_: number, previousError?: string) => {
       await db.transaction(async tx => {
         // This hook runs after rate limiting and backoff, on every attempt.
-        const [owner] = await tx.select({ id: conversations.id }).from(conversations)
+        const [owner] = await tx.select({ lastCustomerAt: conversations.lastCustomerAt }).from(conversations)
           .where(allowed(row, action)).for("update");
         if (!owner) throw new Cancelled();
+        if (action === "reattempt" && owner.lastCustomerAt?.getTime() !== row.lastCustomerAt?.getTime()
+          && await bookingWithdrawn(tx, row, write)) throw new Cancelled();
         const [attempt] = await tx.update(tmsWrites).set({
           takeoverVersion: row.takeoverVersion,
           attempts: sql`${tmsWrites.attempts} + 1`, lastError: previousError ?? null, updatedAt: new Date(),
@@ -98,7 +117,10 @@ async function send(client: TmsClient, row: Conversation, write: Write, reconcil
           data: { ...data, attempt: attempt.count, previousError },
         }, tx);
       });
-    });
+    };
+    const result = retryBooking && await bookingWithdrawn(db, row, write)
+      ? await client.verifyWrite(awb, command)
+      : await client.write(awb, command, idempotencyKey, onAttempt);
     status = result.status;
     if (result.status === "ok") {
       replayed = !!result.replayed;

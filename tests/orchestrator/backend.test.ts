@@ -1089,6 +1089,48 @@ describe("turn leases and recovery", () => {
     expect(await db.select().from(tmsWrites)).toMatchObject([{ attempts: 2, status: "ok" }]);
   });
 
+  it("only looks up an uncertain booking after withdrawal, even across later ticks", async () => {
+    vi.stubEnv("TMS_API_KEY", undefined);
+    const { conversationId } = await start();
+    const booked = { ...shipment.body, awb };
+    const stale = { ...booked, status: "NDR" };
+    fetchMock.mockImplementation(async () => Response.json(stale));
+    expect((await send(conversationId)).status).toBe("handed_off");
+    expect((await send(conversationId, "Don't reschedule")).messages).toEqual([]);
+    await send(conversationId, "Thanks");
+    fetchMock.mockClear();
+
+    await runTick(new Date(Date.now() + 121_000));
+    expect(await db.select().from(tmsWrites)).toMatchObject([{ status: "unknown", attempts: 1 }]);
+    expect((await getConversationDetail(conversationId)).conversation.status).toBe("handed_off");
+    fetchMock.mockResolvedValueOnce(Response.json(booked));
+    await runTick(new Date(Date.now() + 242_000));
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      [`https://tms.test/v1/shipments/${awb}`, "GET"], [`https://tms.test/v1/shipments/${awb}`, "GET"],
+    ]);
+    expect(await db.select().from(tmsWrites)).toMatchObject([{ status: "ok", attempts: 1 }]);
+    expect(agentStep).toHaveBeenCalledOnce();
+  });
+
+  it("blocks a recovery POST if withdrawal arrives while waiting to send", async () => {
+    vi.stubEnv("TMS_API_KEY", undefined);
+    const { conversationId } = await start();
+    const write = TmsClient.prototype.write;
+    vi.spyOn(TmsClient.prototype, "write").mockResolvedValueOnce({ status: "unknown" })
+      .mockImplementationOnce(async function (this: TmsClient, ...args) {
+        const input = { conversationId, text: "Do not reschedule", channel: "eval" } as const;
+        await expect(handleCustomerMessage(input, Date.now())).rejects.toThrow("Conversation busy");
+        return write.apply(this, args);
+      });
+    await send(conversationId);
+    fetchMock.mockClear();
+    await runTick(new Date(Date.now() + 121_000));
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockResolvedValueOnce(Response.json({ ...shipment.body, awb }));
+    await runTick(new Date(Date.now() + 242_000));
+    expect(fetchMock.mock.calls.map(([, init]) => init?.method)).toEqual(["GET"]);
+  });
+
   it("blocks manual outreach before an opt-out POST returns, even when recovery must finish the write", async () => {
     vi.stubEnv("TMS_API_KEY", undefined);
     const { conversationId } = await start();
