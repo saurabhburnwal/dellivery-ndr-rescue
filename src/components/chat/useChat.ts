@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Chat } from "./model";
+import type { Chat, IncomingCall } from "./model";
 import { received, uniqueMessages, type Outgoing } from "./merge";
 
 export type Turn = { replies: string[]; chat?: Chat };
@@ -46,6 +46,13 @@ export function useChat(token: string) {
     }
   }, [url]);
 
+  const updateCall = useCallback((incomingCall: IncomingCall | null) => {
+    // Discard polls that began before the call changed on the server.
+    reading.current?.abort();
+    reading.current = null;
+    setChat(current => current && { ...current, incomingCall });
+  }, []);
+
   const missing = problem === "missing";
   useEffect(() => {
     if (missing) return;
@@ -79,7 +86,8 @@ export function useChat(token: string) {
       const { messages }: { messages: { text: string }[] } = await response.json();
       // POST replies contain no ids. Speak them directly, render only GET rows.
       const updated = await refresh();
-      setOutgoing(old => old && { ...old, state: "sent" });
+      // GET may redact contact details, so a successful send need not echo verbatim.
+      setOutgoing(old => updated ? undefined : old && { ...old, state: "sent" });
       return { replies: messages.map(m => m.text), chat: updated };
     } catch {
       // A response can be lost after the server has already stored the text.
@@ -95,5 +103,5 @@ export function useChat(token: string) {
     if (outgoing?.state === "failed") setOutgoing(undefined);
   }
 
-  return { chat, url, refresh, problem, send, outgoing, sending, editFailed };
+  return { chat, url, refresh, problem, send, outgoing, sending, editFailed, updateCall };
 }

@@ -1,11 +1,10 @@
 "use client";
 
-import { useResource } from "@/components/ops/api";
 import {
-  type ConversationRow, type Counts, label, languageCounts, languages, reasons, statuses,
+  type Counts, type Metrics, label, languages, reasons, statuses,
 } from "@/components/ops/data";
 import { Kpis, useMetrics } from "@/components/ops/Metrics";
-import { card, Feedback, Notice, PageHeader } from "@/components/ops/ui";
+import { card, Notice, PageHeader } from "@/components/ops/ui";
 
 function Chart({ title, counts, labels }: { title: string; counts: Counts; labels: Record<string, string> }) {
   const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
@@ -29,18 +28,22 @@ function Chart({ title, counts, labels }: { title: string; counts: Counts; label
   );
 }
 
-function LanguageChart({ counts }: { counts?: Counts }) {
-  // The current metrics endpoint groups only by status and reason.
-  const { data, error, refresh } = useResource<{ conversations: ConversationRow[] }>(
-    counts ? null : "/api/ops/conversations", 15000,
-  );
-  const grouped = counts ?? (data && languageCounts(data.conversations));
+function Activity({ metrics }: { metrics: Metrics }) {
+  const counts = {
+    "Awaiting reply": metrics.awaitingReply,
+    "Handed off": metrics.handedOff,
+    "Opted out": metrics.optedOut,
+    "Repeated writes prevented": metrics.repeatedWritesPrevented,
+  };
   return (
-    <div>
-      <Feedback error={error} retry={refresh} />
-      {grouped ? <Chart title="language" labels={languages} counts={grouped} /> :
-        !error && <Notice>Loading languages…</Notice>}
-    </div>
+    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:col-span-full">
+      {Object.entries(counts).map(([name, value]) => (
+        <div className={card} key={name}>
+          <dt className="text-[13px] text-ink-muted">{name}</dt>
+          <dd className="mt-1 text-xl font-semibold tabular-nums">{value.toLocaleString("en-IN")}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -52,9 +55,10 @@ export default function MetricsPage() {
       <Kpis />
       {data && (
         <div className="grid items-start gap-5 p-4 sm:p-8 lg:grid-cols-2 xl:grid-cols-3">
+          <Activity metrics={data} />
           <Chart title="status" labels={statuses} counts={data.byStatus} />
           <Chart title="reason" labels={reasons} counts={data.byReason} />
-          <LanguageChart counts={data.byLanguage} />
+          <Chart title="language" labels={languages} counts={data.byLanguage} />
         </div>
       )}
     </>

@@ -22,8 +22,8 @@ function select(id: string) {
 }
 
 function QueueRow({ row, selected }: { row: ConversationRow; selected: boolean }) {
-  const stamp = row.resolvedAt ?? row.lastCustomerAt ?? row.firstContactAt ?? row.createdAt;
-  const summary = [row.customerName, row.humanTakeover ? "Bot paused" : label(row.outcome)].filter(Boolean).join(" · ");
+  const { lastMessage } = row;
+  const stamp = lastMessage?.createdAt ?? row.createdAt;
   return (
     <li>
       <button onClick={() => select(row.id)} aria-current={selected ? "true" : undefined}
@@ -37,8 +37,11 @@ function QueueRow({ row, selected }: { row: ConversationRow; selected: boolean }
           <span className={tag}>{reasons[row.reasonCode]}</span>
           <span className={tag}>{shortLang(row.lang)}</span>
           <Status value={row.status} />
+          {row.humanTakeover && <span className={tag}>Bot paused</span>}
         </span>
-        <span className="w-full truncate text-[13px]/[18px] text-ink-muted">{summary || row.ndrId}</span>
+        <span className="w-full truncate text-[13px]/[18px] text-ink-muted">
+          {lastMessage ? label(lastMessage.role) + " · " + lastMessage.text : "No messages yet"}
+        </span>
       </button>
     </li>
   );

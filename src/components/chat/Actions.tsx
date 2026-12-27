@@ -4,7 +4,7 @@ import { formatIstDate, getAllowedReattemptDates } from "@/lib/agent/policy";
 import { slotLabel } from "@/lib/agent/templates";
 import type { Lang, Slot } from "@/lib/agent/types";
 import { labels } from "./labels";
-import { addressText, amountFor, dayLabel, maskedId, slotDraft, slots, slotText, type Chat, type Send } from "./model";
+import { addressText, amountFor, dayLabel, maskedId, readbackText, slots, slotText, type Chat, type Send } from "./model";
 
 type ActionProps = { lang: Lang; send: Send };
 const card = "card bubble flex w-[95%] flex-col gap-3 p-4 !rounded-tl-sm";
@@ -15,18 +15,19 @@ export function SlotPicker({ lang, send, chat }: ActionProps & { chat: Chat }) {
   const t = labels[lang];
   const amount = amountFor(chat);
   const days = getAllowedReattemptDates(new Date());
-  const draft = slotDraft(chat);
-  const [selected, select] = useState(draft.date ?? days[0]);
+  const { pending } = chat.conversation;
+  const draft = pending?.type === "reattempt" ? pending : null;
+  const [selected, select] = useState(draft?.date ?? days[0]);
   const date = days.includes(selected) ? selected : days[0];
-  const [slot, setSlot] = useState<Slot>(draft.slot ?? "morning");
+  const [slot, setSlot] = useState<Slot>(draft?.slot ?? "morning");
   return (
     <section className={card} aria-label={t.choose}>
       <div className="flex items-start justify-between gap-2">
         <div>
           <h2 className="text-[15px] leading-5 font-semibold">{t.reschedule}</h2>
-          <p className="mt-0.5 text-[13px] text-ink-muted tabular-nums">#{maskedId(chat.conversation.awb)}{amount && " · " + amount}</p>
+          <p className="mt-0.5 text-[13px] text-ink-muted tabular-nums">#{maskedId(chat.conversation.awb)} · {amount}</p>
         </div>
-        <span className="rounded-full bg-accent-soft px-2 py-1 text-xs font-medium text-on-accent-soft">COD</span>
+        <span className="shrink-0 rounded-full bg-accent-soft px-2 py-1 text-xs font-medium text-on-accent-soft">COD</span>
       </div>
       <div className="flex gap-1" role="group" aria-label={t.date}>
         {days.map(day => (
@@ -69,7 +70,7 @@ export function SlotChips({ lang, send }: ActionProps) {
   );
 }
 
-export function AddressForm({ lang, send }: ActionProps) {
+export function AddressForm({ lang, send, city }: ActionProps & { city: string }) {
   const t = labels[lang];
   return (
     <form className={card} onSubmit={event => {
@@ -79,7 +80,7 @@ export function AddressForm({ lang, send }: ActionProps) {
       send(addressText(field("house"), field("landmark"), field("pin"), lang));
     }}>
       <h2 className="flex items-center gap-2 text-[15px] font-semibold">
-        <MapPin size={20} className="text-primary" />{t.address}
+        <MapPin size={20} className="shrink-0 text-primary" />{t.address} · {city}
       </h2>
       {(["house", "landmark", "pin"] as const).map(name => (
         <label key={name} className="text-xs font-medium text-ink-muted">
@@ -95,20 +96,19 @@ export function AddressForm({ lang, send }: ActionProps) {
   );
 }
 
-export function ConfirmCard({ lang, send, readback }: ActionProps & { readback: string }) {
+export function ConfirmCard({ lang, send, chat }: ActionProps & { chat: Chat }) {
   const t = labels[lang];
-  const pin = readback.match(/ - (\d{6})\b/)?.[1];
-  const Icon = pin ? MapPin : CircleCheck;
+  const address = chat.conversation.pending?.type === "address";
+  const Icon = address ? MapPin : CircleCheck;
   return (
     <section className={card}>
       <h2 className="flex items-center gap-2 text-[15px] font-semibold">
         <span className="grid size-9 shrink-0 place-items-center rounded-full bg-primary-soft text-on-primary-soft">
           <Icon size={20} />
         </span>
-        {pin ? t.address : t.review}
-        {pin && <span className="ml-auto shrink-0 rounded-full bg-primary-soft px-2 py-1 text-xs font-medium text-on-primary-soft tabular-nums">{pin}</span>}
+        {address ? t.address : t.review}
       </h2>
-      <p className="rounded-xl border border-line bg-surface-low p-3 whitespace-pre-wrap">{readback}</p>
+      <p className="rounded-xl border border-line bg-surface-low p-3 font-medium whitespace-pre-wrap">{readbackText(chat, lang)}</p>
       <button type="button" onClick={() => send(t.yes)} className={button + " bg-accent text-on-accent"}>
         <Check size={18} />{t.confirm}
       </button>

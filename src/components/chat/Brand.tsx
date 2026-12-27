@@ -68,11 +68,10 @@ export function ChatHeader({ lang, awb, amount, changeLanguage, call, back }: He
         )}
         <div className="min-w-0 flex-1">
           <BrandTitle lang={lang} />
-          {!back && <p className="text-xs font-medium text-primary-soft tabular-nums">
+          <p className="text-xs font-medium text-primary-soft tabular-nums">
             {t.parcel} #{maskedId(awb)} · COD {amount}
-          </p>}
+          </p>
         </div>
-        {back && <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-medium">#{maskedId(awb)}</span>}
         {call && <button type="button" aria-label={t.call} onClick={call}
           className="grid size-11 place-items-center rounded-full bg-white/15 hover:bg-white/25">
           <Phone size={19} />

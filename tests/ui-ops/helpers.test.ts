@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { testLogin } from "@/app/login/test-login";
-import { languageCounts, maskContact, maskPhone } from "@/components/ops/data";
+import { requestCall, requestReminder } from "@/components/ops/api";
+import { maskContact, maskPhone } from "@/components/ops/data";
 import { describeEvent, writeProblem } from "@/components/ops/events";
 
 describe("login hint", () => {
@@ -27,10 +28,35 @@ describe("conversation data", () => {
     expect(maskContact("Call 00000 00042 or " + phone + " at 5 pm", phone))
       .toBe("Call •••• •••• 42 or •••• •••• 42 at 5 pm");
   });
+});
 
-  it("counts one language per conversation", () => {
-    expect(languageCounts([{ lang: "hi" }, { lang: "en" }, { lang: "hi" }])).toEqual({ hi: 2, en: 1 });
-    expect(languageCounts([])).toEqual({});
+describe("demo controls", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("requests the reminder and both kinds of call on the selected conversation", async () => {
+    const post = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ sent: true }))
+      .mockResolvedValueOnce(Response.json({ incomingCall: { id: "2", status: "ringing" } }))
+      .mockResolvedValueOnce(Response.json({ sid: "test" }));
+    vi.stubGlobal("fetch", post);
+    await expect(requestReminder("test/id")).resolves.toEqual({ sent: true });
+    await expect(requestCall("test/id", "browser")).resolves.toContain("Ringing");
+    await expect(requestCall("test/id", "twilio")).resolves.toContain("verified demo phone");
+    const path = "/api/ops/conversations/test%2Fid";
+    expect(post.mock.calls.map(([url, init]) => [url, init?.method, init?.body])).toEqual([
+      [path + "/remind", "POST", undefined],
+      [path + "/call", "POST", JSON.stringify({ kind: "browser" })],
+      [path + "/call", "POST", JSON.stringify({ kind: "twilio" })],
+    ]);
+  });
+
+  it("preserves the server's Twilio setup instructions on a 409", async () => {
+    const error = "Configure Twilio credentials, TWILIO_FROM_NUMBER and DEMO_CALL_TO before calling.";
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json({ error }, { status: 409 }))
+      .mockResolvedValueOnce(new Response(error, { status: 409 })));
+    await expect(requestCall("test", "twilio")).rejects.toThrow(error);
+    await expect(requestCall("test", "twilio")).rejects.toThrow(error);
   });
 });
 
@@ -40,9 +66,12 @@ describe("shipment updates", () => {
     expect(retry.detail).toContain("Attempt #2");
     expect(retry.detail).toContain("Timeout");
     expect(describeEvent("tms_write_ok", { idempotencyKey: "key" }).title).toBe("TMS write OK");
-    expect(describeEvent("tms_write_ok", { idempotentReplay: true }).title).toBe("Idempotent replay");
+    expect(describeEvent("tms_write_ok", { replayed: true, action: "reattempt" }).title)
+      .toBe("Replay prevented a double booking");
+    expect(describeEvent("tms_write_ok", { replayed: false }).title).toBe("TMS write OK");
+    expect(describeEvent("tms_write_ok", { idempotentReplay: true }).title).toBe("Replay prevented a double booking");
     expect(describeEvent("tms_write_ok", { "idempotent-replay": "false" }).title).toBe("TMS write OK");
-    expect(describeEvent("tms_write_replay", {}).title).toBe("Idempotent replay");
+    expect(describeEvent("tms_write_replay", {}).title).toBe("Replay prevented a double booking");
   });
 
   it("flags failed and uncertain writes without treating retries as failures", () => {

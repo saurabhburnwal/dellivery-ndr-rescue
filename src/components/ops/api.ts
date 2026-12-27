@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { conversationUrl } from "./data";
 
 export async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(path, { cache: "no-store", ...options });
@@ -8,11 +9,13 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
     window.location.replace("/login");
     throw new Error("Session expired. Sign in again.");
   }
+  if (response.status === 409 && response.headers.get("content-type")?.startsWith("text/plain")) {
+    throw new Error(await response.text());
+  }
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     const message = data?.message || data?.error?.message || data?.error;
     if (typeof message === "string") throw new Error(message);
-    if (response.status === 409) throw new Error("Phone calls are unavailable. Try a browser call.");
     throw new Error(`Request failed (${response.status}). Please try again.`);
   }
   if (data === null && response.status !== 204) throw new Error("Unexpected server response.");
@@ -25,6 +28,21 @@ export function send<T>(path: string, body?: unknown, method = "POST") {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+}
+
+export async function requestCall(id: string, kind: "browser" | "twilio") {
+  const url = conversationUrl(id) + "/call";
+  if (kind === "twilio") {
+    await send(url, { kind });
+    return "Call requested on the verified demo phone.";
+  }
+  const { incomingCall } = await send<{ incomingCall: { status: "ringing" | "active" } }>(url, { kind });
+  return incomingCall.status === "active" ? "A browser call is already active."
+    : "Ringing the customer chat. Open the chat to answer.";
+}
+
+export function requestReminder(id: string) {
+  return send<{ sent: boolean }>(conversationUrl(id) + "/remind");
 }
 
 export function errorMessage(error: unknown) {

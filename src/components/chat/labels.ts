@@ -21,7 +21,8 @@ const en = {
   rto: "Return confirmed", opt_out: "Opted out", closed: "Chat closed", resolved: "Delivery updated",
   timeline: "Rescue timeline", contacted: "Chat started", back: "Back to chat", details: "View summary",
   stop: "Reply STOP to stop messages", you: "You",
-  yes: "Yes", no: "No", onlineText: "Please send me a payment link.", cashText: "No, keep cash on delivery.",
+  yes: "Yes", no: "No, I want to change it.", returnOrder: "Return to sender",
+  onlineText: "Please send me a payment link.", cashText: "No, keep cash on delivery.",
   near: "near",
 };
 
@@ -43,7 +44,8 @@ export const labels: Record<Lang, Labels> = {
     rto: "Return confirm ho gaya", opt_out: "Messages band ho gaye", closed: "Chat band hai", resolved: "Delivery update ho gayi",
     timeline: "Delivery ki jaankari", contacted: "Chat shuru hui", back: "Chat par lautein", details: "Details dekhein",
     stop: "Messages band karne ke liye STOP likhein", you: "Aap",
-    yes: "Haan", no: "Nahi", onlineText: "Payment link bhej dijiye.", cashText: "Nahi, cash hi rakhna hai.",
+    yes: "Haan", no: "Nahi, mujhe ise badalna hai.", returnOrder: "Parcel wapas bhejein",
+    onlineText: "Payment link bhej dijiye.", cashText: "Nahi, cash hi rakhna hai.",
     near: "ke paas",
   },
   hi: {
@@ -60,7 +62,8 @@ export const labels: Record<Lang, Labels> = {
     rto: "वापसी की पुष्टि हो गई", opt_out: "संदेश बंद हो गए", closed: "बातचीत समाप्त", resolved: "डिलीवरी अपडेट हुई",
     timeline: "डिलीवरी का विवरण", contacted: "बातचीत शुरू हुई", back: "चैट पर लौटें", details: "विवरण देखें",
     stop: "संदेश बंद करने के लिए STOP लिखें", you: "आप",
-    yes: "हाँ", no: "नहीं", onlineText: "ऑनलाइन भुगतान का लिंक भेजें।", cashText: "नहीं, नकद ही देंगे।",
+    yes: "हाँ", no: "नहीं, मुझे इसे बदलना है।", returnOrder: "पार्सल वापस भेजें",
+    onlineText: "ऑनलाइन भुगतान का लिंक भेजें।", cashText: "नहीं, नकद ही देंगे।",
     near: "के पास",
   },
   ta: {
@@ -77,7 +80,8 @@ export const labels: Record<Lang, Labels> = {
     rto: "திரும்ப அனுப்புவது உறுதியானது", opt_out: "செய்திகள் நிறுத்தப்பட்டன", closed: "உரையாடல் முடிந்தது", resolved: "டெலிவரி புதுப்பிக்கப்பட்டது",
     timeline: "டெலிவரி விவரங்கள்", contacted: "உரையாடல் தொடங்கியது", back: "உரையாடலுக்குத் திரும்பு", details: "விவரங்கள்",
     stop: "செய்திகளை நிறுத்த STOP எனப் பதிலளிக்கவும்", you: "நீங்கள்",
-    yes: "ஆம்", no: "இல்லை", onlineText: "ஆன்லைன் கட்டண இணைப்பை அனுப்பவும்.", cashText: "இல்லை, ரொக்கமாகத் தருகிறேன்.",
+    yes: "ஆம்", no: "இல்லை, இதை மாற்ற விரும்புகிறேன்.", returnOrder: "பார்சலைத் திருப்பி அனுப்பவும்",
+    onlineText: "ஆன்லைன் கட்டண இணைப்பை அனுப்பவும்.", cashText: "இல்லை, ரொக்கமாகத் தருகிறேன்.",
     near: "அருகில்",
   },
   kn: {
@@ -94,7 +98,8 @@ export const labels: Record<Lang, Labels> = {
     rto: "ಹಿಂತಿರುಗಿಸುವುದು ದೃಢಪಟ್ಟಿದೆ", opt_out: "ಸಂದೇಶಗಳು ನಿಂತಿವೆ", closed: "ಮಾತುಕತೆ ಮುಗಿದಿದೆ", resolved: "ಡೆಲಿವರಿ ಬದಲಾಗಿದೆ",
     timeline: "ಡೆಲಿವರಿ ವಿವರಗಳು", contacted: "ಮಾತುಕತೆ ಆರಂಭವಾಯಿತು", back: "ಚಾಟ್‌ಗೆ ಹಿಂತಿರುಗಿ", details: "ವಿವರ ನೋಡಿ",
     stop: "ಸಂದೇಶಗಳನ್ನು ನಿಲ್ಲಿಸಲು STOP ಎಂದು ಉತ್ತರಿಸಿ", you: "ನೀವು",
-    yes: "ಹೌದು", no: "ಇಲ್ಲ", onlineText: "ಆನ್‌ಲೈನ್ ಪಾವತಿ ಲಿಂಕ್ ಕಳುಹಿಸಿ.", cashText: "ಇಲ್ಲ, ನಗದು ಕೊಡುತ್ತೇನೆ.",
+    yes: "ಹೌದು", no: "ಇಲ್ಲ, ಇದನ್ನು ಬದಲಾಯಿಸಲು ಬಯಸುತ್ತೇನೆ.", returnOrder: "ಪಾರ್ಸೆಲ್ ವಾಪಸ್ ಕಳುಹಿಸಿ",
+    onlineText: "ಆನ್‌ಲೈನ್ ಪಾವತಿ ಲಿಂಕ್ ಕಳುಹಿಸಿ.", cashText: "ಇಲ್ಲ, ನಗದು ಕೊಡುತ್ತೇನೆ.",
     near: "ಹತ್ತಿರ",
   },
 };

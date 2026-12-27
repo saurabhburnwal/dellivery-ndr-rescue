@@ -3,7 +3,7 @@ import type { ConversationStatus } from "@/lib/db/schema";
 import type { computeMetrics, getConversationDetail, listConversations } from "@/lib/orchestrator";
 
 // These endpoints return the orchestrator results as JSON, with ISO timestamps.
-type JsonDates<T> = { [K in keyof T]: T[K] extends Date | null ? string | Exclude<T[K], Date> : T[K] };
+type JsonDates<T> = T extends Date ? string : T extends object ? { [K in keyof T]: JsonDates<T[K]> } : T;
 type Detail = Awaited<ReturnType<typeof getConversationDetail>>;
 export type ConversationRow = JsonDates<Awaited<ReturnType<typeof listConversations>>[number]>;
 export type Message = JsonDates<Detail["messages"][number]>;
@@ -14,7 +14,7 @@ export type ConversationDetail = {
   timeline: ShipmentEvent[];
 };
 export type Counts = Record<string, number>;
-export type Metrics = Awaited<ReturnType<typeof computeMetrics>> & { byLanguage?: Counts };
+export type Metrics = Awaited<ReturnType<typeof computeMetrics>>;
 
 export const statuses: Record<ConversationStatus, string> = {
   active: "Active", awaiting_confirmation: "Awaiting confirmation", resolved: "Resolved",
@@ -32,12 +32,6 @@ export const languages: Record<Lang, string> = {
 };
 export const languageCodes = Object.keys(languages) as Lang[];
 export const shortLang = (lang: Lang) => lang === "hinglish" ? "Hinglish" : lang.toUpperCase();
-
-export function languageCounts(rows: Pick<ConversationRow, "lang">[]) {
-  const counts: Counts = {};
-  for (const { lang } of rows) counts[lang] = (counts[lang] ?? 0) + 1;
-  return counts;
-}
 
 export function maskPhone(phone: string) {
   const digits = phone.replace(/\D/g, "");

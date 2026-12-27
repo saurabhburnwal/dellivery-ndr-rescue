@@ -43,13 +43,13 @@ export function describeEvent(type: string, data: Record<string, unknown>) {
       const replay = [data.idempotentReplay, data.idempotent_replay, data["idempotent-replay"], data.replayed, data.replay]
         .some(value => value === true || value === "true");
       return replay
-        ? event(Repeat2, "Idempotent replay", join(action, "Already applied"), green)
+        ? event(Repeat2, "Replay prevented a double booking", action, green)
         : event(CircleCheck, "TMS write OK", action || "Update confirmed", green);
     }
     case "idempotent_replay":
     case "tms_write_replay":
     case "tms_write_idempotent_replay":
-      return event(Repeat2, "Idempotent replay", join(action, "Already applied"), green);
+      return event(Repeat2, "Replay prevented a double booking", action, green);
     case "tms_write_failed":
       return event(CircleX, "TMS write failed", join(action, label(data.code) || "Update rejected"), red);
     case "tms_write_unknown":
