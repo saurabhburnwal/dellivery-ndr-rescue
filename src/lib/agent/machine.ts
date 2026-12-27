@@ -1,4 +1,4 @@
-import { keepsOriginalAddress, missingFields, reconcileAddress } from "./address";
+import { keepsOriginalAddress, missingFields, reconcileAddress, cityForPincode } from "./address";
 import {
   checkExplicitConsent,
   isCancelWithdrawal,
@@ -494,7 +494,9 @@ export async function agentStep(
       }
       delete base.pincodeFailures;
     }
-    const { line1, landmark, city = ndr.city, pincode } = collected;
+    const { line1, landmark, pincode } = collected;
+    // A new pincode can move the parcel to another city than the failed attempt.
+    const city = incoming.city ?? cityForPincode(pincode) ?? collected.city ?? ndr.city;
     if (!line1 || !landmark || !pincode) {
       return reply("collect_address", askAddressMissingText(lang, missingFields(collected), tone), { collected });
     }
