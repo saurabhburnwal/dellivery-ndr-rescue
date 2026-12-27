@@ -92,3 +92,49 @@ describe("keywords: extractKeywords", () => {
     expect(fixRes.line1).toBeUndefined();
   });
 });
+
+describe("informal multilingual requests", () => {
+  it.each([
+    ["tmrw before noon", 1, "morning"],
+    ["day after around lunch", 2, "afternoon"],
+    ["today at 4.01 pm", 0, "evening"],
+    ["today between 6 and 8 am", 0, "morning"],
+    ["parso chaar baje ke baad", 2, "evening"],
+    ["कल १२ बजे से पहले", 1, "morning"],
+    ["कल पाँच बजे", 1, "evening"],
+    ["कल सुबह ७ बजे", 1, "morning"],
+    ["naalai kaalai 8 mani", 1, "morning"],
+    ["நாளை காலை 8 மணிக்கு", 1, "morning"],
+    ["naalai maalai", 1, "evening"],
+    ["நாளை இரண்டு மணிக்கு", 1, "afternoon"],
+    ["ನಾಳೆ ನಾಲ್ಕು ಗಂಟೆ", 1, "afternoon"],
+    ["ನಾಳೆ ೪ ಗಂಟೆ ನಂತರ", 1, "evening"],
+    ["2027-02-03 at ten am", undefined, "morning"],
+  ])("maps %s to a day and slot", (text, offset, slot) => {
+    const answer = extractKeywords(String(text), baseCtx);
+    expect(answer.intent).toBe("provide_slot");
+    expect(answer.dayOffset).toBe(offset);
+    expect(answer.slot).toBe(slot);
+  });
+
+  it.each([
+    ["Please stop all alerts", "stop"],
+    ["ab msg mat karna", "stop"],
+    ["मैसेज भेजना बंद करें", "stop"],
+    ["மெசேஜ் அனுப்பாதீர்கள்", "stop"],
+    ["ಇನ್ನು ಸಂದೇಶ ಕಳಿಸಬೇಡಿ", "stop"],
+    ["What is the capital of Peru?", "off_topic"],
+    ["aaj weather kaisa hai", "off_topic"],
+    ["कल की फिल्म कैसी थी", "off_topic"],
+    ["நாளை கிரிக்கெட் இருக்கா", "off_topic"],
+    ["ಇಂದು ಹವಾಮಾನ ಹೇಗಿದೆ", "off_topic"],
+    ["Your service is pathetic, please try Thursday at 2", "provide_slot"],
+    ["bakwas service, kal subah aana", "provide_slot"],
+    ["no thanks, I no longer need this order", "refuse"],
+    ["कृपया इसे लौटा दो", "refuse"],
+    ["இந்த ஆர்டர் வேண்டாம்", "refuse"],
+    ["ಪಾರ್ಸೆಲ್ ಬೇಡ", "refuse"],
+  ])("recognizes %s", (text, intent) => {
+    expect(extractKeywords(text, baseCtx).intent).toBe(intent);
+  });
+});

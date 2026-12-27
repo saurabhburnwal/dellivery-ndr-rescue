@@ -1,3 +1,4 @@
+import { afternoon, days, evening, morning, weekdays, phrases, unavailable, normalize, spokenHours } from "./lexicon";
 import type { Slot } from "./types";
 
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
@@ -126,57 +127,12 @@ export function validateReattemptDate(dateStr: string, now: Date): DateValidatio
   return { valid: true, date: dateStr, dayOffset: diff };
 }
 
-const WEEKDAY_MAP: Record<string, number> = {
-  sunday: 0,
-  sun: 0,
-  ravivar: 0,
-  raviwar: 0,
-  itwar: 0,
-  itvaar: 0,
-  monday: 1,
-  mon: 1,
-  somwar: 1,
-  somvaar: 1,
-  tuesday: 2,
-  tue: 2,
-  tues: 2,
-  mangalwar: 2,
-  mangalvaar: 2,
-  wednesday: 3,
-  wed: 3,
-  budhwar: 3,
-  budhvaar: 3,
-  thursday: 4,
-  thu: 4,
-  thur: 4,
-  thurs: 4,
-  guruwar: 4,
-  guruvaar: 4,
-  veerwar: 4,
-  friday: 5,
-  fri: 5,
-  shukrawar: 5,
-  shukravaar: 5,
-  saturday: 6,
-  sat: 6,
-  shaniwar: 6,
-  shanivaar: 6,
-};
-
-const WEEKDAY_NAMES = [
-  "sunday",
-  "monday",
-  "tuesday",
-  "wednesday",
-  "thursday",
-  "friday",
-  "saturday",
-] as const;
+const weekdayPatterns = weekdays.map(names => phrases(...names));
 
 export function normalizeWeekday(weekday: string): number | null {
   const key = weekday.trim().toLowerCase();
-  if (key in WEEKDAY_MAP) return WEEKDAY_MAP[key];
-  return null;
+  const index = weekdays.findIndex(names => names.includes(key));
+  return index < 0 ? null : index;
 }
 
 /**
@@ -236,9 +192,6 @@ interface SpanMatch<T> {
 
 // Detect clauses describing unavailability ("I'm out tomorrow evening", "non-stop meetings today")
 // so replaced/negated mentions lose to the wanted clause.
-const UNAVAILABLE_CLAUSE_RE =
-  /\b(?:i'?m\s+out|am\s+out|out\s+of|not\s+(?:available|home|free|possible|working)|won'?t\s+work|can'?t|cannot|busy|meetings?|travelling|traveling|unavailable|not\s+(?:in\s+the\s+)?(?:morning|afternoon|evening|today|tomorrow))\b|\b(?:nahi|nahin|mat|bahar|busy)\b|नहीं|व्यस्त|बाहर|இல்லை|முடியாது|வெளியே|ಇಲ್ಲ|ಆಗುವುದಿಲ್ಲ|ಹೊರಗೆ/i;
-
 function clauseAround(text: string, start: number, end: number): string {
   const sep = /[,;.!?।]|\b(?:but|instead|however|lekin|magar)\b|लेकिन|ஆனால்|ಆದರೆ/gi;
   let clauseStart = 0;
@@ -256,128 +209,44 @@ function clauseAround(text: string, start: number, end: number): string {
   return text.slice(clauseStart, clauseEnd);
 }
 
-function overlaps(spans: Array<{ start: number; end: number }>, start: number, end: number): boolean {
-  return spans.some((s) => start < s.end && end > s.start);
-}
-
-function pickLastWanted<T>(text: string, matches: Array<SpanMatch<T>>): T | undefined {
-  if (matches.length === 0) return undefined;
-  const sorted = [...matches].sort((a, b) => a.start - b.start);
-  if (sorted.length === 1) return sorted[0].value;
-
-  const wanted = sorted.filter((m) => !UNAVAILABLE_CLAUSE_RE.test(clauseAround(text, m.start, m.end)));
-  const pool = wanted.length > 0 ? wanted : sorted;
-  return pool[pool.length - 1].value;
-}
-
-function collectPattern<T>(
-  text: string,
-  re: RegExp,
-  covered: Array<{ start: number; end: number }>,
-  out: Array<SpanMatch<T>>,
-  toValue: (m: RegExpExecArray) => T | undefined,
-): void {
-  const global = new RegExp(re.source, re.flags.includes("g") ? re.flags : `${re.flags}g`);
-  let m: RegExpExecArray | null;
-  while ((m = global.exec(text)) !== null) {
+// Longer expressions are collected first, so nested words like "tomorrow"
+// inside "day after tomorrow" cannot silently override the requested day.
+function collect<T>(
+  text: string, matches: SpanMatch<T>[], pattern: RegExp,
+  read: (match: RegExpExecArray) => T | undefined,
+) {
+  for (const m of text.matchAll(new RegExp(pattern.source, pattern.flags + "g"))) {
     const start = m.index;
     const end = start + m[0].length;
-    if (overlaps(covered, start, end)) continue;
-    const value = toValue(m);
-    if (value !== undefined) {
-      covered.push({ start, end });
-      out.push({ start, end, value });
-    }
+    if (matches.some(other => start < other.end && end > other.start)) continue;
+    const value = read(m);
+    if (value !== undefined) matches.push({ start, end, value });
   }
 }
 
-const INDIC_WEEKDAYS: Array<[RegExp, string]> = [
-  [/रविवार|इतवार|ஞாயிற்றுக்கிழமை|ஞாயிற்று|ஞாயிறு|ಭಾನುವಾರ/u, "sunday"],
-  [/सोमवार|திங்கட்கிழமை|திங்கள்|ಸೋಮವಾರ/u, "monday"],
-  [/मंगलवार|செவ்வாய்க்கிழமை|செவ்வாய்|ಮಂಗಳವಾರ/u, "tuesday"],
-  [/बुधवार|புதன்கிழமை|புதன்|ಬುಧವಾರ/u, "wednesday"],
-  [/गुरुवार|वीरवार|बृहस्पतिवार|வியாழக்கிழமை|வியாழன்|ಗುರುವಾರ/u, "thursday"],
-  [/शुक्रवार|வெள்ளிக்கிழமை|வெள்ளி|ಶುಕ್ರವಾರ/u, "friday"],
-  [/शनिवार|சனிக்கிழமை|சனி|ಶನಿವಾರ/u, "saturday"],
-];
+function lastWanted<T>(text: string, matches: SpanMatch<T>[]): T | undefined {
+  matches.sort((a, b) => a.start - b.start);
+  const wanted = matches.filter(m => !unavailable.test(normalize(clauseAround(text, m.start, m.end))));
+  return (wanted.at(-1) ?? matches.at(-1))?.value;
+}
 
-/**
- * Parse day references in en, hinglish, hi, ta, kn to dayOffset / weekday / ISO date.
- * Handles multi-clause messages ("meetings today, come tomorrow") by picking the last wanted day.
- * In Hinglish/Hindi after a missed delivery, "kal" / "कल" always means tomorrow (+1).
- */
-export function parseDayWord(text: string): ParsedDay {
-  const covered: Array<{ start: number; end: number }> = [];
-  const matches: Array<SpanMatch<ParsedDay>> = [];
-
-  // 1. Explicit ISO YYYY-MM-DD
-  collectPattern(text, /\b(20\d{2}-\d{2}-\d{2})\b/, covered, matches, (m) => ({
-    date: m[1],
-  }));
-
-  // 2. Multi-word / longer phrases FIRST so substrings like "tomorrow" / "நாளை" are not re-matched.
-  collectPattern(
-    text,
-    /\b(?:day\s+after\s+tomorrow|after\s+tomorrow)\b/i,
-    covered,
-    matches,
-    () => ({ dayOffset: 2 }),
-  );
-  collectPattern(text, /நாளை\s*மறுநாள்/u, covered, matches, () => ({ dayOffset: 2 }));
-  collectPattern(text, /परसों|परसो|ನಾಡಿದ್ದು/u, covered, matches, () => ({ dayOffset: 2 }));
-  collectPattern(text, /\b(?:parso|parson|parsu)\b/i, covered, matches, () => ({
-    dayOffset: 2,
-  }));
-  collectPattern(text, /\b(?:tarso|tarson)\b|तरसों/iu, covered, matches, () => ({
-    dayOffset: 3,
-  }));
-
-  // 3. "in N days" / "after N days" / "next week"
-  collectPattern(text, /\b(?:in|after)\s+(\d{1,2})\s+days?\b/i, covered, matches, (m) => ({
-    dayOffset: Number(m[1]),
-  }));
-  collectPattern(
-    text,
-    /\b(?:next\s+week|agle\s+hafte)\b|अगले\s+(?:हफ्ते|सप्ताह)|அடுத்த\s+வாரம்|ಮುಂದಿನ\s+ವಾರ/iu,
-    covered,
-    matches,
-    () => ({ dayOffset: 7 }),
-  );
-
-  // 4. Tomorrow (+1)
-  collectPattern(
-    text,
-    /\b(?:tomorrow|tmrw|tmr|tommorow|tomorow|kal)\b|कल|நாளைக்கு|நாளை|ನಾಳೆ/iu,
-    covered,
-    matches,
-    () => ({ dayOffset: 1 }),
-  );
-
-  // 5. Today (0)
-  collectPattern(
-    text,
-    /\b(?:today|aaj|aj)\b|आज|இன்று|இன்னைக்கு|ಇಂದು|ಇವತ್ತು/iu,
-    covered,
-    matches,
-    () => ({ dayOffset: 0 }),
-  );
-
-  // 6. Weekdays (Indic scripts, then English/Hinglish)
-  for (const [re, name] of INDIC_WEEKDAYS) {
-    collectPattern(text, re, covered, matches, () => ({ weekday: name }));
+function dayMentions(text: string) {
+  const matches: SpanMatch<ParsedDay>[] = [];
+  collect(text, matches, /\b20\d\d-\d\d-\d\d\b/, m => ({ date: m[0] }));
+  collect(text, matches, /\b(?:in|after)\s+(\d{1,2})\s+days?\b/i, m => ({ dayOffset: Number(m[1]) }));
+  collect(text, matches, /(\d{1,2})\s*(?:din|दिन|நாள்|ದಿನ)\s*(?:baad|बाद|கழித்து|ನಂತರ)/i,
+    m => ({ dayOffset: Number(m[1]) }));
+  for (const [dayOffset, pattern] of days) {
+    collect(text, matches, pattern, () => ({ dayOffset }));
   }
-  collectPattern(
-    text,
-    /\b(sunday|sun|ravivar|raviwar|itwar|itvaar|monday|mon|somwar|somvaar|tuesday|tues|tue|mangalwar|mangalvaar|wednesday|wed|budhwar|budhvaar|thursday|thurs|thur|thu|guruwar|guruvaar|veerwar|friday|fri|shukrawar|shukravaar|saturday|sat|shaniwar|shanivaar)\b/i,
-    covered,
-    matches,
-    (m) => {
-      const dow = normalizeWeekday(m[1]);
-      return dow !== null ? { weekday: WEEKDAY_NAMES[dow] } : undefined;
-    },
-  );
+  weekdayPatterns.forEach((pattern, index) => {
+    collect(text, matches, pattern, () => ({ weekday: weekdays[index][0] }));
+  });
+  return matches;
+}
 
-  return pickLastWanted(text, matches) ?? {};
+export function parseDayWord(text: string): ParsedDay {
+  return lastWanted(text, dayMentions(text)) ?? {};
 }
 
 /** Hard policy: morning < 12, afternoon 12..16, evening > 16. */
@@ -403,122 +272,82 @@ function deliveryHour(hour: number): number {
   return hour >= 1 && hour <= 8 ? hour + 12 : hour;
 }
 
-/**
- * Parse time-of-day words or clock expressions across all 5 languages.
- * Rules: morning <12, afternoon 12..16, evening >16; "after 4 pm" = evening,
- * "before noon" = morning; negated/replaced times pick the last wanted slot.
- */
-export function parseTimeSlot(text: string): Slot | undefined {
-  const covered: Array<{ start: number; end: number }> = [];
-  const matches: Array<SpanMatch<Slot>> = [];
+function clockText(raw: string) {
+  // An ISO date contains a dash-separated pair which can resemble a time range.
+  let text = raw.replace(/\b20\d\d-\d\d-\d\d\b/g, " ");
+  for (const digits of ["०१२३४५६७८९", "௦௧௨௩௪௫௬௭௮௯", "೦೧೨೩೪೫೬೭೮೯"]) {
+    text = text.replace(new RegExp(`[${digits}]`, "gu"), digit => String(digits.indexOf(digit)));
+  }
+  for (const [hours, unit] of spokenHours) {
+    const expression = new RegExp(`(?<![\\p{L}\\p{M}])(${hours.join("|")})(?=\\s*(?:${unit}))`, "giu");
+    text = text.replace(expression, hour => String(hours.indexOf(hour.toLowerCase()) + 1));
+  }
+  return text;
+}
 
-  // 1. Relative clock boundaries ("strictly after 4 pm", "before 12 noon", "after 6")
-  collectPattern(
-    text,
-    /\b(?:strictly\s+)?(after|before)\s+(?:12(?::00)?\s*)?(?:noon|midday)\b/i,
-    covered,
-    matches,
-    (m) => (m[1].toLowerCase() === "before" ? "morning" : "afternoon"),
-  );
+const clock = /\b([01]?\d|2[0-3])(?:[:.]([0-5]\d))?(?:\s*([ap])\.?m\b)?(?!\d)/iu;
+const preposition = /\b(before|after|at|around|by|from)\s*$/i;
+const clockUnit = /^\s*(?:baje|bje|mani|gante|o'?clock|hrs?|hours?|ish|बजे|மணி(?:க்கு)?|ಗಂಟೆ(?:ಗೆ)?)/iu;
+const later = /^\s*(?:ke baad|ke bad|के बाद|மேல்|பிறகு|ನಂತರ|ku mela)/iu;
+const earlier = /^\s*(?:ke pehle|se pehle|से पहले|முன்|ಮೊದಲು)/iu;
 
-  collectPattern(
-    text,
-    /\b(?:strictly\s+)?(after|before)\s+(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)\b/i,
-    covered,
-    matches,
-    (m) => {
-      const hour = to24HourAmPm(Number(m[2]), m[4].toLowerCase().startsWith("p"));
-      const min = m[3] ? Number(m[3]) : 0;
-      const delta = m[1].toLowerCase() === "after" ? 1 : -1;
-      return adjustClockMinutes(hour, min, delta);
-    },
-  );
+function clockSlot(text: string, match: RegExpExecArray) {
+  const [full, hour, minute, ampm] = match;
+  const before = preposition.exec(text.slice(0, match.index))?.[1].toLowerCase();
+  const tail = text.slice(match.index + full.length);
+  if (/^\s*(?:days?\b|din\b|दिन|நாள்|ದಿನ|[-/]\d)/iu.test(tail)) return;
+  const unit = clockUnit.exec(tail)?.[0];
+  const after = tail.slice(unit?.length ?? 0);
+  const isAfter = before === "after" || later.test(after);
+  const isBefore = before === "before" || earlier.test(after);
+  // Don't interpret a bare house number as a delivery time.
+  if (!before && !minute && !ampm && !unit && !isAfter && !isBefore) return;
+  if (ampm && (+hour > 12 || +hour < 1)) return;
 
-  collectPattern(
-    text,
-    /\b(?:strictly\s+)?(after|before)\s+([01]?\d|2[0-3]):([0-5]\d)\b/i,
-    covered,
-    matches,
-    (m) => {
-      const delta = m[1].toLowerCase() === "after" ? 1 : -1;
-      return adjustClockMinutes(Number(m[2]), Number(m[3]), delta);
-    },
-  );
+  // Explicit "subah 7 baje" takes precedence over the usual 7 pm delivery hour.
+  const lead = text.slice(0, match.index).split(/[,;.!?।]|\b(?:but|instead|lekin)\b|लेकिन|ஆனால்|ಆದರೆ/iu).at(-1) ?? "";
+  const early = morning.test(lead) && !evening.test(lead) && !afternoon.test(lead);
+  let hour24 = early ? Number(hour) : deliveryHour(Number(hour));
+  if (ampm) hour24 = to24HourAmPm(+hour, ampm.toLowerCase() === "p");
+  else if (minute && hour.length === 2) hour24 = Number(hour);
+  // Moving one minute handles "after 4 pm" and "before 12" at the slot boundaries.
+  return adjustClockMinutes(hour24, Number(minute ?? 0), isAfter ? 1 : isBefore ? -1 : 0);
+}
 
-  collectPattern(
-    text,
-    /\b(?:strictly\s+)?(after|before)\s+(1[0-9]|2[0-3]|0?[1-9])\b(?!\s*(?:days?|din|दिन|a\.?m\.?|p\.?m\.?|\d|:))/i,
-    covered,
-    matches,
-    (m) => {
-      const hour = deliveryHour(Number(m[2]));
-      const delta = m[1].toLowerCase() === "after" ? 1 : -1;
-      return adjustClockMinutes(hour, 0, delta);
-    },
-  );
+function timeMentions(text: string) {
+  const matches: SpanMatch<Slot>[] = [];
+  collect(text, matches, /\b(before|after)\s+(?:12(?::00)?\s*)?(?:noon|midday|lunch)\b/i,
+    m => m[1].toLowerCase() === "before" ? "morning" : "afternoon");
 
-  // 2. Explicit AM/PM clock time (e.g. "11:59 am", "2 pm", "7pm")
-  collectPattern(
-    text,
-    /\b(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(a\.?m\.?|p\.?m\.?)\b/i,
-    covered,
-    matches,
-    (m) => {
-      const hour = to24HourAmPm(Number(m[1]), m[3].toLowerCase().startsWith("p"));
-      const min = m[2] ? Number(m[2]) : 0;
-      return mapHourToSlot(hour, min);
-    },
-  );
+  // A range is useful only when both endpoints are in the same slot.
+  const range = /\b(\d{1,2})\s*(?:to|and|से|முதல்|ರಿಂದ|[-–])\s*(\d{1,2})\s*([ap]m)?\b(?!-|\s*days)/iu;
+  collect(text, matches, range, m => {
+    const asHour = (h: string) => m[3] ? to24HourAmPm(Number(h), m[3].toLowerCase() === "pm") : deliveryHour(Number(h));
+    const start = asHour(m[1]);
+    const end = asHour(m[2]);
+    if (start <= end && end <= 23 && mapHourToSlot(start) === mapHourToSlot(end)) return mapHourToSlot(start);
+  });
 
-  // 3. Explicit 24-hour HH:MM (e.g. "16:00", "16:01", "09:15")
-  collectPattern(
-    text,
-    /\b([01]?\d|2[0-3]):([0-5]\d)\b/,
-    covered,
-    matches,
-    (m) => mapHourToSlot(Number(m[1]), Number(m[2])),
-  );
+  collect(text, matches, clock, m => clockSlot(text, m));
+  collect(text, matches, morning, () => "morning");
+  collect(text, matches, afternoon, () => "afternoon");
+  collect(text, matches, evening, () => "evening");
+  return matches;
+}
 
-  // 4. Colloquial "<hour> baje / o'clock / बजे / மணி / ಗಂಟೆ" without am/pm
-  collectPattern(
-    text,
-    /\b(1[0-9]|2[0-3]|0?[1-9])\s*(?:baje|o'?clock|hrs?|hours?|बजे|மணி|ಗಂಟೆ)/iu,
-    covered,
-    matches,
-    (m) => mapHourToSlot(deliveryHour(Number(m[1])), 0),
-  );
+export function parseTimeSlot(raw: string): Slot | undefined {
+  const text = clockText(raw);
+  return lastWanted(text, timeMentions(text));
+}
 
-  // 5. Bare delivery hour with preposition ("Sunday at 2", "around 5")
-  collectPattern(
-    text,
-    /\b(?:at|around|by)\s+(1[0-9]|2[0-3]|0?[1-9])\b(?!\s*(?:days?|din|दिन|a\.?m\.?|p\.?m\.?|\d|:|noon|midday))/i,
-    covered,
-    matches,
-    (m) => mapHourToSlot(deliveryHour(Number(m[1])), 0),
-  );
+// Consent must agree with *every* mention, even if the last one matches.
+export function scheduleMentions(text: string) {
+  return {
+    days: dayMentions(text).map(m => m.value),
+    slots: timeMentions(clockText(text)).map(m => m.value),
+  };
+}
 
-  // 6. Slot words across all 5 languages (position-aware so last wanted wins)
-  collectPattern(
-    text,
-    /\b(?:evening|eve|shaam|sham|shyam)\b|शाम|सायंकाल|சாயங்காலம்|மாலை|ಸಂಜೆ/iu,
-    covered,
-    matches,
-    () => "evening",
-  );
-  collectPattern(
-    text,
-    /\b(?:afternoon|12\s+noon|noon|midday|lunch\s*time|dopahar|dopaher|dophar)\b|दोपहर|மதியம்|பிற்பகல்|ಮಧ್ಯಾಹ್ನ/iu,
-    covered,
-    matches,
-    () => "afternoon",
-  );
-  collectPattern(
-    text,
-    /\b(?:morning|subah|subha|savere)\b|सुबह|सवेरे|காலை|ಬೆಳಿಗ್ಗೆ/iu,
-    covered,
-    matches,
-    () => "morning",
-  );
-
-  return pickLastWanted(text, matches);
+export function hasSchedule(input: ParsedDay & { slot?: Slot }): boolean {
+  return input.dayOffset !== undefined || Boolean(input.date || input.weekday || input.slot);
 }
