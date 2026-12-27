@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type Ref } from "react";
 import {
   AudioLines, Languages, MessageSquare, Mic, MicOff, Phone, PhoneOff, SendHorizontal,
   Volume2, VolumeX,
@@ -32,7 +32,9 @@ function Timer() {
   return <span className="tabular-nums">{pad(Math.floor(elapsed / 60))}:{pad(elapsed % 60)}</span>;
 }
 
-function CallHeader({ chat, lang, status }: { chat: Chat; lang: Lang; status?: string }) {
+function CallHeader({ chat, lang, status, rings, motion }: {
+  chat: Chat; lang: Lang; status?: string; rings?: Ref<HTMLDivElement>; motion?: "ringing" | "speaking" | "listening";
+}) {
   const amount = amountFor(chat);
   return (
     <>
@@ -45,9 +47,9 @@ function CallHeader({ chat, lang, status }: { chat: Chat; lang: Lang; status?: s
         </span>
       </header>
       <section className={`flex shrink-0 items-center justify-center gap-3 text-center ${status ? "flex-col py-2" : ""}`}>
-        <div className={`relative grid place-items-center ${status ? "size-[clamp(112px,16dvh,144px)]" : "size-18"}`}>
-          <div className="pulse absolute inset-1 rounded-full border-2 border-accent/50" />
-          <div className="pulse absolute inset-2 rounded-full border-2 border-primary/60 [animation-delay:1s]" />
+        <div ref={rings} data-voice={motion} className={`relative grid place-items-center ${status ? "size-[clamp(112px,16dvh,144px)]" : "size-18"}`}>
+          <div className="call-ring absolute inset-1 rounded-full border-2 border-accent/50" />
+          <div className="call-ring absolute inset-2 rounded-full border-2 border-primary/60" />
           <div className="relative grid size-[66%] place-items-center rounded-full border-4 border-white/10 bg-primary text-on-primary shadow-lg">
             <BrandMark size={status ? 44 : 28} />
           </div>
@@ -70,7 +72,11 @@ const wide = "flex w-full items-center justify-center gap-2 rounded-full px-3 py
 
 function LiveCall({ chat, session, close, send }: Omit<Props, "session" | "lang" | "connect"> &
   { session: Extract<Session, { mode: "live" }> }) {
-  const call = useVoice(session, chat.conversation, send, close);
+  const rings = useRef<HTMLDivElement>(null);
+  const onLevel = useCallback((level: number) => {
+    rings.current?.style.setProperty("--mic-level", String(level));
+  }, []);
+  const call = useVoice(session, chat.conversation, send, close, onLevel);
   const { lang, step, captions, muted, speaker, partial, notice } = call;
   const t = voiceLabels[lang];
   const [draft, setDraft] = useState("");
@@ -81,10 +87,12 @@ function LiveCall({ chat, session, close, send }: Omit<Props, "session" | "lang"
   const status = step === "failed" ? labels[lang].unsent :
     step === "thinking" ? labels[lang].sending :
     step === "listening" && muted ? t.muted : partial === "…" ? t.thinking : t[step];
+  const motion = step === "speaking" && speaker ? "speaking" :
+    step === "listening" && !muted && partial !== "…" ? "listening" : undefined;
 
   return (
     <>
-      <CallHeader chat={chat} lang={lang} />
+      <CallHeader chat={chat} lang={lang} rings={rings} motion={motion} />
       <section lang={locales[lang]} tabIndex={0} aria-label={t.captions}
         className="flex min-h-48 flex-col gap-3 overflow-y-auto rounded-[18px] border border-white/20 bg-ink p-4">
         <div className="flex items-center justify-between gap-2 text-xs font-medium">
@@ -151,7 +159,7 @@ export function CallScreen({ chat, lang, session, connect, close, send }: Props)
         <LiveCall chat={chat} session={session} close={close} send={send} />
       ) : (
         <>
-          <CallHeader chat={chat} lang={lang} status={status} />
+          <CallHeader chat={chat} lang={lang} status={status} motion={ringing ? "ringing" : undefined} />
           <footer className="space-y-3 pb-3">
             {mode !== "connecting" && <button className={wide + " bg-primary text-on-primary"} onClick={connect}>
               <Phone size={18} />{ringing ? t.accept : mode === "error" ? labels[lang].retry : t.start}

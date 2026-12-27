@@ -51,8 +51,47 @@
   min-height: 26rem;
 }
 
-.home-glow {
-  display: none;
+/* Delivery routes run under the whole page. They show faintly everywhere and
+   clearly around the pointer, so moving the mouse explores the map. */
+.home {
+  isolation: isolate;
+}
+
+.home-map,
+.home-map::after {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.home-map {
+  z-index: -1;
+  --routes: url("/routes.svg") 0 0 / 280px;
+}
+
+.home-map::before,
+.home-map::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--text-color-primary);
+}
+
+.home-map::before {
+  opacity: .07;
+  mask: var(--routes);
+}
+
+.home-map::after {
+  opacity: 0;
+  mask: var(--routes), radial-gradient(circle 15rem at var(--x, 50vw) var(--y, 30vh), #000, transparent);
+  mask-composite: intersect;
+  transition: opacity 400ms ease-out;
+}
+
+/* Only a mouse or pen sets data-pointer. */
+.home[data-pointer] .home-map::after {
+  opacity: .5;
 }
 
 @media (width < 40rem) {
@@ -66,6 +105,12 @@
 @media (width < 29rem) {
   .home-messages {
     min-height: 32rem;
+  }
+}
+
+@media (width < 22rem) {
+  .home-messages {
+    min-height: 36rem;
   }
 }
 
@@ -90,36 +135,8 @@
 }
 
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  .home-hero {
-    isolation: isolate;
-  }
-
-  .home-glow {
-    display: block;
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    overflow: hidden;
-  }
-
-  .home-glow::before {
-    content: "";
-    display: block;
-    width: 28rem;
-    height: 28rem;
-    background: radial-gradient(closest-side, rgb(59 59 245 / 8%), transparent);
-    transform: translate(calc(var(--glow-x, -30rem) - 50%), calc(var(--glow-y, -30rem) - 50%));
-  }
-
   .home-parcel svg {
     transform: rotate(var(--tilt, 0deg));
     transition: transform 150ms ease-out;
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  .home-glow::before {
-    background: radial-gradient(closest-side, rgb(192 193 255 / 14%), transparent);
   }
 }

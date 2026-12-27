@@ -91,6 +91,19 @@ it("binds Confirm to the displayed request and retires its retry when another ta
   expect(confirm(proposal("morning")).disabled).toBe(true);
 });
 
+it("keeps the readback and locks both buttons while its confirmation is sending", () => {
+  const chat = withState({
+    phase: "confirm_slot", pending: { type: "reattempt", date: dates[1], slot: "evening", id: "slot" },
+  });
+  const outgoing = outgoingMessage("Yes", { pendingId: "slot" });
+  const html = renderToStaticMarkup(createElement(Thread, {
+    chat, lang: "en", send: async () => undefined, sending: true, outgoing, visible: true, editFailed: () => {},
+  }));
+  expect(html).toContain(readbackText(chat, "en"));
+  expect(html).toMatch(/<button[^>]*disabled[^>]*aria-busy="true"[^>]*>.*Sending…<\/button>/);
+  expect(html).toMatch(/<button[^>]*disabled[^>]*>Change<\/button>/);
+});
+
 it("preselects the agent's partial slot and ignores an out-of-window draft date", () => {
   const allowed = getAllowedReattemptDates(new Date());
   const view = (date: string) => renderThread(withState({

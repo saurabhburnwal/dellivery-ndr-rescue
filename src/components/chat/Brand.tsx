@@ -1,5 +1,6 @@
 import { ArrowLeft, BadgeCheck, Languages, Phone } from "lucide-react";
 import type { Lang } from "@/lib/agent/types";
+import { ThemeToggle } from "../ThemeToggle";
 import { labels, languages, locales } from "./labels";
 import { maskedId } from "./model";
 
@@ -55,7 +56,7 @@ type HeaderProps = {
 export function ChatHeader({ lang, awb, amount, changeLanguage, call, back }: HeaderProps) {
   const t = labels[lang];
   return (
-    <header className="relative shrink-0 bg-primary text-on-primary shadow-xs">
+    <header className="relative shrink-0 bg-header text-on-primary shadow-xs">
       <div className="flex items-center gap-2 px-4 py-2.5">
         {back ? (
           <button type="button" aria-label={t.back} onClick={back} className="-ml-3 grid place-items-center rounded-full hover:bg-white/15">
@@ -72,6 +73,7 @@ export function ChatHeader({ lang, awb, amount, changeLanguage, call, back }: He
             {t.parcel} #{maskedId(awb)} · COD {amount}
           </p>
         </div>
+        <ThemeToggle className="grid size-11 place-items-center rounded-full hover:bg-white/15" />
         {call && <button type="button" aria-label={t.call} onClick={call}
           className="grid size-11 place-items-center rounded-full bg-white/15 hover:bg-white/25">
           <Phone size={19} />

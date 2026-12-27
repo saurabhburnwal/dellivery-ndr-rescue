@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { ChartColumn, FlaskConical, LogOut, MessagesSquare, Store } from "lucide-react";
 import { send, useAction } from "@/components/ops/api";
 import { Feedback, Logo } from "@/components/ops/ui";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { MetricsProvider, useMetrics } from "@/components/ops/Metrics";
 import "@/components/ops/ops.css";
 
@@ -35,10 +36,10 @@ function Navigation() {
         </span>
       </Link>
       <Feedback error={action.error} />
-      <nav aria-label="Primary" className="grid grid-cols-[1.7fr_1fr_1fr_1fr_1fr] p-1 md:flex md:flex-1 md:flex-col md:gap-1 md:p-2 xl:p-3">
+      <nav aria-label="Primary" className="grid grid-cols-[1.7fr_1fr_1fr_1fr_1fr_1fr] p-1 md:flex md:flex-1 md:flex-col md:gap-1 md:p-2 xl:p-3">
         {links.map(({ href, label, icon: Icon }) => (
           <Link key={href} href={href} aria-current={path === href ? "page" : undefined}
-            className={`${item} ${path === href ? "bg-surface-low text-on-primary-soft" : "hover:bg-surface"}`}>
+            className={`${item} ${path === href ? "nav-current bg-surface-low text-on-primary-soft" : "hover:bg-surface"}`}>
             <Icon size={18} aria-hidden /> {label}
             {href === "/console" && active !== undefined && (
               <span title="Active conversations" className="ml-auto hidden rounded-full bg-primary px-2 py-1 text-xs/[14px] font-semibold text-on-primary tabular-nums xl:inline">
@@ -47,7 +48,11 @@ function Navigation() {
             )}
           </Link>
         ))}
-        <div className="mt-auto md:border-t md:border-line md:pt-2">
+        <div className="contents md:mt-auto md:block md:border-t md:border-line md:pt-2">
+          <ThemeToggle className={item + " w-full hover:bg-surface"}>
+            <span className="hidden dark:inline">Light<span className="max-md:hidden"> theme</span></span>
+            <span className="dark:hidden">Dark<span className="max-md:hidden"> theme</span></span>
+          </ThemeToggle>
           <button onClick={logout} disabled={!!action.pending} className={item + " w-full hover:bg-surface"}>
             <LogOut size={18} aria-hidden /> {action.pending ? "Exiting…" : "Log out"}
           </button>
@@ -62,7 +67,9 @@ export default function ConsoleLayout({ children }: { children: React.ReactNode 
     <MetricsProvider>
       <div className="ops-ui flex h-dvh flex-col font-sans text-sm md:flex-row">
         <Navigation />
-        <main tabIndex={0} aria-label="Operations console" className="min-h-0 min-w-0 flex-1 overflow-y-auto">{children}</main>
+        <main tabIndex={0} aria-label="Operations console" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          <div key={usePathname()} className="page-in h-full">{children}</div>
+        </main>
       </div>
     </MetricsProvider>
   );

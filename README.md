@@ -6,7 +6,7 @@ The app opens a web chat for a non-delivery report (NDR) after a failed cash-on-
 
 ## Demo and Test Logins
 
-1. Open the live app or [local app](http://localhost:3000) pick a scenario and language, and select **Try the demo**. It signs in with the public test login and opens the demo with your choices.
+1. Open the live app or [local app](http://localhost:3000), pick a scenario and language, and select **Try the demo**. It signs in with the public test login and opens the demo with your choices.
 2. If you land on `/login` instead, use **Fill credentials** and **Sign in**. The example operator login is `ops@dellivery.test` with password `changeme`. The login page shows the first configured `.test` account.
 3. In `/console/demo`, choose **Not reachable** and **English**, then **Create**. Select **Open chat** or scan the QR code on a device that can reach the app. The customer link `/c/{token}` grants access without a login. Keep it private.
 4. Choose a day and time, select **Send my slot**, check the read-back and select **Confirm**. Use **View conversation** to inspect the shipment timeline in `/console`.
@@ -82,7 +82,7 @@ Each process skips the affected model on that provider for 10 minutes after HTTP
 | Access checks | Verified on the live site | The console, ops API, cron and Twilio webhook rejected unauthenticated requests. |
 | Sarvam and Gnani speech | Verified with real API calls from a local machine | Speech to text and text to speech in all five languages on both providers. Gnani took over when Sarvam refused the key. |
 | Twilio phone call | Built, trial-account call not yet verified | Outbound to `DEMO_CALL_TO` only. Switched off on the public site, because anyone could make that phone ring. |
-| Light and dark theme | Checked on screen | Follows the device setting. Colours come from the Stitch design; text contrast is at least 4.5:1 in both. |
+| Light and dark theme | Checked on screen | Follows the device setting until the theme button is used. Text contrast is at least 4.5:1 in both. |
 | Interactive home page | Checked on screen | Scripted sample chats, labelled as a sample. They make no AI calls. `tests/ui-ops/home.test.ts` |
 | M1 · Webhook ingestion, open NDR polling and TMS retries | Verified by automated tests | `tests/orchestrator/backend.test.ts`, `tests/tms/client.test.ts` |
 | M2 · Multilingual flows, slot and pincode checks | Verified by automated tests | `tests/agent/machine.test.ts`, `tests/agent/policy.test.ts`, `tests/agent/adversarial.test.ts` |

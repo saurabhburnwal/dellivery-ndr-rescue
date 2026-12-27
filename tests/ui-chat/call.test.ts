@@ -1,5 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { connectCall, control } from "@/components/call/api";
+import { voiceLabels } from "@/components/call/labels";
+import { silenceReply } from "@/components/call/useVoice";
 
 const url = "/api/chat/token";
 const signal = new AbortController().signal;
@@ -7,6 +9,19 @@ const incomingCall = { id: "1", status: "active" };
 const accepted = { incomingCall, greeting: "வணக்கம்", lang: "ta" };
 
 afterEach(() => vi.unstubAllGlobals());
+
+it.each(["en", "hinglish", "hi", "ta", "kn"] as const)("repeats the last question once, then says goodbye in %s", lang => {
+  const t = voiceLabels[lang];
+  const question = "Morning or evening?";
+  const prompts = [`Got it, Tuesday. ${question}`, "Please let us know."];
+  expect(silenceReply(false, lang, prompts)).toEqual({ line: `${t.noSpeech} ${question}`, next: "listening" });
+  expect(silenceReply(true, lang, prompts)).toEqual({ line: t.goodbye, next: "ended" });
+});
+
+it("keeps the details when a confirmation is phrased as an instruction", () => {
+  const prompt = "Deliver on Tuesday morning. Reply Yes to book it.";
+  expect(silenceReply(false, "en", [prompt]).line).toBe(`${voiceLabels.en.noSpeech} ${prompt}`);
+});
 
 it("starts outgoing calls and always asks accept for the greeting and language", async () => {
   const post = vi.fn<typeof fetch>()

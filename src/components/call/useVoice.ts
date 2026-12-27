@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Lang } from "@/lib/agent/types";
 import { canAssist, type ChatInfo } from "../chat/model";
 import type { SendMessage } from "../chat/useChat";
+import { voiceLabels } from "./labels";
 import { record } from "./record";
 import { recognize, speak, transcribe } from "./speech";
 import type { Session } from "./usePhone";
@@ -9,18 +11,31 @@ type Live = Extract<Session, { mode: "live" }>;
 type Step = "speaking" | "listening" | "thinking" | "text" | "failed" | "ended";
 export type Caption = { mine: boolean; text: string };
 
-export function useVoice(session: Live, info: ChatInfo, send: SendMessage, close: () => void) {
+export function silenceReply(askedAgain: boolean, lang: Lang, prompts: string[]) {
+  const t = voiceLabels[lang];
+  if (askedAgain) return { line: t.goodbye, next: "ended" as const };
+  // Keep the full prompt for instructions like "Reply Yes to book it."
+  const sentences = prompts.join(" ").split(/(?<=[.!?।])\s+/);
+  const question = sentences.findLast(sentence => sentence.endsWith("?")) ?? prompts.at(-1);
+  return { line: `${t.noSpeech} ${question}`, next: "listening" as const };
+}
+
+export function useVoice(
+  session: Live, info: ChatInfo, send: SendMessage, close: () => void, onLevel?: (level: number) => void,
+) {
   const [step, setStep] = useState<Step>("speaking");
   const [lang, setLang] = useState(session.lang);
   const [captions, setCaptions] = useState<Caption[]>([]);
   const [partial, setPartial] = useState("");
   const [queue, setQueue] = useState([session.greeting]);
+  const prompts = useRef([session.greeting]);
+  const askedAgain = useRef(false);
+  const [afterSpeech, setAfterSpeech] = useState<"listening" | "text" | "ended">("listening");
   const [muted, setMuted] = useState(false);
   const [speaker, setSpeaker] = useState(true);
   const [audioError, setAudioError] = useState(false);
-  const [notice, setNotice] = useState<"micError" | "repeat" | "noSpeech">();
+  const [notice, setNotice] = useState<"micError" | "repeat">();
   const [browser, setBrowser] = useState(false);
-  const [textMode, setTextMode] = useState(false);
   const { audio } = session;
   const id = info.id;
   const done = !canAssist(info);
@@ -28,6 +43,7 @@ export function useVoice(session: Live, info: ChatInfo, send: SendMessage, close
   const submit = useCallback(async (message: string) => {
     const text = message.trim();
     if (!text || done) return;
+    askedAgain.current = false;
     setPartial("");
     setNotice(undefined);
     setStep("thinking");
@@ -39,6 +55,7 @@ export function useVoice(session: Live, info: ChatInfo, send: SendMessage, close
       setStep("ended");
     } else {
       if (result.chat) setLang(result.chat.conversation.lang);
+      prompts.current = result.replies;
       setQueue(result.replies);
       setStep("speaking");
     }
@@ -62,13 +79,13 @@ export function useVoice(session: Live, info: ChatInfo, send: SendMessage, close
       }
       if (signal.aborted) return;
       setQueue(rest);
-      if (!rest.length) setStep(textMode ? "text" : "listening");
+      if (!rest.length) setStep(afterSpeech);
     }, 0);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [step, queue, lang, id, audio, speaker, textMode]);
+  }, [step, queue, lang, id, audio, speaker, afterSpeech]);
 
   useEffect(() => {
     // Failed chat turns have their editable retry bubble in the chat view.
@@ -86,9 +103,12 @@ export function useVoice(session: Live, info: ChatInfo, send: SendMessage, close
       try {
         let text: string | null;
         if (browser || !audio || !window.MediaRecorder) {
-          text = await recognize(lang, signal, setPartial);
+          text = await recognize(lang, signal, partial => {
+            if (partial) askedAgain.current = false;
+            setPartial(partial);
+          }, onLevel);
         } else {
-          const clip = await record(audio, signal);
+          const clip = await record(audio, signal, onLevel);
           if (signal.aborted) return;
           if (clip) setPartial("…");
           text = clip ? await transcribe(clip, id, signal) : "";
@@ -102,24 +122,29 @@ export function useVoice(session: Live, info: ChatInfo, send: SendMessage, close
         } else if (text) {
           void submit(text);
         } else {
-          setNotice("noSpeech");
-          setStep("text");
+          const reply = silenceReply(askedAgain.current, lang, prompts.current);
+          askedAgain.current = true;
+          setNotice(undefined);
+          setQueue([reply.line]);
+          setAfterSpeech(reply.next);
+          setStep("speaking");
         }
       } catch {
         if (signal.aborted) return;
         setPartial("");
         setNotice("micError");
-        setTextMode(true);
+        setAfterSpeech("text");
         setStep("text");
       }
     }
     void listen();
     return () => controller.abort();
-  }, [step, muted, done, browser, audio, lang, id, submit]);
+  }, [step, muted, done, browser, audio, lang, id, submit, onLevel]);
 
   function retryMic() {
+    askedAgain.current = false;
     setNotice(undefined);
-    setTextMode(false);
+    setAfterSpeech("listening");
     setMuted(false);
     setStep("listening");
   }
@@ -128,13 +153,18 @@ export function useVoice(session: Live, info: ChatInfo, send: SendMessage, close
     step, lang, muted, speaker, captions, partial, notice, audioError, submit, retryMic,
     toggleMute() {
       setPartial("");
+      // Muting during the goodbye also cancels the pending automatic hang-up.
+      if (afterSpeech === "ended") {
+        setAfterSpeech("listening");
+        setStep("listening");
+      }
       setMuted(!muted);
     },
     toggleSpeaker() {
       if (speaker && step === "speaking") {
         // Already captioned. Stop this playback without restarting the same line.
         setQueue(queue.slice(1));
-        if (queue.length === 1) setStep(textMode ? "text" : "listening");
+        if (queue.length === 1) setStep(afterSpeech);
       }
       setSpeaker(!speaker);
     },

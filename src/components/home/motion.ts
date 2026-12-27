@@ -18,7 +18,7 @@ function timeline(page: HTMLElement) {
   if (parcel) {
     animate(parcel, [
       { offset: 0, transform: "translateX(0%)", opacity: 1, easing: "ease-in-out" },
-      { offset: 0.06, transform: "translateX(50%)" },
+      { offset: 0.04, transform: "translateX(50%)" },
       { offset: 0.72, transform: "translateX(50%)", easing: "ease-in-out" },
       { offset: 0.8, transform: "translateX(100%)" },
       { offset: 0.98, opacity: 1 },
@@ -26,7 +26,7 @@ function timeline(page: HTMLElement) {
     ]);
   }
 
-  const arrivals = [0.06, 0.26, 0.39, 0.59, 0.68];
+  const arrivals = [0.03, 0.26, 0.39, 0.59, 0.68];
   page.querySelectorAll(".home-messages li").forEach((bubble, index) => {
     const start = arrivals[index];
     animate(bubble, [
@@ -113,37 +113,32 @@ export function usePlayback(page: ElementRef, hero: ElementRef, script: string) 
   return { paused, toggle: () => setPaused(value => !value), preview };
 }
 
-export function usePointer(hero: ElementRef) {
+export function usePointer(page: ElementRef) {
   useEffect(() => {
-    const element = hero.current;
+    const element = page.current;
     if (!element) return;
-    const media = window.matchMedia("(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)");
     let frame = 0;
     const move = (event: PointerEvent) => {
-      if (!media.matches || event.pointerType === "touch") return;
+      if (event.pointerType === "touch") return;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        const bounds = element.getBoundingClientRect();
-        const x = event.clientX - bounds.left;
-        element.style.setProperty("--glow-x", `${x}px`);
-        element.style.setProperty("--glow-y", `${event.clientY - bounds.top}px`);
-        element.style.setProperty("--tilt", `${(x / bounds.width - 0.5) * 12}deg`);
+        element.dataset.pointer = "";
+        element.style.setProperty("--x", `${event.clientX}px`);
+        element.style.setProperty("--y", `${event.clientY}px`);
+        element.style.setProperty("--tilt", `${(event.clientX / window.innerWidth - 0.5) * 12}deg`);
       });
     };
-    const reset = () => {
+    const leave = () => {
       cancelAnimationFrame(frame);
-      element.style.removeProperty("--glow-x");
-      element.style.removeProperty("--glow-y");
-      element.style.removeProperty("--tilt");
+      delete element.dataset.pointer;
     };
-    element.addEventListener("pointermove", move);
-    element.addEventListener("pointerleave", reset);
-    media.addEventListener("change", reset);
+    const root = document.documentElement;
+    root.addEventListener("pointermove", move);
+    root.addEventListener("pointerleave", leave);
     return () => {
-      element.removeEventListener("pointermove", move);
-      element.removeEventListener("pointerleave", reset);
-      media.removeEventListener("change", reset);
-      reset();
+      leave();
+      root.removeEventListener("pointermove", move);
+      root.removeEventListener("pointerleave", leave);
     };
-  }, [hero]);
+  }, [page]);
 }

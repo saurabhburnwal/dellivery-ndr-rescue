@@ -1,9 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { House, LayoutDashboard, MapPinOff, PackageX } from "lucide-react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Logo, secondary } from "@/components/ops/ui";
+import { ThemeToggle } from "../ThemeToggle";
 import { DemoLink, type Access } from "./DemoLink";
 import { SampleChat, Steps } from "./SampleChat";
 import type { Samples } from "./sample";
@@ -11,27 +13,32 @@ import { usePlayback, usePointer } from "./motion";
 
 const icons = { CUSTOMER_NOT_REACHABLE: House, ADDRESS_ISSUE: MapPinOff, CUSTOMER_REFUSED: PackageX };
 
-type Props = Access & { samples: Samples; initialScenario: number; initialLanguage: number };
+// The URL holds the choice, so it survives Back and also works before hydration,
+// when the two pickers submit ordinary GET forms.
+function choose(reason: string, language: string) {
+  window.history.replaceState(null, "", "/?" + new URLSearchParams({ reason, language }));
+}
 
-export function HomeHero({ samples, signedIn, login, initialScenario, initialLanguage }: Props) {
-  const [scenario, setScenario] = useState(samples[initialScenario]);
-  const [languageIndex, setLanguageIndex] = useState(initialLanguage);
-  const chat = scenario.conversations[languageIndex];
+export function HomeHero({ samples, signedIn, login }: Access & { samples: Samples }) {
+  const params = useSearchParams();
+  const scenario = samples.find(item => item.reason === params.get("reason")) ?? samples[0];
+  const chat = scenario.conversations.find(item => item.language === params.get("language")) ?? scenario.conversations[0];
   const destination = `/console/demo?reason=${scenario.reason}&language=${chat.language}`;
   const hero = useRef<HTMLElement>(null);
   const page = useRef<HTMLElement>(null);
   const { paused, toggle, preview } = usePlayback(page, hero, destination);
-  usePointer(hero);
+  usePointer(page);
 
   return (
     <main ref={page} className="home ops-ui mx-auto flex min-h-dvh max-w-6xl flex-col justify-center gap-10 px-4 py-7 font-sans sm:px-8 sm:py-12">
+      <div className="home-map" aria-hidden />
       <section ref={hero} aria-labelledby="hero-heading"
         className="home-hero relative grid items-center gap-8 lg:grid-cols-2 lg:gap-12">
-        <span className="home-glow" aria-hidden />
         <div className="mx-auto w-full max-w-md lg:mx-0 lg:max-w-lg">
           <div className="flex items-center gap-3 text-lg font-semibold tracking-tight">
             <Logo large /> Dellivery
             <span className="border-l border-line pl-3 text-sm font-medium tracking-normal text-ink-muted">NDR Rescue</span>
+            <ThemeToggle className={secondary + " ml-auto size-11 p-0!"} />
           </div>
           <h1 id="hero-heading" className="mt-7 text-[clamp(2.6rem,6vw,4.5rem)] leading-[1.03] font-semibold tracking-[-0.055em]">
             Rescue failed <span className="block text-primary">deliveries.</span>
@@ -48,7 +55,7 @@ export function HomeHero({ samples, signedIn, login, initialScenario, initialLan
                 const Icon = icons[item.reason];
                 return (
                   <button key={item.reason} name="reason" value={item.reason} aria-pressed={scenario.reason === item.reason}
-                    className="home-chip" onClick={() => setScenario(item)}>
+                    className="home-chip" onClick={() => choose(item.reason, chat.language)}>
                     <Icon size={16} aria-hidden className="hidden sm:block" /> {item.label}
                   </button>
                 );
@@ -60,10 +67,10 @@ export function HomeHero({ samples, signedIn, login, initialScenario, initialLan
             <form action="/" method="get" onSubmit={event => event.preventDefault()}
               className="home-languages flex flex-wrap rounded-xl border border-line bg-card p-1">
               <input type="hidden" name="reason" value={scenario.reason} />
-              {scenario.conversations.map(({ language, name }, index) => (
-                <button key={language} name="language" value={language} aria-pressed={index === languageIndex}
+              {scenario.conversations.map(({ language, name }) => (
+                <button key={language} name="language" value={language} aria-pressed={language === chat.language}
                   lang={language === "hinglish" ? "hi-Latn" : language}
-                  onClick={() => setLanguageIndex(index)}>
+                  onClick={() => choose(scenario.reason, language)}>
                   {name}
                 </button>
               ))}
