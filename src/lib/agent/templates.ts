@@ -388,11 +388,11 @@ export function askAddressMissingText(
   missing: Array<"line1" | "house" | "landmark" | "pincode">,
 ): string {
   const map: Record<Lang, Record<typeof missing[number], string>> = {
-    en: { line1: "house/flat number & street", house: "house or flat number or building name", landmark: "landmark", pincode: "6-digit pincode" },
-    hinglish: { line1: "house/flat number aur street", house: "ghar ya flat ka number ya building ka naam", landmark: "landmark", pincode: "6-digit pincode" },
-    hi: { line1: "मकान/फ्लैट नंबर व गली", house: "मकान या फ्लैट नंबर या इमारत का नाम", landmark: "लैंडमार्क", pincode: "6 अंकों का पिनकोड" },
-    ta: { line1: "வீட்டு எண் மற்றும் தெரு முகவரி", house: "வீட்டு எண் அல்லது கட்டிடத்தின் பெயர்", landmark: "அடையாளம்", pincode: "6 இலக்க பின்கோடு" },
-    kn: { line1: "ಮನೆ ಸಂಖ್ಯೆ ಮತ್ತು ರಸ್ತೆ ವಿಳಾಸ", house: "ಮನೆ ಸಂಖ್ಯೆ ಅಥವಾ ಕಟ್ಟಡದ ಹೆಸರು", landmark: "ಲ್ಯಾಂಡ್‌ಮಾರ್ಕ್", pincode: "6 ಅಂಕಿಯ ಪಿನ್‌ಕೋಡ್" },
+    en: { line1: "house/flat number & street", house: "house or flat number", landmark: "landmark", pincode: "6-digit pincode" },
+    hinglish: { line1: "house/flat number aur street", house: "ghar ya flat ka number", landmark: "landmark", pincode: "6-digit pincode" },
+    hi: { line1: "मकान/फ्लैट नंबर व गली", house: "मकान या फ्लैट नंबर", landmark: "लैंडमार्क", pincode: "6 अंकों का पिनकोड" },
+    ta: { line1: "வீட்டு எண் மற்றும் தெரு முகவரி", house: "வீட்டு எண் அல்லது ஃபிளாட் எண்", landmark: "அடையாளம்", pincode: "6 இலக்க பின்கோடு" },
+    kn: { line1: "ಮನೆ ಸಂಖ್ಯೆ ಮತ್ತು ರಸ್ತೆ ವಿಳಾಸ", house: "ಮನೆ ಸಂಖ್ಯೆ ಅಥವಾ ಫ್ಲಾಟ್ ಸಂಖ್ಯೆ", landmark: "ಲ್ಯಾಂಡ್‌ಮಾರ್ಕ್", pincode: "6 ಅಂಕಿಯ ಪಿನ್‌ಕೋಡ್" },
   };
   const items = missing.map((m) => map[lang][m]).join(", ");
   switch (lang) {

@@ -93,8 +93,10 @@ describe("address city", () => {
   });
 
   it.each(["Lakshmi Bhawan", "Kaveri Nest", "लक्ष्मी भवन", "காவேரி இல்லம்", "ಲಕ್ಷ್ಮಿ ಭವನ"])(
-    "keeps a named building without a unit number — %s", async line1 => {
-      expect(await pendingAfter(line1 + " near School, 400013")).toMatchObject({ line1, landmark: "School" });
+    "asks for the house number of a named building and keeps its name — %s", async line1 => {
+      expect(await pendingAfter(line1 + " near School, 400013")).toBeUndefined();
+      expect(await pendingAfter(line1 + " near School, 400013", "Flat 4"))
+        .toMatchObject({ line1: "Flat 4 " + line1, landmark: "School", pincode: "400013" });
     },
   );
 

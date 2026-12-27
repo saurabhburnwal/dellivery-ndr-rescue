@@ -74,7 +74,7 @@ Open `http://localhost:3000`. Run `npm test` in a separate terminal for the Vite
 
 **Returns.** A return cannot be undone, so its check is the strictest: a single unknown word means the agent asks again. "I will return home" and "cancel the return" never return the parcel. After one repeat, an unclear answer goes to a person.
 
-**Addresses.** An address needs a house number or a named building, a landmark and a six-digit PIN the TMS serves. "14C not 14B" changes only the flat number, and the agent reads the new address back.
+**Addresses.** An address needs a house or flat number, a landmark and a six-digit PIN the TMS serves. "14C not 14B" changes only the flat number, and the agent reads the new address back.
 
 **Opt-outs.** `STOP` and requests such as "please remove me from the message list" block contact at once, across every attempt of the same shipment and TMS key. "Don't message, call me" goes to a person instead.
 

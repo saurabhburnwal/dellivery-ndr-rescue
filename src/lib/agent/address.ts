@@ -15,9 +15,8 @@ function hasDestination(line: string) {
   const first = bareUnit.exec(line);
   if (first && /^\s+(?:main|cross|मेन|மெயின்|ಮೇನ್)\s+(?:road|street|rd|रोड|சாலை|தெரு|ರಸ್ತೆ)/iu.test(line.slice(first[0].length))) return true;
   const rest = line.replace(numberedStreet, " ").trim();
-  if (houseNumber.test(rest) || bareUnit.test(rest)) return true;
-  const name = rest.search(building);
-  return name > 0 && /\p{L}/u.test(rest.slice(0, name));
+  // The delivery desk needs a house number. A building name alone is not enough.
+  return houseNumber.test(rest) || bareUnit.test(rest);
 }
 
 export function missingFields(parts: AddressParts) {

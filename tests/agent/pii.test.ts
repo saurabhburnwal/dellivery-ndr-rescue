@@ -79,19 +79,19 @@ describe("address privacy at the extraction boundary", () => {
   it.each([
     ["en", "42 MG Road", "SBI", "near", "110001"],
     ["en", "Flat 78 Church Street", "Sun Bakery", "opposite", "560 034"],
-    ["en", "Lakshmi Bhawan", "Orchid Mall", "behind", "400013"],
+    ["en", "Flat 5 Lakshmi Bhawan", "Orchid Mall", "behind", "400013"],
     ["hinglish", "Makan 53 Gulab Gali", "Moti Hospital", "ke paas", "400021"],
     ["hinglish", "Ghar 75 Neel Nagar", "Lotus Mandir", "ke samne", "411001"],
-    ["hinglish", "Kaveri Nest", "Udupi Hotel", "ke piche", "560-034"],
+    ["hinglish", "Flat 9 Kaveri Nest", "Udupi Hotel", "ke piche", "560-034"],
     ["hi", "मकान ४२ राम मार्ग", "शिव मंदिर", "के पास", "११००१६"],
     ["hi", "फ्लैट ३२ लाल गली", "नीली दुकान", "के सामने", "११००१९"],
-    ["hi", "शांति भवन", "पीपल स्कूल", "के पीछे", "११०००१"],
+    ["hi", "फ्लैट ५ शांति भवन", "पीपल स्कूल", "के पीछे", "११०००१"],
     ["ta", "வீடு ௪௨ பாரதி தெரு", "மலர் பள்ளி", "அருகில்", "௬௦௦௦௪௦"],
     ["ta", "கதவு 75 காந்தி சாலை", "பால் கடை", "பக்கத்தில்", "600020"],
-    ["ta", "காவேரி இல்லம்", "தாமரை வங்கி", "எதிரில்", "600040"],
+    ["ta", "கதவு 5 காவேரி இல்லம்", "தாமரை வங்கி", "எதிரில்", "600040"],
     ["kn", "ಮನೆ ೪೨ ಶಾಂತಿ ರಸ್ತೆ", "ಶಿವ ಶಾಲೆ", "ಹತ್ತಿರ", "೫೬೦೦೩೮"],
     ["kn", "ಫ್ಲಾಟ್ 23 ನೆಹರು ರಸ್ತೆ", "ಕಮಲ ಬ್ಯಾಂಕ್", "ಪಕ್ಕದಲ್ಲಿ", "560034"],
-    ["kn", "ಲಕ್ಷ್ಮಿ ಭವನ", "ಮಲ್ಲಿಗೆ ಆಸ್ಪತ್ರೆ", "ಎದುರು", "560071"],
+    ["kn", "ಫ್ಲಾಟ್ 5 ಲಕ್ಷ್ಮಿ ಭವನ", "ಮಲ್ಲಿಗೆ ಆಸ್ಪತ್ರೆ", "ಎದುರು", "560071"],
   ] as const)("keeps %s address parts local even on the next turn — %s", async (lang, line1, landmark, marker, pin) => {
     const c = conversation(lang);
     const position = lang === "en" ? marker + " " + landmark : landmark + " " + marker;

@@ -22,7 +22,7 @@ The pilot tests whether asking earlier for a slot, address correction or prepaid
 
 - Webhooks, open NDR polling, the demo page and the judge API can start chats.
 - The agent uses English, Hinglish, Hindi, Tamil and Kannada. It reads back proposed changes and waits for consent. An unclear return goes to the desk after one repeat.
-- Slots cover today through three days ahead, excluding Sundays. An address needs a house number or named building, a landmark and a pincode the TMS serves.
+- Slots cover today through three days ahead, excluding Sundays. An address needs a house number, a landmark and a pincode the TMS serves.
 - Outside evaluation, an unanswered opening can trigger one reminder and a browser ring. A chat that goes quiet after a reply can receive a reminder without a call. STOP blocks outreach.
 - Desk agents can filter, take over, reply and close a chat. [Feature checks](../README.md#feature-status) describe the evidence.
 

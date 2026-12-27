@@ -105,14 +105,14 @@ The browser reuses the same `clientId` UUID on retries. The server returns linke
 | Starting reason | Initial phase and next step |
 | --- | --- |
 | `CUSTOMER_NOT_REACHABLE`, `FUTURE_DELIVERY_REQUESTED` | `collect_slot` asks for a day and time. |
-| `ADDRESS_ISSUE` | `collect_address` asks for a house or unit number or a named building, a landmark and a serviceable six-digit PIN. |
+| `ADDRESS_ISSUE` | `collect_address` asks for a house or unit number, a landmark and a serviceable six-digit PIN. |
 | `COD_NOT_READY` | `offer_prepaid` offers an online payment link. Accepting the offer leads to a separate read-back. |
 | `CUSTOMER_REFUSED` | `clarify_refusal` checks whether the customer still wants delivery. The opening counts as the clarification. |
 
 - A slot must be today through today plus three days in IST, excluding Sundays. Before noon is `morning`, noon through 16:00 inclusive is `afternoon`, and later is `evening`. `checkPincode` is a read. Only a serviceable pincode can reach address read-back.
 - The agent reads back a slot, address, prepaid switch or return. A clear yes or an instruction that repeats the pending action can confirm it. The agent checks the customer's words. A model label alone cannot authorise a write. Unknown replies prompt another question. Edits require a fresh read-back, even if they start with “yes”.
 - The agent clarifies a refusal once before proposing a return. In `confirm_rto`, “don't cancel”, a plain no or a request for delivery withdraws the proposal. The agent uses a supplied day or time or asks for a slot. It sends no return write.
-- A street or sector alone cannot identify a destination. A clear house number correction replaces just the old number and preserves the building, road and other fields. “17 or 19?” leaves the pending address unchanged. The agent reads back the address again. It uses a supplied city, then an exact pilot PIN match, then the collected or original city. Changing the PIN without a new city clears the collected city.
+- A street, sector or building name alone cannot identify a destination. A clear house number correction replaces just the old number and preserves the building, road and other fields. “17 or 19?” leaves the pending address unchanged. The agent reads back the address again. It uses a supplied city, then an exact pilot PIN match, then the collected or original city. Changing the PIN without a new city clears the collected city.
 - An invalid or unserviceable PIN prompts another question. After two failures the agent offers alternatives. A third failure goes to a person. A successful check resets the count.
 - A call-back request or two consecutive unclear replies lead to `handed_off`. Abuse alone closes politely and points the customer to support (`closed`). Refund and discount requests get a refusal. A third consecutive off-topic reply goes to a person.
 - Languages are `en`, `hinglish` (Latin), `hi` (Devanagari), `ta` (Tamil) and `kn` (Kannada). The opening uses the customer preference, then the first brand language, then English. Replies can switch languages. `allowedActions` restricts writes except opt-out. Tone is `friendly` or `formal`.
