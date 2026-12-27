@@ -480,3 +480,12 @@ it.each([
 ])("reads a request to end contact beside a complaint — %s", (raw, stop) => {
   expect(isExplicitStop(raw as string)).toBe(stop);
 });
+
+const returnAction = { type: "rto", reason: "Customer refused delivery" } as const;
+it.each(["I confirm this is my order", "confirm my order", "confirm order", "yes this is my order", "ok this is my parcel", "order confirm hai", "हाँ मेरा ऑर्डर है"])(
+  "does not return a parcel when the customer only claims the order — %s", raw => {
+    expect(checkExplicitConsent(raw, returnAction).allowed).toBe(false);
+  });
+
+it.each(["yes", "I confirm", "yes return it", "yes cancel my order", "confirm the return", "haan order wapas bhej do", "हाँ ऑर्डर रद्द कर दो"])(
+  "still returns a parcel on a clear yes — %s", raw => expect(checkExplicitConsent(raw, returnAction).allowed).toBe(true));

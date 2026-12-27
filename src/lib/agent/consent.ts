@@ -304,6 +304,9 @@ export function checkExplicitConsent(
     return edit;
   }
 
+  // "Confirm my order" and "yes, this is my order" claim the parcel. They do not return it.
+  if (pending.type === "rto" && words.parcel.test(text) && !words.hasNegation(text) && !words.notOrdered.test(text)
+      && !words.returnVerb.test(text) && !/\b(?:return|cancel|refus|reject|back\b)/.test(text)) return edit;
   if (pending.type === "opt_out") return edit;
   if (pending.type !== "reattempt") {
     const { days, slots } = scheduleMentions(text);
