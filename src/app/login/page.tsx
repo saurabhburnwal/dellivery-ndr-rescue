@@ -1,4 +1,5 @@
-import { Logo } from "@/components/ops/ui";
+import { Logo, secondary } from "@/components/ops/ui";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import "@/components/ops/ops.css";
 import { LoginForm } from "./LoginForm";
 import { testLogin } from "./test-login";
@@ -10,7 +11,8 @@ export default async function Login({ searchParams }: {
 }) {
   const demo = (await searchParams).next === "demo";
   return (
-    <main className="ops-ui grid min-h-dvh place-items-center p-4 font-sans">
+    <main className="ops-ui relative grid min-h-dvh place-items-center p-4 font-sans">
+      <ThemeToggle className={secondary + " absolute top-4 right-4 size-11 p-0!"} />
       <div className="w-full max-w-sm rounded-2xl border border-line bg-card p-6 shadow-xs sm:p-8">
         <header className="mb-6 flex flex-col items-center gap-2 text-center">
           <Logo large />

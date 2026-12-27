@@ -7,7 +7,8 @@ const en = {
   captions: "Live captions", listening: "Listening", speaking: "Speaking", thinking: "One moment…",
   muted: "Muted", text: "Type a reply", micError: "Microphone unavailable. Type your reply below.",
   repeat: "Please say that again.", audioError: "Audio unavailable. Follow the captions below.",
-  noSpeech: "We couldn’t hear you. Try again or type your reply.", callError: "Couldn’t update the call.",
+  noSpeech: "Sorry, we couldn’t hear you.", goodbye: "You can reply in the chat anytime. Goodbye!",
+  callError: "Couldn’t update the call.",
 };
 export const voiceLabels: Record<Lang, typeof en> = {
   en,
@@ -18,7 +19,8 @@ export const voiceLabels: Record<Lang, typeof en> = {
     captions: "Live baatcheet", listening: "Sun rahe hain", speaking: "Bol rahe hain", thinking: "Ek pal…",
     muted: "Mute hai", text: "Jawab likhein", micError: "Mic nahi chal raha hai. Neeche jawab likhein.",
     repeat: "Phir se boliye.", audioError: "Awaaz nahi aa rahi hai. Neeche padhein.",
-    noSpeech: "Sun nahi paaye. Phir koshish karein ya likhein.", callError: "Call update nahi hui.",
+    noSpeech: "Maaf kijiye, aapki awaaz nahi aayi.", goodbye: "Aap kabhi bhi chat mein reply kar sakte hain. Namaste!",
+    callError: "Call update nahi hui.",
   },
   hi: {
     incoming: "डिलीवरी का कॉल आ रहा है", accept: "स्वीकारें", decline: "अस्वीकारें", start: "कॉल करें",
@@ -27,7 +29,8 @@ export const voiceLabels: Record<Lang, typeof en> = {
     captions: "लाइव कैप्शन", listening: "सुन रहे हैं", speaking: "बोल रहे हैं", thinking: "एक पल…",
     muted: "म्यूट है", text: "जवाब लिखें", micError: "माइक उपलब्ध नहीं है। नीचे जवाब लिखें।",
     repeat: "कृपया फिर से बोलें।", audioError: "आवाज़ उपलब्ध नहीं है। नीचे पढ़ें।",
-    noSpeech: "सुनाई नहीं दिया। फिर कोशिश करें या जवाब लिखें।", callError: "कॉल अपडेट नहीं हुई।",
+    noSpeech: "माफ़ कीजिए, हमें आपकी आवाज़ सुनाई नहीं दी।", goodbye: "आप कभी भी चैट में जवाब दे सकते हैं। नमस्ते!",
+    callError: "कॉल अपडेट नहीं हुई।",
   },
   ta: {
     incoming: "டெலிவரி அழைப்பு", accept: "ஏற்கவும்", decline: "மறுக்கவும்", start: "அழைக்கவும்",
@@ -36,7 +39,8 @@ export const voiceLabels: Record<Lang, typeof en> = {
     captions: "நேரடி உரை", listening: "கேட்கிறோம்", speaking: "பேசுகிறோம்", thinking: "ஒரு நிமிடம்…",
     muted: "ஒலி அடக்கப்பட்டது", text: "பதில் எழுதவும்", micError: "மைக் கிடைக்கவில்லை. கீழே பதில் எழுதவும்.",
     repeat: "மீண்டும் சொல்லவும்.", audioError: "ஒலி கிடைக்கவில்லை. கீழே படிக்கவும்.",
-    noSpeech: "கேட்கவில்லை. மீண்டும் முயலவும் அல்லது எழுதவும்.", callError: "அழைப்பை புதுப்பிக்க முடியவில்லை.",
+    noSpeech: "மன்னிக்கவும், உங்கள் குரல் கேட்கவில்லை.", goodbye: "நீங்கள் எப்போது வேண்டுமானாலும் உரையாடலில் பதிலளிக்கலாம். வணக்கம்!",
+    callError: "அழைப்பை புதுப்பிக்க முடியவில்லை.",
   },
   kn: {
     incoming: "ಡೆಲಿವರಿ ಕರೆ ಬರುತ್ತಿದೆ", accept: "ಸ್ವೀಕರಿಸಿ", decline: "ತಿರಸ್ಕರಿಸಿ", start: "ಕರೆ ಮಾಡಿ",
@@ -45,6 +49,7 @@ export const voiceLabels: Record<Lang, typeof en> = {
     captions: "ನೇರ ಶೀರ್ಷಿಕೆ", listening: "ಕೇಳುತ್ತಿದ್ದೇವೆ", speaking: "ಮಾತನಾಡುತ್ತಿದ್ದೇವೆ", thinking: "ಒಂದು ಕ್ಷಣ…",
     muted: "ಮ್ಯೂಟ್ ಆಗಿದೆ", text: "ಉತ್ತರ ಬರೆಯಿರಿ", micError: "ಮೈಕ್ ಲಭ್ಯವಿಲ್ಲ. ಕೆಳಗೆ ಉತ್ತರ ಬರೆಯಿರಿ.",
     repeat: "ಮತ್ತೆ ಹೇಳಿ.", audioError: "ಧ್ವನಿ ಲಭ್ಯವಿಲ್ಲ. ಕೆಳಗೆ ಓದಿ.",
-    noSpeech: "ಕೇಳಿಸಲಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ ಅಥವಾ ಬರೆಯಿರಿ.", callError: "ಕರೆ ನವೀಕರಿಸಲಾಗಲಿಲ್ಲ.",
+    noSpeech: "ಕ್ಷಮಿಸಿ, ನಿಮ್ಮ ಧ್ವನಿ ಕೇಳಿಸಲಿಲ್ಲ.", goodbye: "ನೀವು ಯಾವಾಗ ಬೇಕಾದರೂ ಚಾಟ್‌ನಲ್ಲಿ ಉತ್ತರಿಸಬಹುದು. ನಮಸ್ಕಾರ!",
+    callError: "ಕರೆ ನವೀಕರಿಸಲಾಗಲಿಲ್ಲ.",
   },
 };

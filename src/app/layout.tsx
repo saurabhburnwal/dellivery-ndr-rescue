@@ -6,6 +6,7 @@ import {
   Noto_Sans_Kannada,
   Noto_Sans_Tamil,
 } from "next/font/google";
+import { themeScript } from "@/components/ThemeToggle";
 import "./globals.css";
 
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
@@ -24,13 +25,20 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#3b3bf5",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#3b3bf5" },
+    { media: "(prefers-color-scheme: dark)", color: "#34359c" },
+  ],
   colorScheme: "light dark",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
+    // The script below sets data-theme before React starts.
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
       <body
         className={`${inter.variable} ${code.variable} ${deva.variable} ${taml.variable} ${knda.variable} antialiased`}
       >

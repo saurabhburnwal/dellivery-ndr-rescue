@@ -10,8 +10,8 @@ import { MetricsProvider } from "@/components/ops/Metrics";
 let query = "";
 let signedIn = true;
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(query) }));
-vi.mock("next/headers", () => ({ cookies: async () => ({ has: () => signedIn }) }));
-vi.mock("@/lib/auth", () => ({ sessionCookie: "session" }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: signedIn ? "valid" : "expired" }) }) }));
+vi.mock("@/lib/auth", () => ({ sessionCookie: "session", isValidSession: async (token?: string) => token === "valid" }));
 vi.mock("@/components/ops/ops.css", () => ({}));
 vi.mock("@/components/home/home.css", () => ({}));
 
@@ -47,7 +47,7 @@ it("covers every scenario and language and reads back the change before acceptin
 });
 
 it("renders the whole sample, pause control and demo link before hydration", async () => {
-  const html = renderToStaticMarkup(await Home({}));
+  const html = renderToStaticMarkup(await Home());
   expect(html).toContain("Sample conversation");
   expect(html).toContain('aria-label="Pause sample conversation"');
   expect(html).toContain('aria-live="off"');
@@ -56,25 +56,28 @@ it("renders the whole sample, pause control and demo link before hydration", asy
   expect(html.indexOf("Try the demo")).toBeLessThan(html.indexOf("Open ops console"));
 });
 
-it("uses the submitted picker values when JavaScript is unavailable", async () => {
-  const searchParams = Promise.resolve({ reason: "CUSTOMER_REFUSED", language: "ta" });
-  const html = renderToStaticMarkup(await Home({ searchParams }));
+it("takes the picker values from the URL, as after Back or without JavaScript", async () => {
+  query = "reason=CUSTOMER_REFUSED&language=ta";
+  const html = renderToStaticMarkup(await Home());
+  query = "reason=toString&language=xx";
+  expect(renderToStaticMarkup(await Home())).toContain('href="/console/demo?reason=CUSTOMER_NOT_REACHABLE&amp;language=en"');
+  query = "";
   expect(html).toContain('href="/console/demo?reason=CUSTOMER_REFUSED&amp;language=ta"');
   expect(html).toContain("என்ன காரணம்?");
   expect(html).toContain('name="reason" value="CUSTOMER_REFUSED"');
   expect(html).toContain('name="language" value="ta"');
 });
 
-it("passes only the public test login and keeps a real login link for signed-out visitors", async () => {
+it("passes only the public test login and keeps a real login link for visitors with an expired session", async () => {
   signedIn = false;
   vi.stubEnv("OPS_USERS", "staff@example.org:private,demo@example.test:example");
   try {
-    const home = await Home({});
+    const home = await Home();
     expect(home.props.login).toEqual({ email: "demo@example.test", password: "example" });
     const html = renderToStaticMarkup(home);
     expect(html).toContain('href="/login?next=demo"');
     vi.stubEnv("OPS_USERS", "staff@example.org:private");
-    expect((await Home({})).props.login).toBeUndefined();
+    expect((await Home()).props.login).toBeUndefined();
   } finally {
     signedIn = true;
     vi.unstubAllEnvs();

@@ -1,10 +1,10 @@
 import { CircleAlert, CircleCheck, Package } from "lucide-react";
 import type { ReactNode } from "react";
-import type { ConversationStatus } from "@/lib/db/schema";
-import { statuses } from "./data";
+
+export { Status } from "./Status";
 
 const button = "inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-[13px]/[18px] font-medium transition-colors duration-120 disabled:bg-surface-low disabled:text-ink-muted";
-export const primary = button + " bg-primary text-on-primary enabled:hover:bg-on-primary-soft";
+export const primary = button + " bg-primary text-on-primary shadow-primary enabled:hover:bg-on-primary-soft";
 export const secondary = button + " border border-line bg-card text-ink enabled:hover:bg-surface-low";
 export const field = "w-full min-w-0 rounded-lg border border-line bg-card px-3 py-2 text-sm font-normal focus:border-primary";
 export const tag = "rounded-lg bg-surface px-2 py-1 text-xs/[14px] font-semibold text-ink-muted";
@@ -52,20 +52,6 @@ export function Feedback({ error, success, retry }: { error?: string; success?: 
 
 export function Notice({ children }: { children: ReactNode }) {
   return <p role="status" className="p-6 text-center text-sm text-ink-muted">{children}</p>;
-}
-
-export function Status({ value }: { value: ConversationStatus }) {
-  const color = {
-    active: "bg-primary-soft text-on-primary-soft",
-    awaiting_confirmation: "bg-warning-soft text-on-warning-soft",
-    handed_off: "bg-warning-soft text-on-warning-soft",
-    resolved: "bg-success-soft text-success",
-    rto: "bg-danger-soft text-on-danger-soft",
-    opted_out: "bg-line text-ink-muted",
-    closed: "bg-line text-ink-muted",
-    no_reply: "bg-line text-ink-muted",
-  }[value];
-  return <span className={`rounded-full px-2 py-1 text-xs/[14px] font-semibold ${color}`}>{statuses[value]}</span>;
 }
 
 export function SwitchTrack({ checked, amber }: { checked: boolean; amber?: boolean }) {

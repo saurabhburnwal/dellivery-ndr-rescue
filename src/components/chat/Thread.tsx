@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CheckCheck, CircleAlert, Clock3, RotateCcw, SendHorizontal } from "lucide-react";
 import type { Lang } from "@/lib/agent/types";
 import { formatIstDate } from "@/lib/agent/policy";
@@ -19,12 +19,14 @@ type Props = {
   summary?: () => void;
 };
 
-function Bubble({ role, text, createdAt, t, state }: Pick<Message, "role" | "text" | "createdAt"> &
-  { t: Labels; state?: Outgoing["state"] }) {
+function Bubble({ id, role, text, createdAt, t, state }: Pick<Message, "role" | "text" | "createdAt"> &
+  { id: string | number; t: Labels; state?: Outgoing["state"] }) {
   const mine = role === "customer";
   const speaker = mine ? t.you : role === "ops" ? t.support : "Dellivery Assist";
   return (
-    <div className={`bubble flex w-fit max-w-[88%] flex-col gap-1 rounded-[18px] px-4 py-3 shadow-xs ${mine
+    <div data-message={id} data-side={mine ? "customer" : "agent"}
+      onAnimationEnd={event => event.currentTarget.classList.remove("arriving")}
+      className={`bubble flex w-fit max-w-[88%] flex-col gap-1 rounded-[18px] px-4 py-3 shadow-xs ${mine
       ? "self-end rounded-tr-sm bg-primary text-on-primary"
       : "rounded-tl-sm border border-line bg-card"}`}>
       <span className={role === "ops" ? "text-xs font-semibold text-primary" : "sr-only"}>{speaker}</span>
@@ -54,19 +56,43 @@ export function Thread({ chat, lang, send, outgoing, sending, summary, visible, 
   const [draft, setDraft] = useState("");
   const viewport = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const seen = useRef<Set<string> | null>(null);
   const firstId = messages[0]?.id;
   const lastId = messages.at(-1)?.id;
-  const action = sending || outgoing ? null : nextAction(chat);
+  const confirming = !!outgoing?.pendingId && outgoing.pendingId === c.pending?.id && outgoing.state !== "failed";
+  const action = (sending || outgoing) && !confirming ? null : nextAction(chat);
   const chooseSlot = action === "collect_slot";
   const optedOut = c.status === "opted_out";
   const days = messages.map(m => formatIstDate(new Date(m.createdAt)));
+  const feedback = (
+    <>
+      {outgoing && <Bubble id={outgoing.clientId} role="customer" text={displayText(outgoing.text, c.awb)} t={t}
+        createdAt={outgoing.createdAt} state={outgoing.state} />}
+      {sending && !c.humanTakeover && <Typing t={t} />}
+    </>
+  );
+
+  useLayoutEffect(() => {
+    const box = viewport.current;
+    if (!box) return;
+    // This parent survives the switch from an open thread to its summary.
+    if (!summary && box.parentElement) box.parentElement.dataset.openChat = c.id;
+    const previous = seen.current;
+    const ids = new Set<string>();
+    for (const bubble of box.querySelectorAll<HTMLElement>("[data-message]")) {
+      const id = bubble.dataset.message!;
+      if (visible && previous && !previous.has(id)) bubble.classList.add("arriving");
+      ids.add(id);
+    }
+    seen.current = ids;
+  }, [messages, outgoing, visible, c.id, summary]);
 
   useEffect(() => {
     const box = viewport.current;
-    if (visible && box && (lastId !== firstId || sending || outgoing)) {
+    if (visible && box && !confirming && (lastId !== firstId || sending || outgoing)) {
       box.scrollTop = box.scrollHeight;
     }
-  }, [lastId, firstId, sending, outgoing, action, visible]);
+  }, [lastId, firstId, sending, outgoing, action, visible, confirming]);
 
   return (
     <>
@@ -83,11 +109,12 @@ export function Thread({ chat, lang, send, outgoing, sending, summary, visible, 
           <Fragment key={messageKey(m)}>
             {i > 0 && days[i] !== days[i - 1] &&
               <span className="self-center rounded-full border border-line bg-card px-3 py-1 text-xs text-ink-muted">{dayLabel(days[i], lang)}</span>}
-            <Bubble role={m.role} text={displayText(m.text, c.awb)} createdAt={m.createdAt} t={t} />
+            <Bubble id={messageKey(m)} role={m.role} text={displayText(m.text, c.awb)} createdAt={m.createdAt} t={t} />
           </Fragment>
         ))}
-        {outgoing && <Bubble role="customer" text={displayText(outgoing.text, c.awb)} t={t}
-          createdAt={outgoing.createdAt} state={outgoing.state} />}
+        {action === "confirm" && <ConfirmCard key={c.pending?.id} lang={lang} chat={chat} send={send} confirming={confirming} />}
+        {/* Keep live announcements without shifting the button under the customer's finger. */}
+        {confirming ? <div className="sr-only">{feedback}</div> : feedback}
         {outgoing?.state === "failed" && (
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" onClick={() => {
@@ -101,11 +128,9 @@ export function Thread({ chat, lang, send, outgoing, sending, summary, visible, 
             </button>
           </div>
         )}
-        {sending && !c.humanTakeover && <Typing t={t} />}
         {chooseSlot && <SlotPicker key={`${c.slotDraft?.date}-${c.slotDraft?.slot}`} lang={lang} chat={chat} send={send} />}
         {action === "collect_address" && <AddressForm lang={lang} city={c.city} send={send} />}
         {action === "offer_prepaid" && <CashOptions lang={lang} send={send} />}
-        {action === "confirm" && <ConfirmCard key={c.pending?.id} lang={lang} chat={chat} send={send} />}
         {summary && <button className="rounded-full bg-primary-soft px-4 font-semibold text-on-primary-soft" onClick={summary}>{t.details}</button>}
       </div>
       <footer className="dock relative shrink-0 border-t border-line bg-card px-3">
