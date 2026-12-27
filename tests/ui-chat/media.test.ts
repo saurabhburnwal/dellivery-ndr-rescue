@@ -117,6 +117,34 @@ it("disconnects playback when hang-up never causes an ended event", async () => 
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it("reports microphone levels from the existing samples and resets them on hang-up", async () => {
+  const controller = new AbortController();
+  const level = vi.fn();
+  const stream = { getTracks: () => [] };
+  vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => stream } });
+  vi.stubGlobal("MediaRecorder", class {
+    start() {}
+    stop() {}
+  });
+  let volume = 0.0625;
+  const audio = {
+    createMediaStreamSource: () => ({ connect: vi.fn(), disconnect: vi.fn() }),
+    createAnalyser: () => ({
+      fftSize: 32, disconnect: vi.fn(), getFloatTimeDomainData: (data: Float32Array) => data.fill(volume),
+    }),
+  } as unknown as AudioContext;
+  const recording = record(audio, controller.signal, level);
+  await vi.advanceTimersByTimeAsync(80);
+  expect(level).toHaveBeenLastCalledWith(0.5);
+  volume = 0.5;
+  await vi.advanceTimersByTimeAsync(80);
+  expect(level).toHaveBeenLastCalledWith(1);
+  controller.abort();
+  await expect(recording).rejects.toMatchObject({ name: "AbortError" });
+  expect(level).toHaveBeenLastCalledWith(0);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("releases microphone tracks when a recorder misses its stop event or permission arrives late", async () => {
   const stop = vi.fn();
   const stream = { getTracks: () => [{ stop }] };
@@ -142,6 +170,22 @@ it("releases microphone tracks when a recorder misses its stop event or permissi
   await expect(result).resolves.toBeNull();
   expect(stop).toHaveBeenCalledTimes(2);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("treats a 15-second browser timeout as silence and releases the sound indicator", async () => {
+  const level = vi.fn();
+  const abort = vi.fn();
+  vi.stubGlobal("SpeechRecognition", class {
+    onsoundstart?: () => void;
+    start() { this.onsoundstart?.(); }
+    abort = abort;
+  });
+  const result = recognize("en", new AbortController().signal, vi.fn(), level);
+  expect(level).toHaveBeenLastCalledWith(1);
+  await vi.advanceTimersByTimeAsync(15000);
+  await expect(result).resolves.toBe("");
+  expect(abort).toHaveBeenCalledOnce();
+  expect(level).toHaveBeenLastCalledWith(0);
 });
 
 it("cleans up browser recognition and synthesis after synchronous start failures", async () => {

@@ -2,11 +2,15 @@
   overflow-wrap: anywhere;
 }
 
+/* Keep the header height when the call button disappears during a send. */
+.customer header.bg-primary > :first-child {
+  min-height: 4rem;
+}
+
 .customer button {
   cursor: pointer;
   min-width: 44px;
   min-height: 44px;
-  transition: background-color 120ms ease-out, transform 120ms ease-out;
 }
 
 .customer button:disabled {
@@ -38,30 +42,121 @@
   border-radius: 18px;
   border: 1px solid var(--color-line);
   background: var(--color-card);
-  box-shadow: 0 2px 8px rgb(26 25 46 / 4%);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--color-ink) 4%, transparent);
 }
 
 .customer .dock {
   padding-bottom: max(12px, env(safe-area-inset-bottom));
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .customer * {
+    transition-property: none;
+    animation: none;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
+  .customer button {
+    transition: transform 120ms ease-out;
+  }
   .customer button:enabled:active {
     transform: scale(.97);
   }
-  .customer .bubble {
-    animation: bubble-in 220ms cubic-bezier(.2, 0, 0, 1);
+  .customer [aria-busy="true"] .confirm-check path {
+    --draw-length: 24;
+    stroke-dasharray: 24;
+    animation: draw-check 320ms ease-out;
   }
-  .customer .pulse {
-    animation: avatar-pulse 2s ease-out infinite;
+  .customer .arriving[data-side="agent"] {
+    animation: agent-in 230ms ease-out;
+  }
+  .customer .arriving[data-side="customer"] {
+    animation: customer-in 230ms ease-out;
+  }
+
+  .customer .rescued .parcel-route {
+    animation: show-route 520ms ease-out;
+  }
+  .customer .rescued .parcel-travel {
+    animation: deliver-parcel 480ms ease-in-out;
+  }
+  .customer .rescued .rescue-circle {
+    animation: draw-check 300ms ease-out 380ms backwards;
+  }
+  .customer .rescued .rescue-check {
+    animation: draw-check 220ms ease-out 620ms backwards;
+  }
+  .customer .rescued dl > div {
+    animation: settle 240ms ease-out 820ms backwards;
+  }
+  .customer .rescued dl > div + div {
+    animation-delay: 900ms;
+  }
+  .customer .rescued li {
+    animation: settle 240ms ease-out 1080ms backwards;
+  }
+  .customer .rescued li:nth-child(2) {
+    animation-delay: 1220ms;
+  }
+  .customer .rescued li:nth-child(3) {
+    animation-delay: 1360ms;
+  }
+
+  .customer [data-voice="ringing"] .call-ring {
+    animation: call-ripple 2.8s ease-out infinite;
+  }
+  .customer [data-voice="ringing"] .call-ring + .call-ring {
+    animation-delay: -1.4s;
+  }
+  .customer [data-voice="speaking"] .call-ring {
+    animation: call-speak 850ms ease-in-out infinite alternate;
+  }
+  .customer [data-voice="speaking"] .call-ring + .call-ring {
+    animation-delay: -360ms;
+  }
+  .customer [data-voice="listening"] .call-ring {
+    transform: scale(calc(.92 + .2 * var(--mic-level, 0)));
+    opacity: calc(.55 + .45 * var(--mic-level, 0));
+    transition: transform 100ms ease-out, opacity 100ms ease-out;
   }
 }
 
-@keyframes bubble-in {
-  from { opacity: 0; transform: translateY(6px); }
+@keyframes draw-check {
+  from { stroke-dashoffset: var(--draw-length, 1); opacity: 0; }
+  20% { opacity: 1; }
 }
 
-@keyframes avatar-pulse {
+@keyframes agent-in {
+  from { opacity: 0; transform: translateX(-12px); }
+}
+
+@keyframes customer-in {
+  from { opacity: 0; transform: translateY(14px); }
+}
+
+@keyframes show-route {
+  from { opacity: 0; clip-path: inset(0 100% 0 0); }
+  55%, 75% { opacity: 1; clip-path: inset(0); }
+  to { opacity: 0; }
+}
+
+@keyframes deliver-parcel {
+  from { opacity: 0; transform: translateX(-88px); }
+  16%, 72% { opacity: 1; }
+  to { opacity: 0; transform: translateX(0) scale(.8); }
+}
+
+@keyframes settle {
+  from { opacity: 0; transform: translateY(7px) scale(.98); }
+}
+
+@keyframes call-ripple {
   from { opacity: .8; transform: scale(.78); }
   to { opacity: 0; transform: scale(1.12); }
+}
+
+@keyframes call-speak {
+  from { opacity: .65; transform: scale(.95); }
+  to { opacity: 1; transform: scale(1.06); }
 }
