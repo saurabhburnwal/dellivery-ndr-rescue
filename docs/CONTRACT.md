@@ -72,8 +72,9 @@ The browser reuses the same `clientId` UUID on retries. The server returns linke
 
 | Operator route | Behavior |
 | --- | --- |
-| `GET /api/ops/conversations` | Returns `{conversations, total}`: at most 100 rows, with handed-off chats and takeovers first, then the newest. `total` counts all matches. Optional filters are `status`, `reason`, `brand`, `lang` and `q`. |
+| `GET /api/ops/conversations` | Returns `{conversations, total, page, pageSize}`: 100 rows a page, with handed-off chats and takeovers first, then the newest. `total` counts all matches. Optional filters are `status`, `reason`, `brand`, `lang`, `q` and `page` (from 1). |
 | `GET /api/ops/conversations/{id}` | Returns `{conversation, messages, timeline}`. The conversation omits the encrypted key and lease fields. |
+| `GET /api/ops/conversations/{id}/shipment` | Reads the shipment from the TMS and returns `{shipment, timeline, attemptNo, courierRemark}`. `shipment` is `{status, nextAttempt, paymentMode, optedOut}`, where `nextAttempt` is `{date, slot}` or null. `timeline` is a list of `{event, at, detail}` with `detail` as text. Returns 502 with `{error}` when the TMS does not answer in time. |
 | `POST /api/ops/conversations/{id}/takeover` | Takes `{on}` and returns `{humanTakeover}`. Enabling takeover closes open calls. |
 | `POST /api/ops/conversations/{id}/messages` | Takes `{text}` and returns `{messages}`. Requires takeover or returns 409. Opted-out chats get no reply. |
 | `POST /api/ops/conversations/{id}/call` | `{"kind":"browser"}` returns `{incomingCall}`. `{"kind":"twilio"}` calls the demo phone and returns `{sid}`. |
@@ -82,7 +83,9 @@ The browser reuses the same `clientId` UUID on retries. The server returns linke
 | `POST /api/ops/ingest` | Requests at most 3 pages of 50 open NDRs and starts at most 10 new chats. It reads page 1, then continues older pages from a saved cursor. Returns `{started}`. |
 | `GET /api/ops/brands` | Returns `{brands}`. |
 | `PUT /api/ops/brands` | Takes `{brand, tone, allowedActions, languages}` and returns `{brand}` containing the saved configuration. |
-| `GET /api/ops/metrics` | Returns `contacted`, `resolved`, `rescuedPct`, `medianMinutesToResolve`, `costPerRescueInr`, `byStatus`, `byReason`, `byLanguage`, `optedOut`, `handedOff`, `awaitingReply` and `repeatedWritesPrevented`. |
+| `GET /api/ops/metrics` | Returns `contacted`, `replied`, `resolved`, `rescuedPct` (of contacted), `rescuedOfRepliedPct`, `bySource`, `medianMinutesToResolve`, `costPerRescueInr`, `byStatus`, `byReason`, `byLanguage`, `optedOut`, `handedOff`, `awaitingReply` and `repeatedWritesPrevented`. |
+
+`replied` counts conversations with at least one customer message. `bySource` holds `feed`, `demo` and `eval`, each with `{contacted, replied, resolved}`.
 
 `POST /api/webhooks/tms?sig={signature}` checks a shared signature derived from `SESSION_SECRET`. It accepts `ndr.created` in `event` or `type` and looks for the AWB in `data.awb`, `data.ndr.awb`, `ndr.awb` or `awb`. Other event names return `{ignored:true}`.
 
@@ -102,9 +105,10 @@ The browser reuses the same `clientId` UUID on retries. The server returns linke
 - A slot must be today through today plus three days in IST, excluding Sundays. Before noon is `morning`, noon through 16:00 inclusive is `afternoon`, and later is `evening`. `checkPincode` is a read. Only a serviceable pincode can reach address read-back.
 - Read back a proposed delivery, address or prepaid change. Accept explicit agreement to that proposal, including agreement that repeats matching details. Read back edits again before committing. A model's `confirm_yes` label alone is insufficient.
 - Clarify a refusal once before proposing a return. In `confirm_rto` accept only a plain yes, an explicit return or cancellation request, an explicit refusal of the parcel or a statement that the customer did not order it. Otherwise repeat the read-back once, then hand off to a person if still unconfirmed.
-- An explicit `STOP` bypasses extraction, takeover and finished states. The first opt-out requests `opt_out` and one acknowledgement. Further outreach is blocked. Abuse closes politely. Refund and discount requests get a refusal. Off-topic turns are redirected. Two consecutive unclear turns lead to handoff.
+- An explicit `STOP` bypasses extraction, takeover and finished states. A request to end contact in other words counts too: the customer's words name the contact to end, or the model reads the message as an opt-out and nothing in it asks for a delivery, an address, a return, a wait or another channel. The first opt-out requests `opt_out` and one acknowledgement. Further outreach is blocked. Abuse closes politely. Refund and discount requests get a refusal. Off-topic turns are redirected. Two consecutive unclear turns lead to handoff.
 - Use `en`, `hinglish` (Latin), `hi` (Devanagari), `ta` (Tamil) or `kn` (Kannada). The opening uses the customer preference, then the first brand language, then English. Replies can switch languages. `allowedActions` restricts writes except opt-out. Tone is `friendly` or `formal`.
-- Mask recognized personal details before extraction. The [model chain](../ARCHITECTURE.md#interpretation-and-consent) tries Gemini, Groq, Nebius Token Factory, then local keywords. Only the agent can propose actions. The orchestrator sends them.
+- An address needs a house, flat, plot or door number, or a named building. Ask for it when it is missing.
+- Mask personal details before extraction: phone numbers and email addresses in any script, the customer's full name (`NdrContext.fullName`), and every part of an address, including the pincode. The model sees placeholders, and the agent puts the real words back locally. The [model chain](../ARCHITECTURE.md#interpretation-and-consent) tries Gemini, Groq, Nebius Token Factory, then local keywords. Only the agent can propose actions. The orchestrator sends them.
 
 ## UI and voice
 
@@ -116,7 +120,7 @@ Chat, queue, thread and demo preview poll every 3 seconds. Metrics poll every 15
 | --- | --- |
 | `POST /api/voice/stt` | Multipart `audio` and `conversationId`. Returns `{text, lang}`. Maximum 1,500,000 bytes. Validated PCM WAV clips can run up to 30 seconds. Other accepted formats reserve 30 seconds. |
 | `POST /api/voice/tts` | `{text, lang, conversationId}` returns WAV audio. |
-| `GET /api/voice/tts` | Twilio playback uses signed query fields `text`, `lang`, `c` (conversation ID) and `sig`. |
+| `GET /api/voice/tts` | Twilio playback uses one query field `t`: the text, language and conversation ID, encrypted and authenticated with a key derived from `SESSION_SECRET`. No customer text appears in a URL. |
 | `POST /api/voice/twilio/start` | Requires an ops session and `{conversationId}`. Returns `{sid}` on success, 409 for missing configuration or a blocked call, and 502 if dialing fails. |
 | `POST /api/voice/twilio/twiml` | Plays the greeting and gathers speech. |
 | `POST /api/voice/twilio/gather` | Receives `SpeechResult` and returns a reply or redirects to Wait for a pending turn. |
