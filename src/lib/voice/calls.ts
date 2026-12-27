@@ -153,12 +153,15 @@ export async function runCalls(now: Date, deadline: number) {
     if (Date.now() >= deadline) break;
     await browserCall(id, "expire", now);
   }
+  const { REMINDER_AFTER_MINUTES, VOICE_AFTER_MINUTES } = getEnv();
   const rows = await db.select({ id: conversations.id }).from(conversations).where(and(
     inArray(conversations.status, ["active", "awaiting_confirmation"]),
     eq(conversations.humanTakeover, false), eq(conversations.optedOut, false), isNull(conversations.lastCustomerAt),
     isNull(conversations.voiceCallAt), inArray(conversations.channel, ["web", "voice", "twilio"]),
-    lte(conversations.reminderSentAt, now),
-    lte(conversations.firstContactAt, new Date(+now - getEnv().VOICE_AFTER_MINUTES * 60_000)),
+    // A late tick may send the reminder and find the call due at once. The
+    // customer still gets the full gap after the reminder to reply.
+    lte(conversations.reminderSentAt, new Date(+now - Math.max(1, VOICE_AFTER_MINUTES - REMINDER_AFTER_MINUTES) * 60_000)),
+    lte(conversations.firstContactAt, new Date(+now - VOICE_AFTER_MINUTES * 60_000)),
   ));
   const started: string[] = [];
   for (const { id } of rows) {
