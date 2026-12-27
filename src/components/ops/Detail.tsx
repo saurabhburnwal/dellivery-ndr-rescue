@@ -5,6 +5,7 @@ import { useState } from "react";
 import { send, useAction, useResource } from "./api";
 import { CallDialog } from "./CallActions";
 import { type ConversationDetail, conversationUrl, maskPhone, time } from "./data";
+import type { ReplyDraft } from "./drafts";
 import { describeEvent, writeProblem } from "./events";
 import { Thread } from "./Thread";
 import { Timeline } from "./Timeline";
@@ -28,19 +29,22 @@ function Shipment({ conversation }: { conversation: ConversationDetail["conversa
   );
 }
 
-function Reply({ id, enabled, optedOut, refresh }: {
-  id: string; enabled: boolean; optedOut: boolean; refresh: () => void;
+function Reply({ id, enabled, optedOut, refresh, draft }: {
+  id: string; enabled: boolean; optedOut: boolean; refresh: () => void; draft: ReplyDraft;
 }) {
-  const [draft, setDraft] = useState("");
+  const text = draft.text.trim();
   const action = useAction();
   const disabled = !enabled || !!action.pending;
   function submit() {
-    if (disabled || !draft.trim()) return;
+    if (disabled || !text) return;
     action.run("reply", async () => {
-      const result = await send<{ messages: { text: string }[] }>(conversationUrl(id) + "/messages", { text: draft.trim() });
-      refresh();
-      if (!result.messages.length) throw new Error("Reply was not sent. Check the customer’s status.");
-      setDraft("");
+      try {
+        const result = await send<{ messages: { text: string }[] }>(conversationUrl(id) + "/messages", { text });
+        if (!result.messages.length) throw new Error("Reply was not sent. Check the customer’s status.");
+        draft.change("");
+      } finally {
+        refresh();
+      }
     });
   }
   return (
@@ -49,10 +53,10 @@ function Reply({ id, enabled, optedOut, refresh }: {
       <div className="flex items-center gap-2">
         <label className="min-w-0 flex-1">
           <span className="sr-only">Reply to customer</span>
-          <input disabled={disabled} value={draft} onChange={e => setDraft(e.target.value)} className={field + " bg-surface!"}
+          <input disabled={disabled} value={draft.text} onChange={e => draft.change(e.target.value)} className={field + " bg-surface!"}
             placeholder={optedOut ? "Customer opted out" : enabled ? "Reply to customer…" : "Take over to reply"} />
         </label>
-        <button disabled={disabled || !draft.trim()} className={primary} type="submit">
+        <button disabled={disabled || !text} className={primary} type="submit">
           {action.pending ? "Sending…" : "Send reply"}
         </button>
       </div>
@@ -60,8 +64,8 @@ function Reply({ id, enabled, optedOut, refresh }: {
   );
 }
 
-function Conversation({ data, refresh, stale }: {
-  data: ConversationDetail; refresh: () => Promise<void> | undefined; stale: boolean;
+function Conversation({ data, refresh, stale, draft }: {
+  data: ConversationDetail; refresh: () => Promise<void> | undefined; stale: boolean; draft: ReplyDraft;
 }) {
   const { conversation, messages, timeline } = data;
   const { id, humanTakeover: taken, status } = conversation;
@@ -69,8 +73,9 @@ function Conversation({ data, refresh, stale }: {
   const action = useAction();
   const optedOut = status === "opted_out";
   const disabled = !!action.pending || stale || optedOut;
-  const since = timeline.findLast(e => e.type === "takeover_on");
-  const failure = timeline.findLast(e => writeProblem(e.type));
+  const newestFirst = [...timeline].reverse();
+  const since = newestFirst.find(e => e.type === "takeover_on");
+  const failure = newestFirst.find(e => writeProblem(e.type));
   function toggle() {
     action.run("takeover", async () => {
       await send(conversationUrl(id) + "/takeover", { on: !taken });
@@ -112,7 +117,7 @@ function Conversation({ data, refresh, stale }: {
       <div className="flex min-h-0 flex-1">
         <div className={`min-w-0 flex-1 flex-col xl:flex ${history ? "hidden" : "flex"}`}>
           <Thread messages={messages} phone={conversation.ndr.customer.phone} />
-          <Reply id={id} enabled={taken && !disabled} optedOut={optedOut} refresh={refresh} />
+          <Reply id={id} draft={draft} enabled={taken && !disabled} optedOut={optedOut} refresh={refresh} />
         </div>
         <div className={`w-full xl:block xl:w-[270px] ${history ? "" : "hidden"}`}>
           <Timeline events={timeline} />
@@ -122,7 +127,9 @@ function Conversation({ data, refresh, stale }: {
   );
 }
 
-export function Detail({ id, back, refreshQueue }: { id: string; back: () => void; refreshQueue: () => void }) {
+export function Detail({ id, draft, back, refreshQueue }: {
+  id: string; draft: ReplyDraft; back: () => void; refreshQueue: () => void;
+}) {
   const { data, error, refresh } = useResource<ConversationDetail>(conversationUrl(id), 3000);
   return (
     <>
@@ -131,7 +138,7 @@ export function Detail({ id, back, refreshQueue }: { id: string; back: () => voi
       </button>
       <Feedback error={error && "Could not refresh this chat. " + error} retry={refresh} />
       {!data && !error && <Notice>Loading conversation…</Notice>}
-      {data && <Conversation data={data} stale={!!error} refresh={() => { refreshQueue(); return refresh(); }} />}
+      {data && <Conversation data={data} draft={draft} stale={!!error} refresh={() => { refreshQueue(); return refresh(); }} />}
     </>
   );
 }

@@ -79,12 +79,14 @@ function LiveCall({ chat, session, close, send }: Omit<Props, "session" | "lang"
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
   }, [captions, partial, step]);
   const status = step === "failed" ? labels[lang].unsent :
+    step === "thinking" ? labels[lang].sending :
     step === "listening" && muted ? t.muted : partial === "…" ? t.thinking : t[step];
 
   return (
     <>
       <CallHeader chat={chat} lang={lang} />
-      <section lang={locales[lang]} className="flex min-h-48 flex-col gap-3 overflow-y-auto rounded-[18px] border border-white/20 bg-ink p-4">
+      <section lang={locales[lang]} tabIndex={0} aria-label={t.captions}
+        className="flex min-h-48 flex-col gap-3 overflow-y-auto rounded-[18px] border border-white/20 bg-ink p-4">
         <div className="flex items-center justify-between gap-2 text-xs font-medium">
           <h2 className="tracking-wider text-accent uppercase">{t.captions}</h2>
           <span role="status" className="flex items-center gap-1 text-primary-soft">
@@ -92,7 +94,7 @@ function LiveCall({ chat, session, close, send }: Omit<Props, "session" | "lang"
           </span>
         </div>
         {call.audioError && <p role="alert" className="text-xs text-accent-soft">{t.audioError}</p>}
-        <div ref={log} role="log" aria-live="polite" aria-label={t.captions} className="min-h-24 max-h-[30dvh] space-y-3 overflow-y-auto">
+        <div ref={log} role="log" tabIndex={0} aria-live="polite" aria-label={t.captions} className="min-h-24 max-h-[30dvh] space-y-3 overflow-y-auto">
           {captions.map(({ mine, text }, i) =>
             <div key={i} className={`rounded-xl p-3 ${mine ? "border border-white/20 text-[13px]" : "bg-white/5"}`}>
               <p className="mb-1 text-xs font-medium text-primary-soft">{mine ? labels[lang].you : "Dellivery Assist"}</p>
@@ -143,8 +145,8 @@ export function CallScreen({ chat, lang, session, connect, close, send }: Props)
   const screen = useRef<HTMLDivElement>(null);
   useEffect(() => { screen.current?.focus(); }, []);
   return (
-    <div ref={screen} tabIndex={-1} lang={locales[lang]}
-      className="dock relative flex h-full flex-col justify-between gap-3 overflow-y-auto bg-call-dark px-4 pt-4 text-surface-low outline-none">
+    <div ref={screen} role="region" tabIndex={0} aria-label={labels[lang].call} lang={locales[lang]}
+      className="dock relative flex h-full flex-col justify-between gap-3 overflow-y-auto bg-call-dark px-4 pt-4 text-surface-low">
       {session.mode === "live" ? (
         <LiveCall chat={chat} session={session} close={close} send={send} />
       ) : (

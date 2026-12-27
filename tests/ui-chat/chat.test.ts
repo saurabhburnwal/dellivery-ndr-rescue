@@ -1,14 +1,17 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { extractKeywords } from "@/lib/agent/keywords";
 import { getAllowedReattemptDates } from "@/lib/agent/policy";
 import { slotLabel } from "@/lib/agent/templates";
 import type { ExtractContext, Lang } from "@/lib/agent/types";
 import { labels, locales } from "@/components/chat/labels";
+import { ConfirmCard } from "@/components/chat/Actions";
+import { CallScreen } from "@/components/call/CallScreen";
 import { Summary } from "@/components/chat/Summary";
 import { Thread } from "@/components/chat/Thread";
-import { received, uniqueMessages, type Outgoing } from "@/components/chat/merge";
+import { received, reconcile, uniqueMessages } from "@/components/chat/merge";
+import { outgoingMessage } from "@/components/chat/send";
 import {
   addressText, amountFor, canAssist, clockTime, dayLabel, displayText, finalState, nextAction, readbackText, slots, slotText,
   type Chat, type ChatInfo, type Message,
@@ -52,16 +55,74 @@ it("masks shipment references and never invents the COD amount", () => {
   expect(clockTime(chat.conversation.attemptedAt)).toBe("12:00 AM");
 });
 
-it("reconciles only matching new customer rows, preserving legitimate repeated text", () => {
-  const outgoing: Outgoing = { afterId: 2, text: "Yes", channel: "web", createdAt: message.createdAt, state: "sending" };
+it("matches only the customer client ID, even after a lost response and redaction", () => {
+  const outgoing = outgoingMessage("Yes");
   const customer: Message = { ...message, role: "customer", text: "Yes" };
-  const history = [customer, { ...message, id: 2 }, { ...message, id: 3, text: "Yes" }];
+  const history = [customer, { ...customer, id: 2, clientId: "another-tab" }, { ...message, id: 3, clientId: outgoing.clientId }];
   expect(received(history, outgoing)).toBe(false);
-  const newRow = { ...customer, id: 4 };
+  expect(received(history, { ...outgoing, state: "sent" })).toBe(false);
+  const newRow = { ...customer, id: 4, clientId: outgoing.clientId, text: "••••" };
   const merged = uniqueMessages([...history, newRow, newRow]);
   expect(merged.map(m => m.id)).toEqual([1, 2, 3, 4]);
-  expect(received(merged, outgoing)).toBe(true);
-  expect(received(merged, { ...outgoing, text: "Redacted by server", state: "sent" })).toBe(true);
+  expect(reconcile({ ...chat, messages: merged }, { ...outgoing, state: "failed" })).toBeUndefined();
+  expect(reconcile(chat, outgoing)).toBe(outgoing);
+  expect(reconcile(chat, { ...outgoing, state: "sent" })).toBeUndefined();
+  const mixed = { ...chat, messages: [history[1], customer] };
+  expect(reconcile(mixed, { ...outgoing, state: "sent" })).toBeUndefined();
+  expect(reconcile(mixed, { ...outgoing, state: "failed" })).toMatchObject({ clientId: outgoing.clientId });
+});
+
+it("binds Confirm to the displayed request and retires its retry when another tab changes it", () => {
+  const proposal = (slot: "morning" | "evening", id?: string) => withState({
+    phase: "confirm_slot", pending: { type: "reattempt", date: dates[1], slot, id },
+  });
+  const send = vi.fn();
+  const confirm = (chat: Chat) => ConfirmCard({ chat, lang: "en", send }).props.children
+    .find((child: { type: string }) => child.type === "button").props;
+  const morning = proposal("morning", "first");
+  const evening = proposal("evening", "second");
+  confirm(morning).onClick();
+  expect(send).toHaveBeenCalledWith("Yes", { pendingId: "first" });
+  const failed = { ...outgoingMessage("Yes", { pendingId: "first" }), state: "failed" as const };
+  expect(reconcile(morning, failed)).toBe(failed);
+  expect(reconcile(evening, failed)).toBeUndefined();
+  confirm(evening).onClick();
+  expect(send).toHaveBeenLastCalledWith("Yes", { pendingId: "second" });
+  expect(confirm(proposal("morning")).disabled).toBe(true);
+});
+
+it("preselects the agent's partial slot and ignores an out-of-window draft date", () => {
+  const allowed = getAllowedReattemptDates(new Date());
+  const view = (date: string) => renderThread(withState({
+    slotDraft: { slot: "evening", date }, pending: { type: "reattempt", slot: "morning" },
+  }), "en");
+  const html = view(allowed[1]);
+  expect(html).toMatch(/aria-pressed="true"[^>]*><span[^>]*>evening</);
+  expect(html).toContain(`aria-pressed="true" title="${dayLabel(allowed[1], "en", true)}"`);
+  expect(view("2020-01-01")).toContain(`aria-pressed="true" title="${dayLabel(allowed[0], "en", true)}"`);
+});
+
+it("labels keyboard scroll regions and visibly marks a busy send", () => {
+  const html = renderToStaticMarkup(createElement(Thread, {
+    chat: withState({ humanTakeover: true }), lang: "en", send: async () => undefined,
+    sending: true, outgoing: outgoingMessage("Hello"), visible: true, editFailed: () => {},
+  }));
+  expect(html).toMatch(/role="log"[^>]*tabindex="0"[^>]*aria-label="Messages"/i);
+  expect(html).toContain(">Sending…");
+  const call = renderToStaticMarkup(createElement(CallScreen, {
+    chat, lang: "en", session: { mode: "live", greeting: "Hello", lang: "en", audio: null },
+    send: async () => undefined, connect: () => {}, close: () => {},
+  }));
+  expect(call).toMatch(/role="log"[^>]*tabindex="0"[^>]*aria-label="Live captions"/i);
+});
+
+it("shows the outcome when takeover leaves a question as the last agent message", () => {
+  const chat = withState({ phase: "closed", status: "resolved", outcome: "prepaid", humanTakeover: true });
+  chat.messages[0].text = "Switch to prepaid? Reply Yes to confirm.";
+  const html = renderToStaticMarkup(createElement(Summary, { chat, lang: "en", outcome: "prepaid", back: () => {} }));
+  expect(html).toContain(labels.en.prepaid);
+  expect(html).not.toMatch(/\?|Reply Yes/i);
+  expect(html).toMatch(/role="region"[^>]*tabindex="0"[^>]*aria-label="View summary"/i);
 });
 
 it("chooses actions from the phase even when the message and NDR suggest another action", () => {

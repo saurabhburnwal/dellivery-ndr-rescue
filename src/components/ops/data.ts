@@ -43,8 +43,9 @@ export function maskContact(text: string, phone: string) {
   const local = phone.replace(/\D/g, "").slice(-10);
   if (local.length !== 10) return text;
   const number = local.split("").join("[ ()-]*");
-  const pattern = new RegExp("(?<!\\d)(?:\\+?91[ ()-]*)?" + number + "(?!\\d)", "g");
-  return text.replace(pattern, maskPhone(phone));
+  // Preserve the leading separator without requiring lookbehind on Safari 16.
+  const pattern = new RegExp("(^|\\D)(?:\\+?91[ ()-]*)?" + number + "(?!\\d)", "g");
+  return text.replace(pattern, "$1" + maskPhone(phone));
 }
 
 export function label(value: unknown) {

@@ -5,7 +5,7 @@ import { formatIstDate } from "@/lib/agent/policy";
 import { AddressForm, CashOptions, ConfirmCard, SlotChips, SlotPicker } from "./Actions";
 import { labels, type Labels } from "./labels";
 import { clockTime, dayLabel, displayText, nextAction, type Chat, type Message } from "./model";
-import type { Outgoing } from "./merge";
+import { messageKey, type Outgoing } from "./merge";
 import type { SendMessage } from "./useChat";
 
 type Props = {
@@ -31,7 +31,7 @@ function Bubble({ role, text, createdAt, t, state }: Pick<Message, "role" | "tex
       <p dir="auto" className="whitespace-pre-wrap">{text}</p>
       <div className={`flex items-center justify-end gap-1 text-xs font-medium tabular-nums ${mine ? "text-primary-soft" : "text-ink-muted"}`}>
         <time dateTime={createdAt}>{clockTime(createdAt)}</time>
-        {mine && (state === "sending" ? <Clock3 size={14} aria-label={t.sending} /> :
+        {mine && (state === "sending" ? <><Clock3 size={14} aria-hidden />{t.sending}</> :
           state === "failed" ? <CircleAlert size={14} aria-label={t.unsent} /> : <CheckCheck size={15} aria-label={t.sent} />)}
       </div>
     </div>
@@ -70,7 +70,7 @@ export function Thread({ chat, lang, send, outgoing, sending, summary, visible, 
 
   return (
     <>
-      <div ref={viewport} role="log" aria-live="polite" aria-label={t.chat} aria-relevant="additions"
+      <div ref={viewport} role="log" tabIndex={0} aria-live="polite" aria-label={t.chat} aria-relevant="additions"
         className="relative flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-4 *:shrink-0">
         <div className="flex flex-col items-center gap-2 text-center text-xs font-medium">
           {days[0] && <span className="rounded-full border border-line bg-card px-3 py-1 text-ink-muted">{dayLabel(days[0], lang)}</span>}
@@ -80,7 +80,7 @@ export function Thread({ chat, lang, send, outgoing, sending, summary, visible, 
         </div>
         {!messages.length && !outgoing && <p className="self-center text-center text-ink-muted">{t.empty}</p>}
         {messages.map((m, i) => (
-          <Fragment key={m.id}>
+          <Fragment key={messageKey(m)}>
             {i > 0 && days[i] !== days[i - 1] &&
               <span className="self-center rounded-full border border-line bg-card px-3 py-1 text-xs text-ink-muted">{dayLabel(days[i], lang)}</span>}
             <Bubble role={m.role} text={displayText(m.text, c.awb)} createdAt={m.createdAt} t={t} />
@@ -91,21 +91,21 @@ export function Thread({ chat, lang, send, outgoing, sending, summary, visible, 
         {outgoing?.state === "failed" && (
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" onClick={() => {
-              setDraft(draft || outgoing.text);
+              if (!outgoing.pendingId) setDraft(draft || outgoing.text);
               editFailed();
               input.current?.focus();
             }} className="rounded-full bg-card px-4 font-semibold text-primary">{t.change}</button>
-            <button type="button" onClick={() => void send(outgoing.text, outgoing.channel)}
+            <button type="button" onClick={() => void send(outgoing.text, outgoing)}
               className="inline-flex items-center gap-2 rounded-full bg-danger-soft px-4 font-semibold text-on-danger-soft">
               <RotateCcw size={16} className="shrink-0" />{t.unsent} · {t.retry}
             </button>
           </div>
         )}
         {sending && !c.humanTakeover && <Typing t={t} />}
-        {chooseSlot && <SlotPicker lang={lang} chat={chat} send={send} />}
+        {chooseSlot && <SlotPicker key={`${c.slotDraft?.date}-${c.slotDraft?.slot}`} lang={lang} chat={chat} send={send} />}
         {action === "collect_address" && <AddressForm lang={lang} city={c.city} send={send} />}
         {action === "offer_prepaid" && <CashOptions lang={lang} send={send} />}
-        {action === "confirm" && <ConfirmCard lang={lang} chat={chat} send={send} />}
+        {action === "confirm" && <ConfirmCard key={c.pending?.id} lang={lang} chat={chat} send={send} />}
         {summary && <button className="rounded-full bg-primary-soft px-4 font-semibold text-on-primary-soft" onClick={summary}>{t.details}</button>}
       </div>
       <footer className="dock relative shrink-0 border-t border-line bg-card px-3">

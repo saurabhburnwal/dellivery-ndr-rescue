@@ -7,9 +7,8 @@ import { useResource } from "./api";
 import { languages, languageCodes, reasons, shortLang, statuses } from "./data";
 import { Feedback } from "./ui";
 
-function update(name: string, value: string) {
+export function updateFilter(name: string, value: string) {
   const url = new URL(window.location.href);
-  url.searchParams.delete("id");
   if (value) url.searchParams.set(name, value);
   else url.searchParams.delete(name);
   window.history.replaceState(null, "", url);
@@ -20,7 +19,7 @@ function SearchBox({ query }: { query: string }) {
   useEffect(() => setText(query), [query]);
   useEffect(() => {
     if (text === query) return;
-    const timer = setTimeout(() => update("q", text), 250);
+    const timer = setTimeout(() => updateFilter("q", text), 250);
     return () => clearTimeout(timer);
   }, [text, query]);
 
@@ -39,7 +38,7 @@ function Filter({ name, value, options }: { name: string; value: string; options
   return (
     <label className="relative flex min-w-0 flex-1 items-center sm:w-auto sm:flex-none">
       <span className="sr-only">Filter by {name}</span>
-      <select value={value} onChange={e => update(name, e.target.value)}
+      <select value={value} onChange={e => updateFilter(name, e.target.value)}
         className="w-full min-w-0 appearance-none rounded-lg border border-line bg-card py-1 pr-6 pl-2 font-medium sm:w-32 sm:pl-3">
         <option value="">{title}: All</option>
         {Object.entries(options).map(([key, text]) => <option value={key} key={key}>{text}</option>)}
@@ -65,7 +64,7 @@ export function Filters({ params, brands }: { params: URLSearchParams; brands: s
         </div>
         <div role="group" aria-label="Filter by language" className="flex w-full flex-wrap items-center gap-1 sm:w-auto sm:border-l sm:border-line sm:pl-2 xl:mr-auto">
           {(["", ...languageCodes] as const).map(code => (
-            <button key={code} aria-pressed={code === lang} onClick={() => update("lang", code)}
+            <button key={code} aria-pressed={code === lang} onClick={() => updateFilter("lang", code)}
               title={code ? languages[code] : "All languages"}
               className={`rounded-full px-2 py-1 text-xs font-medium ${code === lang ? "bg-primary text-on-primary" : "bg-surface text-ink-muted hover:bg-line"}`}>
               {code ? shortLang(code) : "All"}

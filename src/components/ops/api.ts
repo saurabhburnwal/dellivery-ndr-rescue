@@ -9,6 +9,9 @@ export async function request<T>(path: string, options?: RequestInit): Promise<T
     window.location.replace("/login");
     throw new Error("Session expired. Sign in again.");
   }
+  if (response.status === 409 && options?.method === "POST" && path.endsWith("/messages")) {
+    throw new Error("Turn on Take over first");
+  }
   if (response.status === 409 && response.headers.get("content-type")?.startsWith("text/plain")) {
     throw new Error(await response.text());
   }

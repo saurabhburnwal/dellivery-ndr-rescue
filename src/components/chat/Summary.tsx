@@ -3,7 +3,7 @@ import type { Lang } from "@/lib/agent/types";
 import { formatIstDate } from "@/lib/agent/policy";
 import { slotLabel } from "@/lib/agent/templates";
 import { labels } from "./labels";
-import { clockTime, dayLabel, displayText, finalState, lastAgent, type Chat } from "./model";
+import { clockTime, dayLabel, finalState, type Chat } from "./model";
 
 const icons = {
   reattempt: CalendarCheck, address_update: MapPinCheck, prepaid: Link2, opt_out: BellOff,
@@ -21,27 +21,23 @@ export function Summary({ chat, lang, outcome, back }: Props) {
   const { conversation, messages } = chat;
   const t = labels[lang];
   const Icon = icons[outcome];
-  const last = lastAgent(messages);
   const schedule = outcome === "reattempt" && conversation.scheduled;
   const steps = [
     { label: t.failed, time: conversation.attemptedAt, icon: PackageX, style: "bg-danger-soft text-on-danger-soft" },
     ...(messages.length > 1 ? [
       { label: t.contacted, time: messages[0].createdAt, icon: MessageCircle, style: "bg-surface-low text-primary" },
     ] : []),
-    { label: t[outcome], time: last?.createdAt, icon: Check, style: "bg-primary text-on-primary" },
+    { label: t[outcome], time: undefined, icon: Check, style: "bg-primary text-on-primary" },
   ];
 
   return (
     <>
-      <div className="relative flex-1 space-y-4 overflow-y-auto px-4 py-6">
+      <div role="region" tabIndex={0} aria-label={t.details} className="relative flex-1 space-y-4 overflow-y-auto px-4 py-6">
         <section role="status" className="card flex flex-col items-center gap-3 p-6 text-center">
           <div className="grid size-16 place-items-center rounded-full bg-primary-soft text-primary">
             <Icon size={32} strokeWidth={2.3} />
           </div>
-          <div>
-            <h2 className="text-lg leading-6 font-semibold tracking-[-.2px]">{t[outcome]}</h2>
-            {!schedule && last && <p className="mt-1 text-[13px] leading-[18px] text-pretty text-ink-muted">{displayText(last.text, conversation.awb)}</p>}
-          </div>
+          <h2 className="text-lg leading-6 font-semibold tracking-[-.2px]">{t[outcome]}</h2>
           {schedule && <dl className="grid w-full grid-cols-2 gap-2 pt-1 text-left">
             <div className="rounded-xl border border-line bg-surface-low p-3">
               <dt className="text-xs font-medium text-ink-muted">{t.date}</dt>

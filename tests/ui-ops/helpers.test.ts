@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testLogin } from "@/app/login/test-login";
-import { requestCall, requestReminder } from "@/components/ops/api";
+import { requestCall, requestReminder, send } from "@/components/ops/api";
+import { updateFilter } from "@/components/ops/Filters";
 import { maskContact, maskPhone } from "@/components/ops/data";
 import { describeEvent, writeProblem } from "@/components/ops/events";
 
@@ -27,6 +28,33 @@ describe("conversation data", () => {
     const phone = "+91 00000-00042";
     expect(maskContact("Call 00000 00042 or " + phone + " at 5 pm", phone))
       .toBe("Call •••• •••• 42 or •••• •••• 42 at 5 pm");
+    expect(maskContact("0000000042,0000000042 50000000042", phone))
+      .toBe("•••• •••• 42,•••• •••• 42 50000000042");
+  });
+});
+
+describe("manual replies", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("preserves the selected conversation when changing, searching and clearing filters", () => {
+    const location = { href: "https://example.test/console?id=selected&brand=Store" };
+    const history = { replaceState: (_data: unknown, _title: string, url: URL) => { location.href = url.href; } };
+    vi.stubGlobal("window", { location, history });
+    updateFilter("status", "active");
+    updateFilter("q", "an order");
+    updateFilter("brand", "");
+    expect(Object.fromEntries(new URL(location.href).searchParams)).toEqual({
+      id: "selected", status: "active", q: "an order",
+    });
+  });
+
+  it("explains how to send after a takeover conflict, regardless of response format", async () => {
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json({ error: "Conflict" }, { status: 409 }))
+      .mockResolvedValueOnce(new Response("Conflict", { status: 409 })));
+    const reply = () => send("/api/ops/conversations/selected/messages", { text: "Hello" });
+    await expect(reply()).rejects.toThrow("Turn on Take over first");
+    await expect(reply()).rejects.toThrow("Turn on Take over first");
   });
 });
 
