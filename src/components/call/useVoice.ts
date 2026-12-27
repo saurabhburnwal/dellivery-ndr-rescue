@@ -32,7 +32,7 @@ export function useVoice(session: Live, info: ChatInfo, send: SendMessage, close
     setNotice(undefined);
     setStep("thinking");
     setCaptions(old => [...old, { mine: true, text }]);
-    const result = await send(text, "voice");
+    const result = await send(text, { channel: "voice" });
     if (!result) {
       setStep("failed");
     } else if (!result.replies.length) {
@@ -89,7 +89,7 @@ export function useVoice(session: Live, info: ChatInfo, send: SendMessage, close
           text = await recognize(lang, signal, setPartial);
         } else {
           const clip = await record(audio, signal);
-          signal.throwIfAborted();
+          if (signal.aborted) return;
           if (clip) setPartial("…");
           text = clip ? await transcribe(clip, id, signal) : "";
         }

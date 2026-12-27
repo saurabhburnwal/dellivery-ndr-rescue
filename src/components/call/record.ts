@@ -1,64 +1,59 @@
+import { withTimeout } from "../withTimeout";
 import { recordingToWav } from "./wav";
 
-function recordClip(context: AudioContext, stream: MediaStream, signal: AbortSignal) {
+async function recordClip(context: AudioContext, stream: MediaStream, signal: AbortSignal) {
   const recorder = new MediaRecorder(stream);
   const source = context.createMediaStreamSource(stream);
   const analyser = context.createAnalyser();
   const samples = new Float32Array(analyser.fftSize);
-  source.connect(analyser);
   const chunks: Blob[] = [];
   let lastSpeech = 0;
+  let listen: number | undefined;
+  let limit: number | undefined;
+  const stop = () => {
+    if (recorder.state !== "inactive") recorder.stop();
+  };
 
-  return new Promise<Blob | null>((resolve, reject) => {
-    const stop = () => {
-      if (recorder.state === "recording") recorder.stop();
-    };
-    const listen = window.setInterval(() => {
-      analyser.getFloatTimeDomainData(samples);
-      let energy = 0;
-      for (const value of samples) energy += value * value;
-      const rms = Math.sqrt(energy / samples.length);
-      if (rms > 0.018) lastSpeech = performance.now();
-      if (lastSpeech && performance.now() - lastSpeech >= 1200) stop();
-    }, 80);
-    const limit = window.setTimeout(stop, 15000);
-    function cleanup() {
-      clearInterval(listen);
-      clearTimeout(limit);
-      signal.removeEventListener("abort", stop);
-      source.disconnect();
-      analyser.disconnect();
-    }
-    signal.addEventListener("abort", stop);
-    recorder.ondataavailable = event => chunks.push(event.data);
-    recorder.onstop = () => {
-      cleanup();
-      resolve(lastSpeech && !signal.aborted ? new Blob(chunks, { type: recorder.mimeType }) : null);
-    };
-    recorder.onerror = () => {
-      cleanup();
-      reject(new Error("Recording interrupted"));
-    };
-    try {
+  try {
+    source.connect(analyser);
+    // Allow one extra second for the recorder's final data and stop events.
+    await withTimeout(16000, signal, () => new Promise<void>((resolve, reject) => {
+      recorder.ondataavailable = event => chunks.push(event.data);
+      recorder.onstop = () => resolve();
+      recorder.onerror = () => reject(new Error("Recording interrupted"));
       recorder.start();
-    } catch (error) {
-      cleanup();
-      reject(error);
-    }
-  });
+      limit = window.setTimeout(stop, 15000);
+      listen = window.setInterval(() => {
+        analyser.getFloatTimeDomainData(samples);
+        let energy = 0;
+        for (const value of samples) energy += value * value;
+        if (Math.sqrt(energy / samples.length) > 0.018) lastSpeech = performance.now();
+        if (lastSpeech && performance.now() - lastSpeech >= 1200) stop();
+      }, 80);
+    }));
+    return lastSpeech ? new Blob(chunks, { type: recorder.mimeType }) : null;
+  } finally {
+    clearInterval(listen);
+    clearTimeout(limit);
+    recorder.ondataavailable = recorder.onstop = recorder.onerror = null;
+    source.disconnect();
+    analyser.disconnect();
+    stop();
+  }
 }
 
 export async function record(context: AudioContext, signal: AbortSignal) {
+  if (signal.aborted) return null;
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
   });
   let clip;
   try {
-    signal.throwIfAborted();
+    // Permission may arrive after hang-up.
+    if (signal.aborted) return null;
     clip = await recordClip(context, stream, signal);
   } finally {
     stream.getTracks().forEach(track => track.stop());
   }
-  signal.throwIfAborted();
-  return clip ? recordingToWav(clip) : null;
+  return clip && !signal.aborted ? recordingToWav(clip) : null;
 }

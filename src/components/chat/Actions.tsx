@@ -4,7 +4,7 @@ import { formatIstDate, getAllowedReattemptDates } from "@/lib/agent/policy";
 import { slotLabel } from "@/lib/agent/templates";
 import type { Lang, Slot } from "@/lib/agent/types";
 import { labels } from "./labels";
-import { addressText, amountFor, dayLabel, maskedId, readbackText, slots, slotText, type Chat, type Send } from "./model";
+import { addressText, amountFor, currentPendingId, dayLabel, maskedId, readbackText, slots, slotText, type Chat, type Send } from "./model";
 
 type ActionProps = { lang: Lang; send: Send };
 const card = "card bubble flex w-[95%] flex-col gap-3 p-4 !rounded-tl-sm";
@@ -15,8 +15,8 @@ export function SlotPicker({ lang, send, chat }: ActionProps & { chat: Chat }) {
   const t = labels[lang];
   const amount = amountFor(chat);
   const days = getAllowedReattemptDates(new Date());
-  const { pending } = chat.conversation;
-  const draft = pending?.type === "reattempt" ? pending : null;
+  const { pending, slotDraft } = chat.conversation;
+  const draft = slotDraft ?? (pending?.type === "reattempt" ? pending : null);
   const [selected, select] = useState(draft?.date ?? days[0]);
   const date = days.includes(selected) ? selected : days[0];
   const [slot, setSlot] = useState<Slot>(draft?.slot ?? "morning");
@@ -98,6 +98,7 @@ export function AddressForm({ lang, send, city }: ActionProps & { city: string }
 
 export function ConfirmCard({ lang, send, chat }: ActionProps & { chat: Chat }) {
   const t = labels[lang];
+  const pendingId = currentPendingId(chat);
   const address = chat.conversation.pending?.type === "address";
   const Icon = address ? MapPin : CircleCheck;
   return (
@@ -109,7 +110,8 @@ export function ConfirmCard({ lang, send, chat }: ActionProps & { chat: Chat }) 
         {address ? t.address : t.review}
       </h2>
       <p className="rounded-xl border border-line bg-surface-low p-3 font-medium whitespace-pre-wrap">{readbackText(chat, lang)}</p>
-      <button type="button" onClick={() => send(t.yes)} className={button + " bg-accent text-on-accent"}>
+      <button type="button" disabled={!pendingId} onClick={() => pendingId && send(t.yes, { pendingId })}
+        className={button + " bg-accent text-on-accent disabled:opacity-50"}>
         <Check size={18} />{t.confirm}
       </button>
       <button type="button" onClick={() => send(t.no)} className={button + " border border-line text-primary hover:bg-surface-low"}>

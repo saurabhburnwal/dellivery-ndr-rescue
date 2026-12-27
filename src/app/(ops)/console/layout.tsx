@@ -62,7 +62,7 @@ export default function ConsoleLayout({ children }: { children: React.ReactNode 
     <MetricsProvider>
       <div className="ops-ui flex h-dvh flex-col font-sans text-sm md:flex-row">
         <Navigation />
-        <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">{children}</main>
+        <main tabIndex={0} aria-label="Operations console" className="min-h-0 min-w-0 flex-1 overflow-y-auto">{children}</main>
       </div>
     </MetricsProvider>
   );

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Chat, IncomingCall } from "./model";
-import { received, uniqueMessages, type Outgoing } from "./merge";
+import { withTimeout } from "../withTimeout";
+import { currentPendingId, type Chat, type IncomingCall } from "./model";
+import { reconcile, uniqueMessages, type Outgoing } from "./merge";
+import { outgoingMessage, postTurn, type SendOptions } from "./send";
 
 export type Turn = { replies: string[]; chat?: Chat };
-export type SendMessage = (text: string, channel?: Outgoing["channel"]) => Promise<Turn | undefined>;
+export type SendMessage = (text: string, options?: SendOptions) => Promise<Turn | undefined>;
 
 export function useChat(token: string) {
   const url = "/api/chat/" + encodeURIComponent(token);
@@ -12,7 +14,7 @@ export function useChat(token: string) {
   const [outgoing, setOutgoing] = useState<Outgoing>();
   const [sending, setSending] = useState(false);
   const reading = useRef<AbortController | null>(null);
-  const writing = useRef(false);
+  const writing = useRef<{ controller: AbortController; row: Outgoing } | null>(null);
   const latest = useRef<Chat | undefined>(undefined);
 
   const refresh = useCallback(async () => {
@@ -20,28 +22,30 @@ export function useChat(token: string) {
     reading.current?.abort();
     const controller = new AbortController();
     reading.current = controller;
-    const timeout = setTimeout(() => controller.abort(), 12000);
     try {
-      const response = await fetch(url, { cache: "no-store", signal: controller.signal });
+      const data = await withTimeout(12000, controller.signal, async signal => {
+        const response = await fetch(url, { cache: "no-store", signal });
+        if (response.status === 404) return null;
+        if (!response.ok) throw new Error();
+        return await response.json() as Chat;
+      });
       if (reading.current !== controller) return;
-      if (response.status === 404) {
+      if (!data) {
         setProblem("missing");
         return;
       }
-      if (!response.ok) throw new Error();
-      const data: Chat = await response.json();
-      if (reading.current !== controller) return;
       if (!data.conversation?.id || !Array.isArray(data.messages)) throw new Error();
       data.messages = uniqueMessages(data.messages);
       latest.current = data;
       setChat(data);
       setProblem(undefined);
-      setOutgoing(old => old && received(data.messages, old) ? undefined : old);
+      const write = writing.current;
+      if (write?.row.pendingId && write.row.pendingId !== currentPendingId(data)) write.controller.abort();
+      setOutgoing(old => reconcile(data, old));
       return data;
     } catch {
       if (reading.current === controller) setProblem("offline");
     } finally {
-      clearTimeout(timeout);
       if (reading.current === controller) reading.current = null;
     }
   }, [url]);
@@ -64,37 +68,32 @@ export function useChat(token: string) {
       clearInterval(timer);
       reading.current?.abort();
       reading.current = null;
+      writing.current?.controller.abort();
     };
   }, [refresh, missing]);
 
-  const send = useCallback<SendMessage>(async (message, channel = "web") => {
+  const send = useCallback<SendMessage>(async (message, options) => {
     const text = message.trim();
     if (!text || writing.current) return;
-    const row: Outgoing = {
-      afterId: latest.current?.messages.at(-1)?.id ?? 0,
-      text, channel, createdAt: new Date().toISOString(), state: "sending",
-    };
-    writing.current = true;
+    if (options?.pendingId && options.pendingId !== currentPendingId(latest.current)) return;
+    const row = outgoingMessage(text, options);
+    const controller = new AbortController();
+    writing.current = { controller, row };
     setSending(true);
     setOutgoing(row);
     try {
-      const response = await fetch(url, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, channel }), signal: AbortSignal.timeout(125000),
-      });
-      if (!response.ok) throw new Error();
-      const { messages }: { messages: { text: string }[] } = await response.json();
+      const replies = await postTurn(url, row, controller.signal);
       // POST replies contain no ids. Speak them directly, render only GET rows.
+      setOutgoing(old => old && { ...old, state: "sent" });
       const updated = await refresh();
-      // GET may redact contact details, so a successful send need not echo verbatim.
-      setOutgoing(old => updated ? undefined : old && { ...old, state: "sent" });
-      return { replies: messages.map(m => m.text), chat: updated };
+      return { replies, chat: updated };
     } catch {
+      if (controller.signal.aborted) return;
       // A response can be lost after the server has already stored the text.
       await refresh();
       setOutgoing(old => old && { ...old, state: "failed" });
     } finally {
-      writing.current = false;
+      writing.current = null;
       setSending(false);
     }
   }, [refresh, url]);

@@ -1,12 +1,22 @@
-import type { Lang, Slot } from "@/lib/agent/types";
+import type { AgentState, Lang, Slot } from "@/lib/agent/types";
 import { addDaysIst, formatIstDate } from "@/lib/agent/policy";
 import { slotLabel } from "@/lib/agent/templates";
 import type { getChat } from "@/lib/orchestrator";
 import { labels, locales } from "./labels";
 
-export type ChatInfo = Awaited<ReturnType<typeof getChat>>["conversation"];
+type Conversation = Awaited<ReturnType<typeof getChat>>["conversation"];
+type Proposal =
+  | { type: "reattempt"; date?: string; slot?: Slot }
+  | { type: "address"; line1: string; landmark: string; city: string; pincode: string }
+  | { type: "payment_mode" | "rto" };
+
+export type ChatInfo = Omit<Conversation, "pending" | "slotDraft"> & {
+  pending?: (Proposal & { id?: string }) | null;
+  slotDraft?: AgentState["slotDraft"] | null;
+};
 export type Message = {
   id: number;
+  clientId?: string | null;
   role: "customer" | "agent" | "ops";
   text: string;
   createdAt: string;
@@ -17,7 +27,7 @@ export type Chat = {
   incomingCall: IncomingCall | null;
   messages: Message[];
 };
-export type Send = (text: string) => void;
+export type Send = (text: string, options?: { pendingId?: string }) => void;
 
 export function maskedId(awb: string) {
   return "••••" + (awb.length > 4 ? awb.slice(-4) : "");
@@ -69,10 +79,6 @@ export function finalState({ status, outcome }: ChatInfo) {
   return "resolved";
 }
 
-export function lastAgent(messages: Message[]) {
-  return messages.findLast(m => m.role === "agent");
-}
-
 export function canAssist({ status, humanTakeover }: ChatInfo) {
   return !humanTakeover && (status === "active" || status === "awaiting_confirmation");
 }
@@ -98,6 +104,10 @@ export function nextAction({ conversation }: Chat) {
     default:
       return null;
   }
+}
+
+export function currentPendingId(chat?: Chat) {
+  return chat && nextAction(chat) === "confirm" ? chat.conversation.pending?.id : undefined;
 }
 
 export function readbackText(chat: Chat, lang: Lang) {

@@ -9,6 +9,7 @@ import { Filters } from "./Filters";
 import { Kpis } from "./Metrics";
 import { Feedback, Notice, Status, tag } from "./ui";
 import { Detail } from "./Detail";
+import { useReplyDraft } from "./drafts";
 
 function select(id: string) {
   const url = new URL(window.location.href);
@@ -47,6 +48,16 @@ function QueueRow({ row, selected }: { row: ConversationRow; selected: boolean }
   );
 }
 
+function DetailPane({ id, selected, refresh }: { id?: string; selected: boolean; refresh: () => void }) {
+  const draft = useReplyDraft(id);
+  if (!id) return null;
+  return (
+    <section aria-label="Conversation detail" className={`min-w-0 flex-1 flex-col md:flex ${selected ? "flex" : "hidden"}`}>
+      <Detail key={id} id={id} draft={draft} back={() => select("")} refreshQueue={refresh} />
+    </section>
+  );
+}
+
 export function Workspace() {
   const params = new URLSearchParams(useSearchParams().toString());
   const selected = params.get("id");
@@ -71,9 +82,10 @@ export function Workspace() {
     media.addEventListener("change", resize);
     return () => media.removeEventListener("change", resize);
   }, []);
-  const fallback = rows?.some(row => row.id === pinned) ? pinned : rows?.[0]?.id;
+  const fallback = pinned ?? rows?.[0]?.id;
   useEffect(() => setPinned(fallback), [fallback]);
   const current = selected || (desktop ? fallback : undefined);
+  const clearFilters = selected ? "/console?id=" + encodeURIComponent(selected) : "/console";
 
   return (
     <div className={`flex h-full flex-col ${selected ? "min-h-[520px]" : "min-h-[630px]"}`}>
@@ -83,14 +95,14 @@ export function Workspace() {
         <Filters params={params} brands={brands} />
       </div>
       <div className="flex min-h-0 flex-1">
-        <section aria-label="Live conversations"
+        <section aria-label="Live conversations" tabIndex={0}
           className={`w-full shrink-0 overflow-y-auto border-r border-line bg-card md:block md:w-[34%] md:max-w-[410px] ${selected ? "hidden" : ""}`}>
           <Feedback error={error && "Could not refresh conversations. " + error} retry={refresh} />
           {!rows && !error && <Notice>Loading conversations…</Notice>}
           {rows?.length === 0 && (
             <div className="flex flex-col items-center">
               <Notice>{query ? "No conversations match these filters." : "No conversations yet."}</Notice>
-              <Link href={query ? "/console" : "/console/demo"} className="font-medium text-primary hover:underline">
+              <Link href={query ? clearFilters : "/console/demo"} className="font-medium text-primary hover:underline">
                 {query ? "Clear filters" : "Create a test delivery"}
               </Link>
             </div>
@@ -99,11 +111,8 @@ export function Workspace() {
             {rows?.map(row => <QueueRow key={row.id} row={row} selected={current === row.id} />)}
           </ul>
         </section>
-        {current ? (
-          <section aria-label="Conversation detail" className={`min-w-0 flex-1 flex-col md:flex ${selected ? "flex" : "hidden"}`}>
-            <Detail key={current} id={current} back={() => select("")} refreshQueue={refresh} />
-          </section>
-        ) : rows && !rows.length && (
+        <DetailPane id={current} selected={!!selected} refresh={refresh} />
+        {!current && rows && !rows.length && (
           <div className="hidden flex-1 place-items-center md:grid">
             <Notice>Select a conversation to see its messages and shipment timeline.</Notice>
           </div>
