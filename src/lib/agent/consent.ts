@@ -45,7 +45,7 @@ function keepContact(text: string) {
   if (/\b(?:dont|do not|never|not|no need to) (?:want to )?(?:stop|end|unsubscribe|opt ?out|remove|put me on dnd)\b/.test(text)) return true;
   if (/\bba?ndh? (?:mat|mt|nahi|nhi|na)\b|बंद मत|நிறுத்தாத|ನಿಲ್ಲಿಸಬೇಡ/u.test(text) || alternateContact(text)) return true;
   return /\b(?:today|tonight|tomorrow|for now|aaj|kal)\b|(?:आज|कल|இன்று|நாளை|ಇಂದು|ನಾಳೆ)(?: |$)/u.test(text)
-    && !/\b(?:anymore|ever again|from today|aaj se)\b|आज से/u.test(text);
+    && !/\b(?:anymore|ever again|forever|permanently|for good|from today|aaj se|hamesha)\b|आज से|हमेशा/u.test(text);
 }
 
 // A model can recognize an unfamiliar way of ending contact. Check for
@@ -116,6 +116,9 @@ export function isCancelWithdrawal(raw: string, phase?: Phase): boolean {
   const keepPlan = words.openingYes.test(text) && !words.cash.test(text)
     && (phase === "confirm_slot" || phase === "confirm_address"
       || (phase === "confirm_prepaid" && words.prepaid.test(text)));
+  // The Change button at the return read-back sends "No, I want to change it".
+  if (phase === "confirm_rto" && /^(?:no|nope|nahi|nahin|nhi|नहीं|நா|இல்லை|illa|ಇಲ್ಲ) /u.test(text)
+      && /\bchange\b|\bbadal|बदल|மாற்ற|ಬದಲಾ|ಬದಲಿ/u.test(text)) return true;
   const acceptingSlot = phase === "confirm_slot" && /\bill take it\b/.test(text);
   return (!keepPlan && /\bkeep it\b/.test(text)) || (!acceptingSlot && words.keepOrder.test(text)) || /\bno\s+(?:cancel|return)\b/i.test(raw)
     || /\b(?:dont|do not|never|not|no longer) (?:(?:want|need) to (?:be )?)?(?:cancel(?:led|ed)?|return(?:ed)?|sen[dt] (?:it )?back)\b/.test(text)
