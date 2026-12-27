@@ -526,8 +526,8 @@ describe("HTTP surfaces", () => {
     const opsGet = (query: string) => new NextRequest(`https://app.test/api/ops/conversations?${query}`, { headers: { cookie } });
     const query = `status=active&reason=${ndr.reason_code}&brand=${ndr.brand}&lang=en&q=cust`;
     const list = await listOps(opsGet(query));
-    expect(await list.json()).toMatchObject({ conversations: [{ id: conversationId }] });
-    expect(await (await listOps(opsGet("status=rto"))).json()).toEqual({ conversations: [] });
+    expect(await list.json()).toMatchObject({ conversations: [{ id: conversationId }], total: 1 });
+    expect(await (await listOps(opsGet("status=rto"))).json()).toEqual({ conversations: [], total: 0 });
     expect((await takeoverOps(request({ on: true }, cookie), ctx)).status).toBe(200);
     const customer = await messageChat(request({ text: "Hello" }), tokenContext);
     expect(await customer.json()).toEqual({ messages: [] });
@@ -740,12 +740,18 @@ describe("turn leases and recovery", () => {
 
 describe("shared database limits", () => {
   it("atomically spends 28 tokens and pauses only the matching key", async () => {
-    const waits = await Promise.all(Array.from({ length: 30 }, () => takeToken("hash")));
-    expect(waits.filter(n => !n)).toHaveLength(28);
-    expect(await db.select().from(schema.tmsBuckets)).toMatchObject([{ keyHash: "hash" }]);
-    await pauseBucket("hash", 60_000);
-    expect(await takeToken("hash")).toBeGreaterThan(58_000);
-    expect(await takeToken("other-hash")).toBe(0);
+    // Pin PostgreSQL now() so a run starting just before :00 cannot straddle windows.
+    await pg.exec("begin");
+    try {
+      const waits = await Promise.all(Array.from({ length: 30 }, () => takeToken("hash")));
+      expect(waits.filter(n => !n)).toHaveLength(28);
+      expect(await db.select().from(schema.tmsBuckets)).toMatchObject([{ keyHash: "hash" }]);
+      await pauseBucket("hash", 60_000);
+      expect(await takeToken("hash")).toBe(60_000);
+      expect(await takeToken("other-hash")).toBe(0);
+    } finally {
+      await pg.exec("rollback");
+    }
   });
 
   it("throttles five failures per normalized email until the ten-minute window expires", async () => {

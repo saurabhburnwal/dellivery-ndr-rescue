@@ -21,8 +21,8 @@ export async function GET(request: NextRequest) {
   const deadline = requestDeadline();
   return ops(request, async () => {
     const query = Object.fromEntries([...request.nextUrl.searchParams].filter(([, value]) => value));
-    const conversations = await listConversations(parse(filters, query));
+    const result = await listConversations(parse(filters, query));
     after(() => tickIfDue(deadline));
-    return { conversations };
+    return result;
   });
 }

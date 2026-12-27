@@ -5,7 +5,8 @@ import type { computeMetrics, getConversationDetail, listConversations } from "@
 // These endpoints return the orchestrator results as JSON, with ISO timestamps.
 type JsonDates<T> = T extends Date ? string : T extends object ? { [K in keyof T]: JsonDates<T[K]> } : T;
 type Detail = Awaited<ReturnType<typeof getConversationDetail>>;
-export type ConversationRow = JsonDates<Awaited<ReturnType<typeof listConversations>>[number]>;
+export type ConversationList = JsonDates<Awaited<ReturnType<typeof listConversations>>>;
+export type ConversationRow = ConversationList["conversations"][number];
 export type Message = JsonDates<Detail["messages"][number]>;
 export type ShipmentEvent = JsonDates<Detail["timeline"][number]>;
 export type ConversationDetail = {

@@ -30,7 +30,7 @@ Shipment writes use `POST /v1/shipments/{awb}/{operation}`. The action type sele
 
 A successful shipment write returns `awb`, `status`, `next_attempt`, `address`, `payment_mode`, `opted_out` and optionally `payment_link`. A replay can carry `idempotent-replay: true`. Registration and sandbox creation use fresh UUIDs for `Idempotency-Key`. Shipment updates use the journal key `${ndrId}:${actionType}`, including the underscore in `payment_mode` and `opt_out`.
 
-The PostgreSQL bucket holds 28 tokens per hashed key and refills at 28 per minute. A local bucket covers database errors. The client retries 429, 5xx, network failures, timeouts and invalid success responses within a shared deadline. It honors `Retry-After` and allows up to six attempts of at most 10 seconds each. Other 4xx errors are final. An uncertain write gets one shipment lookup if time remains. An unconfirmed result is `unknown`.
+The PostgreSQL bucket allows 28 requests per hashed key in each clock minute of the database. Customer turns, demo creation, eval calls and operator actions may use all 28. Background work leaves 16 of them free and stops until the next tick instead of waiting. A local bucket covers database errors. The client retries 429, 5xx, network failures, timeouts and invalid success responses within a shared deadline. It honors `Retry-After` and allows up to six attempts of at most 10 seconds each. Other 4xx errors are final. An uncertain write gets one shipment lookup if time remains. An unconfirmed result is `unknown`.
 
 ## Storage and orchestration
 
@@ -72,14 +72,14 @@ The browser reuses the same `clientId` UUID on retries. The server returns linke
 
 | Operator route | Behavior |
 | --- | --- |
-| `GET /api/ops/conversations` | Returns `{conversations}`. Optional filters are `status`, `reason`, `brand`, `lang` and `q`. |
+| `GET /api/ops/conversations` | Returns `{conversations, total}`: at most 100 rows, with handed-off chats and takeovers first, then the newest. `total` counts all matches. Optional filters are `status`, `reason`, `brand`, `lang` and `q`. |
 | `GET /api/ops/conversations/{id}` | Returns `{conversation, messages, timeline}`. The conversation omits the encrypted key and lease fields. |
 | `POST /api/ops/conversations/{id}/takeover` | Takes `{on}` and returns `{humanTakeover}`. Enabling takeover closes open calls. |
 | `POST /api/ops/conversations/{id}/messages` | Takes `{text}` and returns `{messages}`. Requires takeover or returns 409. Opted-out chats get no reply. |
 | `POST /api/ops/conversations/{id}/call` | `{"kind":"browser"}` returns `{incomingCall}`. `{"kind":"twilio"}` calls the demo phone and returns `{sid}`. |
 | `POST /api/ops/conversations/{id}/remind` | Requests the single reminder without waiting for the timer. Returns `{sent}`. |
 | `POST /api/ops/demo-ndr` | Takes `{reason_code, language}` and returns `{conversationId, chatUrl}`. |
-| `POST /api/ops/ingest` | Requests open NDRs in pages of 50 and starts at most 10 new chats. Returns `{started}`. |
+| `POST /api/ops/ingest` | Requests at most 3 pages of 50 open NDRs and starts at most 10 new chats. It reads page 1, then continues older pages from a saved cursor. Returns `{started}`. |
 | `GET /api/ops/brands` | Returns `{brands}`. |
 | `PUT /api/ops/brands` | Takes `{brand, tone, allowedActions, languages}` and returns `{brand}` containing the saved configuration. |
 | `GET /api/ops/metrics` | Returns `contacted`, `resolved`, `rescuedPct`, `medianMinutesToResolve`, `costPerRescueInr`, `byStatus`, `byReason`, `byLanguage`, `optedOut`, `handedOff`, `awaitingReply` and `repeatedWritesPrevented`. |

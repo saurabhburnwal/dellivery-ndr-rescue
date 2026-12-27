@@ -9,7 +9,7 @@ import { conversations, tmsWrites, type Conversation } from "../db/schema";
 import { requireEnv } from "../env";
 import { appendTimeline } from "../timeline";
 import { closeOpenCall } from "../voice/calls";
-import { TmsClient, TmsError } from "./client";
+import { TmsClient, TmsDeferred, TmsError } from "./client";
 
 type Write = typeof tmsWrites.$inferSelect;
 const unsettled = inArray(tmsWrites.status, ["pending", "unknown"]);
@@ -103,6 +103,11 @@ async function send(client: TmsClient, row: Conversation, write: Write, reconcil
     }
   } catch (error) {
     if (error instanceof Cancelled) return "cancelled";
+    // Keep the write unsettled and the turn queued when the tick yields.
+    if (error instanceof TmsDeferred) {
+      if (reconciling) return "deferred";
+      throw error;
+    }
     // Only a definite rejection permits us to stop checking for a lost reply.
     status = error instanceof TmsError && !error.retryable ? "failed" : "unknown";
     lastError = error instanceof TmsError ? error.code : "UNCONFIRMED";
@@ -170,11 +175,15 @@ export async function reconcileWrites(now: Date, deadline: number) {
     ))).orderBy(asc(tmsWrites.updatedAt)).limit(28);
   for (const { id, key } of rows) {
     if (Date.now() >= deadline) break;
-    await withLease(id, deadline, async row => {
+    const result = await withLease(id, deadline, async row => {
       const [write] = await db.select().from(tmsWrites).where(and(due, eq(tmsWrites.idempotencyKey, key)));
       if (!write || ((row.optedOut || row.humanTakeover) && write.action !== "opt_out")) return;
-      const client = new TmsClient({ baseUrl: requireEnv("TMS_BASE_URL"), apiKey: decrypt(row.tmsKeyEnc), deadline });
-      await send(client, row, write, true);
+      const client = new TmsClient({
+        baseUrl: requireEnv("TMS_BASE_URL"), apiKey: decrypt(row.tmsKeyEnc), deadline, priority: "background",
+      });
+      return send(client, row, write, true);
     }, false);
+    if (result === "deferred") return "deferred";
   }
+  return "done";
 }

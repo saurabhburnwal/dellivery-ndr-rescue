@@ -4,7 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useResource } from "./api";
-import { age, type ConversationRow, label, reasons, shortLang } from "./data";
+import { age, type ConversationList, type ConversationRow, label, reasons, shortLang } from "./data";
 import { Filters } from "./Filters";
 import { Kpis } from "./Metrics";
 import { Feedback, Notice, Status, tag } from "./ui";
@@ -63,7 +63,7 @@ export function Workspace() {
   const selected = params.get("id");
   params.delete("id");
   const query = params.toString();
-  const { data, error, refresh } = useResource<{ conversations: ConversationRow[] }>(
+  const { data, error, refresh } = useResource<ConversationList>(
     "/api/ops/conversations" + (query ? "?" + query : ""), 3000,
   );
   // Remember brands seen in the queue even when the next filter excludes them.
@@ -98,6 +98,9 @@ export function Workspace() {
         <section aria-label="Live conversations" tabIndex={0}
           className={`w-full shrink-0 overflow-y-auto border-r border-line bg-card md:block md:w-[34%] md:max-w-[410px] ${selected ? "hidden" : ""}`}>
           <Feedback error={error && "Could not refresh conversations. " + error} retry={refresh} />
+          {data && data.total > data.conversations.length && (
+            <p className="px-3 pt-3 text-xs text-ink-muted">Showing {data.conversations.length} of {data.total}</p>
+          )}
           {!rows && !error && <Notice>Loading conversations…</Notice>}
           {rows?.length === 0 && (
             <div className="flex flex-col items-center">
