@@ -1,7 +1,8 @@
-import { ArrowLeft, BadgeCheck, Languages, Phone } from "lucide-react";
+import { ArrowLeft, BadgeCheck, Phone } from "lucide-react";
 import type { Lang } from "@/lib/agent/types";
 import { ThemeToggle } from "../ThemeToggle";
-import { labels, languages, locales } from "./labels";
+import { LanguagePicker } from "./LanguagePicker";
+import { labels } from "./labels";
 import { maskedId } from "./model";
 
 export function BrandMark({ size = 24 }: { size?: number }) {
@@ -56,7 +57,7 @@ type HeaderProps = {
 export function ChatHeader({ lang, awb, amount, changeLanguage, call, back }: HeaderProps) {
   const t = labels[lang];
   return (
-    <header className="relative shrink-0 bg-header text-on-primary shadow-xs">
+    <header className="relative z-10 shrink-0 bg-header text-on-primary shadow-xs">
       <div className="flex items-center gap-2 px-4 py-2.5">
         {back ? (
           <button type="button" aria-label={t.back} onClick={back} className="-ml-3 grid place-items-center rounded-full hover:bg-white/15">
@@ -80,18 +81,8 @@ export function ChatHeader({ lang, awb, amount, changeLanguage, call, back }: He
         </button>}
       </div>
       {!back && (
-        <div role="group" aria-label={t.language}
-          className="flex items-center justify-between gap-1 border-b border-line bg-card px-3 text-xs font-medium text-ink-muted">
-          <Languages size={16} className="shrink-0 min-[390px]:hidden" aria-hidden />
-          <span className="hidden min-[390px]:inline">{t.language}</span>
-          {(Object.keys(languages) as Lang[]).map(code =>
-            <button key={code} type="button" lang={locales[code]} aria-pressed={code === lang}
-              onClick={() => changeLanguage(code)} className="group rounded-xl">
-              <span className="block rounded-full bg-surface-low px-2 py-1 group-hover:bg-primary-soft group-aria-pressed:bg-primary group-aria-pressed:text-on-primary">
-                {languages[code]}
-              </span>
-            </button>
-          )}
+        <div className="border-b border-line bg-card px-2">
+          <LanguagePicker lang={lang} onSelect={changeLanguage} />
         </div>
       )}
     </header>

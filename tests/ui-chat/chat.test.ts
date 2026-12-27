@@ -5,7 +5,9 @@ import { extractKeywords } from "@/lib/agent/keywords";
 import { getAllowedReattemptDates } from "@/lib/agent/policy";
 import { slotLabel } from "@/lib/agent/templates";
 import type { ExtractContext, Lang } from "@/lib/agent/types";
-import { labels, locales } from "@/components/chat/labels";
+import { labels, languages, locales } from "@/components/chat/labels";
+import { ChatHeader } from "@/components/chat/Brand";
+import { languageCodes } from "@/components/languages";
 import { ConfirmCard } from "@/components/chat/Actions";
 import { CallScreen } from "@/components/call/CallScreen";
 import { Summary } from "@/components/chat/Summary";
@@ -42,6 +44,20 @@ function renderThread(chat: Chat, lang: Lang) {
     chat, lang, send: async () => undefined, sending: false, visible: true, editFailed: () => {},
   }));
 }
+
+it("shows just the current language in the chat header and hides the picker on the summary", () => {
+  const header = (lang: Lang, back?: () => void) => renderToStaticMarkup(createElement(ChatHeader, {
+    lang, back, changeLanguage: vi.fn(), awb: chat.conversation.awb, amount: amountFor(chat),
+  }));
+  for (const lang of languageCodes) {
+    const html = header(lang);
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain(labels[lang].language);
+    expect(html).toContain(languages[lang]);
+    for (const other of languageCodes.filter(code => code !== lang)) expect(html).not.toContain(languages[other]);
+  }
+  expect(header("en", vi.fn())).not.toContain("Language");
+});
 
 it("uses IST midnight and skips Sundays without extending the three-day limit", () => {
   expect(getAllowedReattemptDates(new Date(+now - 1))).toEqual(["2026-12-26", "2026-12-28", "2026-12-29"]);
