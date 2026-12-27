@@ -68,4 +68,4 @@ Live feed, demo and judge API each show contacted, replied and rescued counts. T
 | Duplicate booking | Retries reuse one key per change | What request rate can the pilot use? |
 | Misunderstood request | Consent checks use the customer's words | Can the desk share more real chats, including Kannada? |
 | Personal data exposure | Recognised addresses stay out of live model prompts and server speech. Missed details can reach models. Voice providers may receive greetings and customer audio | Which providers may process personal data, and for how long? |
-| Unwanted contact | Daytime schedule, but page activity can trigger follow-up at any hour | Who sends the links and what quiet hours apply? |
+| Unwanted contact | Scheduled reminders and calls run only from 09:00 to 21:00 IST, but page activity can trigger them at any hour | Who sends the links and what quiet hours apply? |
