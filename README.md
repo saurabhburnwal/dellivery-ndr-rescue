@@ -1,133 +1,144 @@
 # Dellivery NDR Rescue
 
-Dellivery NDR Rescue is an AI chat and voice system that contacts cash-on-delivery customers within minutes of a failed delivery to save the order before it returns to the seller. It speaks English, Hinglish, Hindi, Tamil, and Kannada to book a valid re-delivery slot, fix a bad address with a live pincode check, switch cash orders to prepaid, confirm a return, or honor `STOP`. Every shipment update requires an explicit customer "yes" after a clear read-back, writes safely to the Transport Management System (TMS) without duplicates, and gives operators a live console with one-click takeover.
+The app opens a web chat for a non-delivery report (NDR) after a failed cash-on-delivery attempt. Customers can choose another slot, correct an address, switch to prepaid, confirm a return or send `STOP`. Operators can review the timeline and take over the chat.
 
-- **Live app:** LIVE_URL
-- **Demo video:** LIVE_URL
+[Live app](https://dellivery-rescue-desk.vercel.app) · [Architecture](ARCHITECTURE.md) · [API contract](docs/CONTRACT.md) · [Pilot goals](docs/discovery.md)
 
-## Try It in 2 Minutes
+## Demo and Test Logins
 
-1. Open LIVE_URL (or `http://localhost:3000` locally) and click **Try the demo**.
-2. Sign in at `/login` with email `ops@dellivery.test` and password `changeme` (or click **Fill credentials**).
-3. On the **Demo** page (`/console/demo`), pick a failed-delivery reason and language, then click **Create**.
-4. Click **Open chat** or scan the QR code with your phone to open the customer chat (`/c/{token}`).
-5. Reply as the customer (pick a date and slot, or type a new address) and reply **Yes** to the read-back prompt.
-6. Watch the live preview and `/console` update every 3 seconds with chat messages and the shipment timeline, or toggle **Take over** to pause the bot and reply manually.
-7. Click **Ring the customer** to make the open customer chat ring for a browser voice call, **Simulate no reply** to send the follow-up reminder, or **Call my phone** to test a Twilio phone call to `DEMO_CALL_TO`.
+1. Open the live app or [local app](http://localhost:3000) and select **Try the demo**.
+2. On `/login?next=demo`, use **Fill credentials** and **Sign in**. The example operator login is `ops@dellivery.test` with password `changeme`. The login page shows the first configured `.test` account.
+3. In `/console/demo`, choose **Not reachable** and **English**, then **Create**. Select **Open chat** or scan the QR code on a device that can reach the app. The customer link `/c/{token}` grants access without a login. Keep it private.
+4. Choose a day and time, select **Send my slot**, check the read-back and select **Confirm**. Use **View conversation** to inspect the shipment timeline in `/console`.
+5. On a fresh, unanswered chat, try **Simulate no reply** for the reminder or **Ring the customer** for a browser call. Use **Take over** in the console to reply manually. **Call my phone** dials only `DEMO_CALL_TO`.
 
 ## Local Setup
 
-Requires **Node.js 22** and **PostgreSQL 16+**.
+This example uses Node.js 22 (22.13 or later in that series), npm and PostgreSQL 16 in Docker. Start in the repository root.
 
 ```bash
-# 1. Start local Postgres
 docker run --name ndr-postgres \
-  -e POSTGRES_PASSWORD=postgres \
-  -e POSTGRES_DB=ndr_rescue \
-  -p 5432:5432 -d postgres:16
-
-# 2. Install dependencies and configure environment
-npm install
-cp .env.example .env
-# Edit .env and set DATABASE_URL=postgres://postgres:postgres@localhost:5432/ndr_rescue,
-# SESSION_SECRET (any strong random string), and TMS_API_KEY.
-
-# 3. Run database migrations, start the app, and run tests
-npm run db:migrate
-npm run dev
-npm test
+  -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=ndr_rescue \
+  -p 127.0.0.1:5432:5432 -d postgres:16
+npm ci
+cp -n .env.example .env
 ```
 
-### Environment Variables (`.env.example`)
+Edit `.env` before migrating. The template suggests `.env.local`. Use `.env` here because `drizzle.config.ts` and the scripts load it by default through `dotenv/config`. Keep any overrides consistent.
 
-All variables are optional at `next build` time (`src/lib/env.ts`); required keys are checked lazily at runtime.
-
-| Variable | Purpose | Required or Optional |
-| --- | --- | --- |
-| `TMS_BASE_URL` | Base URL of the TMS API (`/v1` is appended by `TmsClient`) | Required at runtime |
-| `TMS_API_KEY` | Default TMS bearer key for demo NDRs, webhooks, and open-NDR polling | Required for demo, webhook, and polling |
-| `TMS_TENANT_ID` | TMS tenant identifier parsed in environment config | Optional |
-| `DATABASE_URL` | PostgreSQL connection string (`prepare: false` supports Neon poolers) | Required at runtime |
-| `GEMINI_API_KEY` | Google Gemini key for primary structured intent extraction | Optional (falls back to Groq, then keywords) |
-| `GROQ_API_KEY` | Groq key for secondary LLM fallback extraction | Optional (falls back to keywords) |
-| `SARVAM_API_KEY` | Primary speech provider for Saaras transcription and Bulbul synthesis | Optional. Falls back to Gnani when available. |
-| `GNANI_API_KEY` | Gnani Vachana key for Prisma transcription and Timbre synthesis | Optional. Either key enables server speech. Browser calls fall back to Web Speech if neither provider is available. |
-| `TWILIO_ACCOUNT_SID` | Twilio account SID for outbound phone calls | Optional (needed only for Twilio calls) |
-| `TWILIO_AUTH_TOKEN` | Twilio auth token for placing calls and verifying webhook signatures | Optional (needed only for Twilio calls) |
-| `TWILIO_FROM_NUMBER` | Twilio caller number for outbound calls | Optional (needed only for Twilio calls) |
-| `EVAL_HOOKS_ENABLED` | Exposes `/api/eval/*` judge endpoints only when set to `"true"` | Optional (defaults to `false`) |
-| `OPS_USERS` | Comma-separated `email:password` pairs for `/login` and `/api/ops/*` | Required for ops console login |
-| `SESSION_SECRET` | Signs session cookies,webhook/TTS URLs, and derives the AES-256-GCM TMS key cipher | Required at runtime |
-| `CRON_SECRET` | Bearer secret checked by `GET /api/cron/tick` | Optional (needed for cron endpoint) |
-| `PUBLIC_BASE_URL` | Public origin for demo chat links, Twilio callbacks, and webhook registration | Optional (required by `scripts/register-webhook.ts`) |
-| `REMINDER_AFTER_MINUTES` | Minutes without a customer reply before sending one reminder | Optional (defaults to `2`) |
-| `VOICE_AFTER_MINUTES` | Minutes after first contact (once reminded) before starting a follow-up browser call | Optional (defaults to `4`) |
-| `GEMINI_MODEL` | Comma-separated Gemini model IDs, tried in order | Optional (defaults to `gemini-3.5-flash-lite,gemini-3.1-flash-lite`) |
-| `GROQ_MODEL` | Comma-separated Groq model IDs, tried in order after Gemini | Optional (defaults to `qwen/qwen3.8-27b,openai/gpt-oss-20b`) |
-| `DEMO_CALL_TO` | Owner-verified phone number dialed by Twilio (never dials TMS customer phones) | Optional (needed only for Twilio calls) |
-
-## Judge Endpoints
-
-Both routes return `404 Not found` unless `EVAL_HOOKS_ENABLED=true`. Set `BASE_URL` to LIVE_URL or `http://localhost:3000`.
+- Set `DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/ndr_rescue`.
+- Set `SESSION_SECRET` to a private, stable random value. Supply a sandbox `TMS_API_KEY` for the demo and keep the example `TMS_BASE_URL` and `OPS_USERS`.
+- Check that PostgreSQL is accepting connections before running the migrations and starting the server.
 
 ```bash
-# 1. Start (or resume) a rescue conversation for an AWB
-curl -sS -X POST "$BASE_URL/api/eval/conversations" \
-  -H "Content-Type: application/json" \
-  -d '{"awb":"<AWB>","tms_api_key":"<TMS_API_KEY>"}'
-
-# 2. Send a customer turn (returns only after any TMS write finishes)
-curl -sS -X POST "$BASE_URL/api/eval/conversations/<CONVERSATION_ID>/messages" \
-  -H "Content-Type: application/json" \
-  -d '{"text":"Deliver tomorrow evening"}'
+docker exec ndr-postgres pg_isready -h 127.0.0.1 -U postgres -d ndr_rescue &&
+npm run db:migrate &&
+npm run dev
 ```
 
-Calling `POST /api/eval/conversations` again with the same `awb` and `tms_api_key` derives the same HMAC conversation ID and replays the original opening message without re-querying the TMS.
+Open `http://localhost:3000`. Run `npm test` in a separate terminal for the Vitest suite.
 
-Before sending any TMS write, `src/lib/tms/journal.ts` commits `${ndrId}:${actionType}` and its payload to `tms_writes`. `TmsClient.write` (`src/lib/tms/client.ts`) retries `5xx`, `429` (`Retry-After`), network drops, and 10-second timeouts up to 6 attempts with exponential backoff using the **same `Idempotency-Key`**. If a write succeeded on the TMS but its HTTP response was lost, the retry receives the cached replay (`idempotent-replay: true`). If all retries still fail transiently, the client calls `GET /v1/shipments/{awb}` once to verify whether the shipment state matches the requested update; if unconfirmed, it marks the write `unknown`, hands off to an operator without claiming success, and reconciles unsettled writes after 120 seconds.
+### Environment Variables
+
+[.env.example](.env.example) lists all settings. `src/lib/env.ts` treats blank values as unset. Keep real credentials out of Git.
+
+| Setting | Use |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection for migrations and app data. |
+| `SESSION_SECRET` | Signs operator sessions, TMS webhook URLs and speech playback URLs. Also determines conversation IDs and the TMS key encryption key. |
+| `OPS_USERS` | Comma-separated `email:password` pairs for operator login. Use `.test` addresses only for public demo credentials. |
+| `TMS_BASE_URL` | Transport Management System (TMS) origin. The client appends `/v1`. |
+| `TMS_API_KEY` | Used for demo creation, open NDR polling and webhooks. The eval API takes its own key. |
+| `TMS_TENANT_ID` | Parsed but unused. |
+| `PUBLIC_BASE_URL` | Origin for demo links and Twilio callbacks. Defaults to the request origin if unset. Required by `scripts/register-webhook.ts`. Use a public URL for external callbacks. |
+| `EVAL_HOOKS_ENABLED` | Only `true` enables the judge routes. The example sets it to `true`. Unset means disabled. |
+| `CRON_SECRET` | Required bearer secret for `GET /api/cron/tick`. |
+| `REMINDER_AFTER_MINUTES`, `VOICE_AFTER_MINUTES` | Default thresholds of 2 and 4 minutes from first contact. The automatic browser call requires a prior reminder and no customer reply. |
+| `GEMINI_API_KEY`, `GROQ_API_KEY` | Optional extraction keys. Providers without a key are skipped. |
+| `GEMINI_MODEL`, `GROQ_MODEL` | Optional comma-separated model lists in priority order. Defaults appear below. |
+| `SARVAM_API_KEY`, `GNANI_API_KEY` | Either enables server speech. Sarvam has priority. |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, `DEMO_CALL_TO` | All four are required to dial the demo phone. The auth token also verifies Twilio callbacks. |
+
+## How a conversation works
+
+**Consent.** The agent reads back a slot, address or prepaid switch before writing to the TMS. A correction needs a fresh read-back. An explicit `STOP` immediately blocks outreach and requests opt-out.
+
+**Returns.** In `confirm_rto`, accept only a plain yes or a message that explicitly asks to return or cancel, refuses the parcel or says “not my order.” A reply like “yes, I am listening” leaves the return unconfirmed. Repeat the read-back once, then hand off to a person if the answer is still unclear.
+
+**Intent extraction.** The default order is Gemini `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → Groq `qwen/qwen3.8-27b` → `openai/gpt-oss-20b` → local keywords. Each model gets up to 4 seconds within a 10-second total. With no keys, extraction goes straight to keywords.
+
+Each process skips the affected model on that provider for 10 minutes after HTTP 404. For 429 it uses `Retry-After` or `retryDelay`, defaulting to 20 seconds and capped at 60 seconds. See [extraction and consent](ARCHITECTURE.md#interpretation-and-consent) for how the agent handles invalid replies.
+
+**Voice.** The app supports English, Hinglish in Latin letters, Hindi, Tamil and Kannada. Browser calls try Sarvam, then Gnani, then the browser's own Web Speech APIs where supported. Twilio gathers speech itself and plays audio from signed URLs. For slow replies it checks `/api/voice/twilio/wait` while the original turn finishes.
+
+**Polling.** Chat, demo preview, queue and conversation detail poll every 3 seconds. Metrics poll every 15 seconds. Polling pauses in hidden tabs or after 10 idle minutes and resumes on return or activity. Chat keeps polling for a ringing or active browser call.
 
 ## Feature Status
 
-| Feature | Status | Where in the Code | How to See It |
-| --- | --- | --- | --- |
-| M1: NDR ingestion & resilient TMS client | Built, not yet verified live | `src/lib/tms/client.ts`, `src/app/api/webhooks/tms/route.ts`, `src/app/api/ops/ingest/route.ts` | Click **Load open failed deliveries** on `/console/demo` or run `npm test` (`tests/tms/client.test.ts`) |
-| M2: Multilingual rescue flows (all 5 NDR reasons) | Built, not yet verified live | `src/lib/agent/machine.ts`, `src/lib/agent/llm.ts`, `src/lib/agent/keywords.ts` | Create NDRs for each reason on `/console/demo` and complete a chat |
-| M3: Idempotent TMS write-backs & reconciliation | Built, not yet verified live | `src/lib/tms/journal.ts`, `src/lib/orchestrator.ts` | Confirm a slot or address and inspect `tms_write_ok` in the `/console` timeline |
-| M4: Safety, read-back consent, PII masking & `STOP` | Built, not yet verified live | `src/lib/agent/policy.ts`, `src/lib/agent/pii.ts`, `src/lib/crypto.ts` | Try Sunday dates, discounts, or `STOP` in `/c/{token}`; run `tests/agent/*` |
-| M5: Customer chat & Ops console with takeover | Built, not yet verified live | `src/app/c/[token]/page.tsx`, `src/app/(ops)/console/page.tsx`, `src/components/ops/Detail.tsx` | Open `/console`, toggle **Take over**, and send a manual reply |
-| M6: Judge evaluation HTTP hooks | Built, not yet verified live | `src/app/api/eval/conversations/route.ts`, `src/app/api/eval/conversations/[id]/messages/route.ts` | Run the two `curl` commands above with `EVAL_HOOKS_ENABLED=true` |
-| G1: Evaluation harness & ₹/rescue report | Verified offline (`--llm`: Built, not yet verified live) | `scripts/eval-harness.ts`, `src/lib/evaluation/replay.ts`, `src/lib/evaluation/score.ts` | Run `npm run eval` (offline) or `npm run eval -- --llm` |
-| G2: Per-brand configuration | Built, not yet verified live | `src/app/(ops)/console/brands/page.tsx`, `src/app/api/ops/brands/route.ts` | Edit tone, allowed actions, and languages on `/console/brands` |
-| Voice call (Sarvam, then Gnani, then browser Web Speech) | Failover verified offline | `src/components/call/CallScreen.tsx`, `src/lib/voice/speech.ts`, `src/app/api/voice/stt/route.ts`, `src/app/api/voice/tts/route.ts` | Click **Ring the customer** on `/console/demo` or tap the phone icon in `/c/{token}` |
-| Voice call (Twilio outbound phone call) | Built, not yet verified live | `src/lib/voice/twilio.ts`, `src/lib/voice/twilio-flow.ts`, `src/app/api/voice/twilio/start/route.ts` | Configure Twilio + `DEMO_CALL_TO`, then click **Call my phone** on `/console/demo` |
-| Pincode check | Built, not yet verified live | `src/lib/agent/machine.ts`, `src/lib/tms/client.ts` | Create an `ADDRESS_ISSUE` demo, send a 5-digit or unserved pincode, watch `pincode_checked` |
-| Tamil / Hindi / Kannada script | Verified in local UI & tests | `src/lib/agent/templates.ts`, `src/lib/agent/keywords.ts`, `src/app/layout.tsx` | Pick Hindi, Tamil, or Kannada on `/console/demo` or switch script mid-chat |
+| Feature | Status | Evidence or scope |
+| --- | --- | --- |
+| M6 · Eval API with the real TMS sandbox | Verified on the live site | 6 of 6 scripted customers reached the expected outcome, including Hinglish and Tamil slot bookings, an English address correction and a prepaid switch. Each TMS write was recorded once. |
+| Access checks | Verified on the live site | The console, ops API, cron and Twilio webhook rejected unauthenticated requests. |
+| Sarvam and Gnani speech | Verified with real API calls from a local machine | Speech to text and text to speech in all five languages on both providers. Gnani took over when Sarvam refused the key. |
+| Twilio phone call | Built, trial-account call not yet verified | Outbound to `DEMO_CALL_TO` only. |
+| M1 · Webhook ingestion, open NDR polling and TMS retries | Verified by automated tests | `tests/orchestrator/backend.test.ts`, `tests/tms/client.test.ts` |
+| M2 · Multilingual flows, slot and pincode checks | Verified by automated tests | `tests/agent/machine.test.ts`, `tests/agent/policy.test.ts`, `tests/agent/adversarial.test.ts` |
+| M3 · Write journal, lost responses and recovery | Verified by automated tests | `tests/tms/client.test.ts`, `tests/orchestrator/backend.test.ts` |
+| M4 · Read-back checks, masking and opt-out | Verified by automated tests | `tests/agent/consent.test.ts`, `tests/agent/pii.test.ts`, `tests/agent/plan.test.ts` |
+| M5 · Chat controls, takeover and operator replies | Verified by automated tests | `tests/ui-chat/chat.test.ts`, `tests/orchestrator/backend.test.ts` |
+| Model order, timeouts and fallback | Verified by automated tests | `tests/agent/llm.test.ts` |
+| Polling and browser call lifecycle | Verified by automated tests | `tests/ui-chat/poll.test.ts`, `tests/voice/routes.test.ts` |
+| Speech budget and provider fallback | Verified by automated tests | `tests/voice/budget.test.ts`, `tests/voice/speech.test.ts` |
+| Twilio callback signatures, waits and replay | Verified by automated tests | `tests/voice/twilio.test.ts` |
+| G1 · Replay, scoring and cost per rescue | Verified by automated tests | `tests/evaluation/replay.test.ts`, `tests/evaluation/score.test.ts` |
+| G1 · Report generation and optional model run | Built | `scripts/eval-harness.ts` |
+| G2 · Brand settings API and action restrictions | Verified by automated tests | `tests/orchestrator/backend.test.ts`, `tests/agent/machine.test.ts` |
+| Demo QR code and brand editor | Built | `/console/demo` and `/console/brands` |
+
+## Judge Endpoints
+
+Both endpoints return 404 unless `EVAL_HOOKS_ENABLED=true`. Use the waybill number (AWB) of an open NDR and its sandbox key. Replace the placeholders and copy `conversation_id` from the first response into the second URL. For local use, set `BASE_URL=http://localhost:3000`.
+
+```bash
+BASE_URL=https://dellivery-rescue-desk.vercel.app
+curl -sS -X POST "$BASE_URL/api/eval/conversations" \
+  -H 'Content-Type: application/json' \
+  -d '{"awb":"<AWB>","tms_api_key":"<TMS_API_KEY>"}'
+
+curl -sS -X POST "$BASE_URL/api/eval/conversations/<CONVERSATION_ID>/messages" \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"Deliver tomorrow evening"}'
+```
+
+Starting again with the same AWB and key returns the stored opening. Choose a date from today through three days ahead in IST, skipping Sundays. After the slot read-back, send `{"text":"Yes"}` to the same message URL to book it. A successful response includes `messages` after the turn's write attempts. A busy eval turn returns 503 and can remain queued.
 
 ## Evaluation
 
-Run offline keyword evaluation on the 300 scrubbed sample chats with `npm run eval`, or run with live Gemini/Groq extraction using `npm run eval -- --llm`. The harness (`scripts/eval-harness.ts`) writes `reports/eval-latest.md` and `reports/eval-latest.json` and exits non-zero if any chat repeats a write type.
+EVAL_RESULTS
 
-It scores per-action and per-language outcome accuracy (including exact IST day offset, time slot, final pincode, rejection of `must_reject_pincode` before read-back, and zero duplicate writes), rescued shipment count, and ₹ cost per rescued shipment (`EVAL_RESULTS`).
+`npm run eval` replays the 300 chats in `tests/fixtures/samples/sample_conversations.scrubbed.jsonl` offline with keywords. `npm run eval -- --llm` uses configured models and needs at least one model API key. Both modes simulate pincode checks and collect agent actions locally. They make no TMS writes. If a sample ends at a confirmation prompt, the harness adds a yes in the sample language.
 
-Honest limits: `tests/fixtures/samples/sample_conversations.scrubbed.jsonl` contains no Kannada rows and repeats about 50 sentence patterns across 300 chats, so high sample accuracy alone overstates real-world robustness. To catch real failures, we added a **131-case** adversarial suite in `tests/agent/adversarial.test.ts`.
+`scripts/eval-harness.ts` writes `reports/eval-latest.md` and `reports/eval-latest.json`. It reports accuracy by language and expected action. Scoring checks IST day offsets, slots, final pincodes and required pincode rejections. Repeating a write type in a chat causes a nonzero exit. Only correct reattempts, address updates and prepaid switches count as rescues. The cost estimate covers LLM usage only.
+
+The 300 samples contain 123 distinct sequences of customer messages and no Kannada rows. The separate `tests/fixtures/samples/blind_dev.jsonl` has 75 chats, including Kannada. `tests/agent/adversarial.test.ts` adds 131 cases outside the default replay.
 
 ## AI Usage Log
 
-| Tool | What It Did | How It Was Checked |
+| Tool | Contribution | Checks |
 | --- | --- | --- |
-| Claude Code | Lead: plan, shared contract (`docs/CONTRACT.md`), code review, merging worktrees, live tests | Typechecked and ran Vitest across every merge; verified contract routes, SQL migrations, and sandbox behavior |
-| Codex (`gpt-6.3-astra`) | Backend core, voice & Twilio flows, eval harness, customer chat app, ops console, adversarial review of the agent | Checked with PGlite integration tests (`tests/orchestrator/backend.test.ts`), TMS retry/replay tests, voice budget/signature tests, and 131 adversarial cases |
-| agy (Gemini 4 Neon) | Conversation agent (`src/lib/agent/*`) and review of the backend | Checked with IST policy, PII masking, state-machine, and 300-chat replay tests (`tests/agent/*`), plus multi-instance concurrency review |
-| agy (Gemini 4 Carbon) | Discovery note (`docs/discovery.md`), `README.md`, `ARCHITECTURE.md` | Verified every statement, column, route, env var, and file path directly against source code and migrations |
-| Google Stitch | Initial screen designs for customer chat, voice call screen, and ops console | Reviewed for mobile layout, light-theme contrast, Indic script rendering, and live state wiring before implementation |
+| Claude Code | Planning, shared contract, integration, review and live checks | The live eval and access checks are listed above. |
+| Codex (`gpt-6.3-astra`) | Backend, chat, console, voice, Twilio, evaluation harness and adversarial review | Backend, UI, voice and scoring tests listed above. |
+| Codex | Gnani adapter in `src/lib/voice/gnani.ts` and speech fallback | `tests/voice/gnani.test.ts`, `tests/voice/speech.test.ts` and the local API checks above. |
+| Codex | Documentation check for README, architecture, contract and discovery | Checked source, migrations, test cases, example settings, package scripts and Git history. Parsed both Mermaid diagrams offline. |
+| agy (Gemini 4 Neon) | Conversation agent and backend review | Policy, consent, masking and replay tests under `tests/agent`. |
+| agy (Gemini 4 Carbon) | Discovery note and first README and architecture drafts | Reviewed against the implementation in the documentation check. |
+| Google Stitch | Initial chat, call and console designs | Implemented screens are under `src/components/chat`, `src/components/call` and `src/components/ops`. |
 
-Two real examples where AI output was wrong and got caught:
-- **False confirmation on sample-tuned rules:** The first agent scored 100% on the 300 sample chats, but Codex's adversarial review failed **47 of 131** cases — including treating `"Don't confirm yet"` as a `"yes"` confirmation and firing an unapproved TMS write.
-- **Concurrent turn race across server instances:** The first backend had no cross-instance conversation lock, allowing two serverless instances to process one customer's messages at the same time on stale `agent_state`. Backend review caught this and added 120-second Postgres row leases (`src/lib/db/lease.ts`) and shared rate buckets (`src/lib/tms/bucket.ts`).
+Two issues found during review explain the current safeguards.
 
-## Known Limits
+- The original agent trusted a `confirm_yes` label. Commit `9a2915a` added a consent check against the customer's words. `tests/agent/consent.test.ts` forces a false positive on “Don't confirm yet, let me check” and expects no action.
+- The first backend (`479bd69`) ordered turns only within one process. Commit `df87375` added a fixed 120-second PostgreSQL lease and shared TMS rate buckets. Commit `3a0fdae` changed the lease to **30 seconds, renewed every 10 seconds** while the worker still owns the unexpired lease.
 
-- **Web chat instead of live WhatsApp Business API:** Customers use token links (`/c/{token}`) rather than Meta WABA templates.
-- **One write per action type per NDR:** Changing an already-confirmed slot triggers `PAYLOAD_CONFLICT` and hands off to an operator instead of overwriting silently.
-- **Demo-only PSTN destination:** Twilio calls dial only `DEMO_CALL_TO` and never customer numbers from TMS payloads.
-- **3-second HTTP polling & 28 req/min TMS cap:** UI updates poll every 3 seconds, open-NDR polling caps at 10 new chats per tick, and each TMS key is throttled to 28 requests/minute.
+## Limits
+
+The demo shares a private web chat link. It does not send SMS or WhatsApp messages, collect payments or verify final delivery. A change to a completed booking needs an operator. Automatic follow-up depends on active polling or a scheduled call to the cron endpoint.
