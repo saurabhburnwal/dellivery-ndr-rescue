@@ -215,3 +215,13 @@ export function parseAddress(text: string, { addressPhase, missing, scheduled }:
   }
   return parts;
 }
+
+// The ten pilot cities. In the pilot data each prefix belongs to one city.
+const pilotCities: Record<string, string> = {
+  "110": "Delhi", "226": "Lucknow", "302": "Jaipur", "400": "Mumbai", "411": "Pune",
+  "500": "Hyderabad", "560": "Bengaluru", "600": "Chennai", "641": "Coimbatore", "800": "Patna",
+};
+
+export function cityForPincode(pincode?: string): string | undefined {
+  return pincode ? pilotCities[pincode.slice(0, 3)] : undefined;
+}
