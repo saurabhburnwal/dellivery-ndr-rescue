@@ -67,20 +67,35 @@ it("writes one confirmed return after clarification and consent, with no retry o
   expect(await db.select().from(tmsWrites)).toMatchObject([{ action: "rto", status: "ok", attempts: 1 }]);
 });
 
-it("uses only the TMS for an address and preserves the actual street through confirmation", async () => {
+it.each(["web", "voice"] as const)("uses only the TMS for an address and preserves the street through %s confirmation", async channel => {
   vi.stubEnv("GROQ_API_KEY", "test-key");
-  const { send, detail } = await open();
+  const { send, detail, conversationId } = await open();
   fetchMock.mockResolvedValueOnce(Response.json({ serviceable: true }));
   const reply = await send("42 MG Road, near CMH Hospital, Bengaluru 560038");
   expect(reply.status).toBe("awaiting_confirmation");
   const pending = (await detail()).conversation.agentState.pending;
   expect(pending).toMatchObject({ type: "address", line1: "42 MG Road", city: "Bengaluru", pincode: "560038" });
   fetchMock.mockResolvedValueOnce(Response.json({ ...scheduled.body, awb, address: pending }));
-  expect((await send("yes")).status).toBe("resolved");
+  expect((await handleCustomerMessage({ conversationId, text: "yes", channel })).status).toBe("resolved");
   expect(fetchMock.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
     "/v1/ndr", "/v1/pincodes/560038", `/v1/shipments/${awb}/address`,
   ]);
   expect(JSON.parse(String(fetchMock.mock.calls[2][1]?.body))).toMatchObject({ line1: "42 MG Road" });
+});
+
+it.each([
+  ["morning instead", { phase: "confirm_slot", pending: { slot: "morning" } }],
+  ["no", { phase: "collect_slot" }],
+  ["I never ordered this", { phase: "clarify_refusal" }],
+  ["Is that confirmed?", { phase: "confirm_slot", pending: { slot: "evening" } }],
+] as const)("processes '%s' saved before the evening read-back", async (text, expected) => {
+  const { send, detail } = await open();
+  const [, answer] = await Promise.all([send("tomorrow evening"), send(text)]);
+  const { conversation, messages } = await detail();
+  expect(messages.slice(1, 4).map(m => m.role)).toEqual(["customer", "customer", "agent"]);
+  expect(answer.messages).toHaveLength(1);
+  expect(conversation.agentState).toMatchObject({ ...expected, turns: 2 });
+  expect(await db.select().from(tmsWrites)).toEqual([]);
 });
 
 it("reminds once from the last customer message, hands off once and accepts a late yes for the same slot", async () => {

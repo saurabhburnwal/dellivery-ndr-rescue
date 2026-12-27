@@ -6,6 +6,15 @@ import { customerPending } from "../chat-view";
 import type { Conversation } from "../db/schema";
 import { finished, greeting } from "../voice/calls";
 
+// Twilio speech omits private addresses, while browser calls also display the text.
+export const confirmAddressInChat = {
+  en: "Please check and confirm the address in your chat.",
+  hinglish: "Please chat mein address check karke confirm karein.",
+  hi: "कृपया चैट में पता जाँचकर पुष्टि करें।",
+  ta: "அரட்டையில் முகவரியைச் சரிபார்த்து உறுதிப்படுத்தவும்.",
+  kn: "ದಯವಿಟ್ಟು ಚಾಟ್‌ನಲ್ಲಿ ವಿಳಾಸವನ್ನು ಪರಿಶೀಲಿಸಿ ದೃಢೀಕರಿಸಿ.",
+};
+
 // Hash the actual proposal before redaction. Field order must be stable across
 // JSONB round trips, and internal notes should not change what was confirmed.
 export function pendingId(action: TmsAction) {

@@ -3,7 +3,7 @@ import {
   agentStep, createLlmExtractor, maskPII, writeFailedMessage,
   type AgentStepResult, type BrandConfig, type LlmUsage,
 } from "../agent";
-import { isClosedBookingChangeRequest } from "../agent/consent";
+import { checkExplicitConsent, isClosedBookingChangeRequest } from "../agent/consent";
 import { pinDigits } from "../agent/address";
 import { extractKeywords } from "../agent/keywords";
 import { decrypt } from "../crypto";
@@ -18,7 +18,8 @@ import { appendTimeline } from "../timeline";
 import type { TmsClient } from "../tms/client";
 import { writeAction } from "../tms/journal";
 import { closeOpenCall, finished } from "../voice/calls";
-import { matchesPending, readBack } from "./confirmation";
+import { lockShipment, optOutOtherAttempts } from "./attempts";
+import { confirmAddressInChat, matchesPending, readBack } from "./confirmation";
 import { brandFor, clientFor, context, eventRef, recordMessages } from "./shared";
 
 type Message = Pick<typeof messages.$inferSelect, "id" | "text" | "channel"> & QueuedTurn;
@@ -31,15 +32,21 @@ async function stillCurrent(row: Conversation) {
 
 class Interrupted extends Error {}
 
-async function staleConfirmation(row: Conversation, message: Message) {
-  if (message.pendingId && !matchesPending(row.agentState, message.pendingId)) return true;
-  if (!row.agentState.pending || !row.agentState.phase.startsWith("confirm_")) return false;
+async function confirmationPrompt(row: Conversation, message: Message, brand?: BrandConfig) {
+  if (message.pendingId && !matchesPending(row.agentState, message.pendingId)) {
+    return finished(row.status) ? "" : readBack(row, brand);
+  }
+  const { pending, phase } = row.agentState;
+  if (!pending || !phase.startsWith("confirm_")) return;
+  // Only agreement needs a prior read-back. Let the agent handle edits and questions.
+  if (!checkExplicitConsent(message.text, pending, new Date()).allowed) return;
+  if (message.channel === "twilio" && pending.type === "address") return confirmAddressInChat[row.lang];
 
   // An earlier queued turn can publish its read-back after this message was saved.
   const [laterReply] = await getDb().select({ id: messages.id }).from(messages).where(and(
     eq(messages.conversationId, row.id), eq(messages.role, "agent"), gt(messages.id, message.id),
   )).limit(1);
-  return !!laterReply;
+  if (laterReply) return readBack(row, brand);
 }
 
 async function runAgent(
@@ -112,8 +119,8 @@ export async function processTurn(row: Conversation, message: Message, deadline:
 
   const brand = await brandFor(row.brand);
   if (!stop && !await stillCurrent(row)) return complete(row, message);
-  if (!stop && await staleConfirmation(row, message)) {
-    const text = finished(row.status) ? "" : await readBack(row, brand);
+  const text = stop ? undefined : await confirmationPrompt(row, message, brand);
+  if (text !== undefined) {
     return complete(row, message, { state: row.agentState, replies: text ? [text] : [], actions: [] });
   }
 
@@ -150,6 +157,10 @@ export async function processTurn(row: Conversation, message: Message, deadline:
 // replies together. A successful write remains a fact even after takeover.
 async function complete(row: Conversation, message: Message, result?: AgentStepResult, applied = false) {
   return getDb().transaction(async tx => {
+    // Explicit STOP already blocked every attempt at arrival. The TMS may
+    // also report an opt-out during an unrelated write.
+    const remoteOptOut = !message.stop && result?.state.optedOut;
+    if (remoteOptOut) await lockShipment(tx, row.id);
     const [current] = await tx.select().from(conversations).where(ownsLease(row)).for("update");
     if (!current) return;
     await tx.update(messages).set({ queuedTurn: null }).where(eq(messages.id, message.id));
@@ -166,6 +177,7 @@ async function complete(row: Conversation, message: Message, result?: AgentStepR
       .where(eq(conversations.id, row.id)).returning();
     if (status === "handed_off") await appendTimeline({ ...eventRef(row), type: "handoff" }, tx);
     if (state.optedOut) await appendTimeline({ ...eventRef(row), type: "opt_out" }, tx);
+    if (remoteOptOut) await optOutOtherAttempts(tx, saved);
     if (finished(status)) await closeOpenCall(tx, saved);
     if (!interrupted) await recordMessages(tx, row, message.channel, "agent", replies, new Date(), message.id);
     return status;

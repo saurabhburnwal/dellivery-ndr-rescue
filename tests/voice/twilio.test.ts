@@ -8,7 +8,7 @@ import * as agent from "@/lib/agent";
 import { login, sessionCookie } from "@/lib/auth";
 import { encrypt } from "@/lib/crypto";
 import { conversations, messages, tmsWrites, voiceCalls } from "@/lib/db/schema";
-import { setTakeover } from "@/lib/orchestrator";
+import { handleChatMessage, setTakeover } from "@/lib/orchestrator";
 import * as calls from "@/lib/voice/calls";
 import { readTtsToken } from "@/lib/voice/tts-url";
 import { voiceDatabase } from "./database";
@@ -281,6 +281,29 @@ describe("Twilio HTTP callbacks", () => {
     expect(history).toHaveLength(3);
     expect(history[1]).toMatchObject({ role: "customer", clientId: expect.any(String), queuedTurn: null });
     expect(history[2].replyToId).toBe(history[1].id);
+  });
+
+  it("requires chat confirmation when Twilio withheld the address read-back", async () => {
+    const { first } = await openCall();
+    const http = vi.fn().mockResolvedValueOnce(Response.json({ serviceable: true }));
+    vi.stubGlobal("fetch", http);
+    const proposal = await (await speak(first, "42 MG Road, near CMH Hospital, Bengaluru 560038")).text();
+    const [row] = await db.select().from(conversations);
+    const address = row.agentState.pending;
+    expect(address).toMatchObject({ type: "address", line1: "42 MG Road", pincode: "560038" });
+    const answer = await (await speak(action(proposal), "Yes")).text();
+    expect(audio(answer).text).toMatch(/confirm.*chat/i);
+    expect(audio(answer).text).not.toContain("560038");
+    expectSameReply(answer, await (await speak(action(proposal), "Yes")).text());
+    expect(await db.select().from(conversations)).toMatchObject([{
+      status: "awaiting_confirmation", agentState: { pending: address },
+    }]);
+    expect(await db.select().from(tmsWrites)).toEqual([]);
+    expect(http).toHaveBeenCalledOnce();
+    http.mockResolvedValueOnce(Response.json({ ...booked.body, awb: row.awb, address }));
+    await handleChatMessage(row.token, "yes");
+    expect(await db.select().from(tmsWrites)).toMatchObject([{ action: "address", status: "ok" }]);
+    expect(http).toHaveBeenCalledTimes(2);
   });
 
   it("deduplicates simultaneous Gather requests in the inbox", async () => {

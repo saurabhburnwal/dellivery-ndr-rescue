@@ -8,7 +8,7 @@ import { conversations, messages, type Channel, type Conversation, type Conversa
 import { appendTimeline } from "../timeline";
 import { requestDeadline } from "../tms/client";
 import { closeOpenCall, finished, heartbeatBrowser } from "../voice/calls";
-import { isCurrentAttempt } from "./attempts";
+import { isCurrentAttempt, lockShipment, optOutOtherAttempts } from "./attempts";
 import { context, eventRef } from "./shared";
 import { processTurn } from "./turn";
 
@@ -18,10 +18,12 @@ type MessageInput = { conversationId: string; text: string; channel: Channel } &
 // The row lock orders arrivals. Commit before waiting for the worker lease so
 // a slow provider cannot prevent a new message (especially STOP) reaching ops.
 async function receive({ conversationId, text, channel, clientId, pendingId }: MessageInput) {
+  const requestsStop = isExplicitStop(text);
   return getDb().transaction(async tx => {
+    if (requestsStop) await lockShipment(tx, conversationId);
     const [row] = await tx.select().from(conversations).where(eq(conversations.id, conversationId)).for("update");
     if (!row) throw new NotFoundError("Conversation not found");
-    const stop = !row.optedOut && !row.agentState.optedOut && row.status !== "opted_out" && isExplicitStop(text);
+    const stop = requestsStop && !row.optedOut && !row.agentState.optedOut && row.status !== "opted_out";
     const createdAt = new Date();
     const [saved] = await tx.insert(messages).values({
       conversationId, text, channel, clientId, createdAt, role: "customer",
@@ -48,8 +50,10 @@ async function receive({ conversationId, text, channel, clientId, pendingId }: M
     }).where(eq(conversations.id, conversationId)).returning();
     await appendTimeline({ ...eventRef(row), createdAt, type: "message_received",
       data: { role: "customer", channel, messageId: saved.id } }, tx);
-    if (stop) await closeOpenCall(tx, updated);
-    else if (channel === "voice") await heartbeatBrowser(tx, updated, createdAt);
+    if (requestsStop) {
+      await closeOpenCall(tx, updated);
+      await optOutOtherAttempts(tx, updated);
+    } else if (channel === "voice") await heartbeatBrowser(tx, updated, createdAt);
     else if (channel === "web" && row.voiceCallAt) await closeOpenCall(tx, updated, true);
     return { message: saved, status: updated.status };
   });

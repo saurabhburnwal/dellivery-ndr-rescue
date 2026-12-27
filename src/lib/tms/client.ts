@@ -65,6 +65,14 @@ function matches(shipment: z.infer<typeof writeResponseSchema>, action: WriteAct
   }
 }
 
+function confirmsWrite(awb: string, shipment: z.infer<typeof writeResponseSchema>, action: WriteAction) {
+  if (shipment.awb !== awb) return false;
+  if (matches(shipment, action)) return true;
+  // The journal already treats the TMS's OPTED_OUT conflict as final.
+  if (shipment.opted_out) throw new TmsError(409, "OPTED_OUT");
+  return false;
+}
+
 export class TmsClient {
   private readonly base: string;
   readonly keyHash: string;
@@ -187,7 +195,7 @@ export class TmsClient {
       const shipment = await this.request(path, writeResponseSchema, {
         body, key: idempotencyKey, onAttempt, onReplay: () => { replayed = true; },
       });
-      if (shipment.awb === awb && matches(shipment, action)) return { status: "ok", shipment, replayed };
+      if (confirmsWrite(awb, shipment, action)) return { status: "ok", shipment, replayed };
     } catch (error) {
       if (!(error instanceof TmsError) || !error.retryable) throw error;
     }
@@ -196,10 +204,10 @@ export class TmsClient {
     // requested change on this shipment before confirming it to the customer.
     if (Date.now() >= this.deadline) return { status: "unknown" };
     const shipment = await this.getShipment(awb, 1).catch(error => {
-      if (error instanceof TmsDeferred) throw error;
+      if (error instanceof TmsDeferred || (error instanceof TmsError && error.code === "OPTED_OUT")) throw error;
       return null;
     });
-    if (shipment?.awb === awb && matches(shipment, action)) return { status: "ok", shipment };
+    if (shipment && confirmsWrite(awb, shipment, action)) return { status: "ok", shipment };
     return { status: "unknown" };
   }
 
