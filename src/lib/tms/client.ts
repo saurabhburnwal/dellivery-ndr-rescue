@@ -52,7 +52,8 @@ const pinSchema = z.looseObject({ serviceable: z.boolean() });
 function matches(shipment: z.infer<typeof writeResponseSchema>, action: WriteAction) {
   switch (action.type) {
     case "reattempt":
-      return shipment.next_attempt?.date === action.date && shipment.next_attempt.slot === action.slot;
+      return shipment.status === "REATTEMPT_SCHEDULED"
+        && shipment.next_attempt?.date === action.date && shipment.next_attempt.slot === action.slot;
     case "address":
       return shipment.address.line1 === action.line1 && shipment.address.city === action.city
         && shipment.address.pincode === action.pincode && shipment.address.landmark === action.landmark;
