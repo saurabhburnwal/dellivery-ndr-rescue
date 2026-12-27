@@ -59,8 +59,7 @@ export async function login(email: string, password: string) {
     .sign(signingKey());
 }
 
-export async function isOpsUser(request: NextRequest): Promise<boolean> {
-  const token = request.cookies.get(sessionCookie)?.value;
+export async function isValidSession(token?: string): Promise<boolean> {
   if (!token) return false;
   try {
     const { payload } = await jwtVerify(token, signingKey(), {
@@ -70,4 +69,8 @@ export async function isOpsUser(request: NextRequest): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export function isOpsUser(request: NextRequest) {
+  return isValidSession(request.cookies.get(sessionCookie)?.value);
 }

@@ -108,6 +108,12 @@
   }
 }
 
+@media (width < 22rem) {
+  .home-messages {
+    min-height: 36rem;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .home-phone button {
     visibility: hidden;
