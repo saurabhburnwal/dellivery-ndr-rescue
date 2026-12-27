@@ -6,7 +6,7 @@ The app opens a web chat for a non-delivery report (NDR) after a failed cash-on-
 
 ## Demo and Test Logins
 
-1. Open the live app or [local app](http://localhost:3000) pick a scenario and language, and select **Try the demo**. It signs in with the public test login and opens the demo with your choices.
+1. Open the live app or [local app](http://localhost:3000), pick a scenario and language, and select **Try the demo**. It signs in with the public test login and opens the demo with your choices.
 2. If you land on `/login` instead, use **Fill credentials** and **Sign in**. The example operator login is `ops@dellivery.test` with password `changeme`. The login page shows the first configured `.test` account.
 3. In `/console/demo`, choose **Not reachable** and **English**, then **Create**. Select **Open chat** or scan the QR code on a device that can reach the app. The customer link `/c/{token}` grants access without a login. Keep it private.
 4. Choose a day and time, select **Send my slot**, check the read-back and select **Confirm**. Use **View conversation** to inspect the shipment timeline in `/console`.
