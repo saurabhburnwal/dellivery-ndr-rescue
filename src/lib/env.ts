@@ -3,7 +3,7 @@ import { z } from "zod";
 const optional = z.string().min(1).optional();
 const minutes = z.coerce.number().int().nonnegative();
 const schema = z.object({
-  TMS_BASE_URL: z.httpUrl().optional(),
+  TMS_BASE_URL: z.url().optional(),
   TMS_API_KEY: optional,
   TMS_TENANT_ID: optional,
   DATABASE_URL: z.url().optional(),
@@ -19,7 +19,7 @@ const schema = z.object({
   OPS_USERS: optional,
   SESSION_SECRET: optional,
   CRON_SECRET: optional,
-  PUBLIC_BASE_URL: z.httpUrl().optional(),
+  PUBLIC_BASE_URL: z.url().optional(),
   REMINDER_AFTER_MINUTES: minutes.default(2),
   VOICE_AFTER_MINUTES: minutes.default(4),
 });
