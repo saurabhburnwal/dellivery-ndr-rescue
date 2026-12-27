@@ -17,5 +17,5 @@ export function Status({ value }: { value: ConversationStatus }) {
     closed: "bg-line text-ink-muted",
     no_reply: "bg-line text-ink-muted",
   }[value];
-  return <span key={value} className={`rounded-full px-2 py-1 text-xs/[14px] font-semibold ${color} ${value === first ? "" : "status-new"}`}>{statuses[value]}</span>;
+  return <span key={value} className={`inline-flex w-fit items-center gap-1.5 rounded-full px-2.5 py-1 text-xs/[15px] font-semibold ${color} ${value === first ? "" : "status-new"}`}><span aria-hidden className="size-1.5 rounded-full bg-current" />{statuses[value]}</span>;
 }

@@ -8,9 +8,15 @@ The app opens a web chat for a non-delivery report (NDR) after a failed cash-on-
 
 1. Open the live app or [local app](http://localhost:3000), pick a scenario and language, and select **Try the demo**. It signs in with the public test login and opens the demo with your choices.
 2. If you land on `/login` instead, use **Fill credentials** and **Sign in**. The example operator login is `ops@dellivery.test` with password `changeme`. The login page shows the first configured `.test` account.
-3. In `/console/demo`, choose **Not reachable** and **English**, then **Create**. Select **Open chat** or scan the QR code on a device that can reach the app. The customer link `/c/{token}` grants access without a login. Keep it private.
+3. In `/console/demo`, choose **Not reachable** and **English**, then **Create test delivery**. Select **Open chat** or scan the QR code on a device that can reach the app. The customer link `/c/{token}` grants access without a login. Keep it private.
 4. Choose a day and time, select **Send my slot**, check the read-back and select **Confirm**. Use **View conversation** to inspect the shipment timeline in `/console`.
-5. On a fresh, unanswered chat, try **Simulate no reply** for the reminder or **Ring the customer** for a browser call. Use **Take over** in the console to reply manually. **Customer chat** in the console gives a QR code and link for any conversation, so you can answer as that customer. **Call my phone** dials only `DEMO_CALL_TO`, which is not set on the live site.
+5. On a fresh, unanswered chat, expand **Test calls & reminders** and try **Simulate no reply** for the reminder or **Ring the customer** for a browser call. Use **Take over** in the console to reply manually. The **Customer chat** QR button in the console gives a QR code and link for any conversation, so you can answer as that customer. **Call my phone** dials only `DEMO_CALL_TO`, which is not set on the live site.
+
+## Operator console
+
+- **Conversations** opens the priority queue. Search by waybill (AWB), brand or name. Use the filter button for a delivery issue, language, brand or status. On smaller screens, switch between **Chat** and **Shipment & timeline**.
+- **Metrics** shows each language’s share of all conversations. Select a language under **Delivery issues** to see percentages within that language. Select a row to open the matching queue.
+- **Brands** lists brands found in shipments and saved settings. Select a brand to edit its tone, actions and languages. The default language applies when a customer has no language preference. Changes take effect after saving.
 
 ## Local Setup
 

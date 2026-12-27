@@ -64,9 +64,9 @@ export function CallDialog(props: CallProps) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button disabled={props.disabled} className={secondary + " px-3! py-1.5!"}
+      <button disabled={props.disabled} title="Call customer" className={secondary + " size-10 p-0! @min-[620px]:w-auto @min-[620px]:px-2.5!"}
         onClick={() => { setOpen(true); dialog.current?.showModal(); }}>
-        <Phone size={15} aria-hidden /> Call customer
+        <Phone size={18} aria-hidden /><span className="sr-only @min-[620px]:not-sr-only">Call customer</span>
       </button>
       <dialog ref={dialog} aria-labelledby="call-title" onClose={() => setOpen(false)}
         className="m-auto w-[min(90vw,26rem)] rounded-2xl bg-card p-5 text-ink shadow-lg backdrop:bg-call-dark/45">

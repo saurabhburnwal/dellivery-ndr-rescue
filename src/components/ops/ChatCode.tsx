@@ -32,9 +32,9 @@ export function ChatDialog({ token }: { token: string }) {
   const [url, setUrl] = useState<string>();
   return (
     <>
-      <button className={secondary + " px-3! py-1.5!"}
+      <button title="Customer chat" className={secondary + " size-10 p-0! @min-[620px]:w-auto @min-[620px]:px-2.5!"}
         onClick={() => { setUrl(new URL(`/c/${token}`, window.location.origin).href); dialog.current?.showModal(); }}>
-        <QrCode size={15} aria-hidden /> Customer chat
+        <QrCode size={18} aria-hidden /><span className="sr-only @min-[620px]:not-sr-only">Customer chat</span>
       </button>
       <dialog ref={dialog} aria-labelledby="chat-title" onClose={() => setUrl(undefined)}
         className="m-auto w-[min(90vw,26rem)] rounded-2xl bg-card p-5 text-ink shadow-lg backdrop:bg-call-dark/45">

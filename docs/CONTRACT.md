@@ -81,9 +81,9 @@ The browser reuses the same `clientId` UUID on retries. The server returns linke
 | `POST /api/ops/conversations/{id}/remind` | Requests the single reminder without waiting for the timer. Returns `{sent}`. |
 | `POST /api/ops/demo-ndr` | Takes `{reason_code, language}` and returns `{conversationId, chatUrl}`. |
 | `POST /api/ops/ingest` | Requests at most 3 pages of 50 open NDRs and starts at most 10 new chats. It reads page 1, then continues older pages from a saved cursor. Returns `{started}`. |
-| `GET /api/ops/brands` | Returns `{brands}`. |
+| `GET /api/ops/brands` | Returns saved settings in `brands` and distinct brand names from conversations in `shipmentBrands`. |
 | `PUT /api/ops/brands` | Takes `{brand, tone, allowedActions, languages}` and returns `{brand}` containing the saved configuration. |
-| `GET /api/ops/metrics` | Returns `contacted`, `replied`, `resolved`, `rescuedPct` (of contacted), `rescuedOfRepliedPct`, `bySource`, `medianMinutesToResolve`, `costPerRescueInr`, `byStatus`, `byReason`, `byLanguage`, `optedOut`, `handedOff`, `awaitingReply` and `repeatedWritesPrevented`. |
+| `GET /api/ops/metrics` | Returns `contacted`, `replied`, `resolved`, `rescuedPct` (of contacted), `rescuedOfRepliedPct`, `bySource`, `medianMinutesToResolve`, `costPerRescueInr`, `byStatus`, `byReason`, `byLanguage`, `reasonsByLanguage` (reason counts within each current conversation language), `optedOut`, `handedOff`, `awaitingReply` and `repeatedWritesPrevented`. |
 
 `replied` counts conversations with at least one customer message. `bySource` holds `feed`, `demo` and `eval`, each with `{contacted, replied, resolved}`.
 

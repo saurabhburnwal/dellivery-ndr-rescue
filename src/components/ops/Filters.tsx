@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ChevronDown, Search } from "lucide-react";
-import type { BrandConfig } from "@/lib/agent/types";
+import { ChevronDown, Search, SlidersHorizontal, X } from "lucide-react";
 import { useResource } from "./api";
-import { languages, languageCodes, reasons, shortLang, statuses } from "./data";
-import { Feedback } from "./ui";
+import { type BrandDirectory, languageLabel, languageCodes, reasons, statuses } from "./data";
+import { useMetrics } from "./Metrics";
+import { Feedback, field } from "./ui";
 
 export function updateFilter(name: string, value: string) {
   const url = new URL(window.location.href);
@@ -24,56 +24,82 @@ function SearchBox({ query }: { query: string }) {
   }, [text, query]);
 
   return (
-    <label className="relative flex min-w-0 flex-1 items-center sm:max-w-64 sm:min-w-44">
-      <Search aria-hidden size={16} className="pointer-events-none absolute left-3 text-ink-muted" />
-      <span className="sr-only">Search by AWB</span>
-      <input type="search" placeholder="Search by AWB" value={text} onChange={e => setText(e.target.value)}
-        className="w-full min-w-0 rounded-lg border border-line bg-surface py-1 pr-2 pl-8" />
+    <label className="relative flex min-w-0 flex-1 items-center">
+      <Search aria-hidden size={17} className="pointer-events-none absolute left-3 text-ink-muted" />
+      <span className="sr-only">Search by AWB, brand or name</span>
+      <input type="search" placeholder="AWB, brand or name" value={text} onChange={e => setText(e.target.value)}
+        className={field + " h-10 bg-surface! pl-9!"} />
     </label>
   );
 }
 
-function Filter({ name, value, options }: { name: string; value: string; options: Record<string, string> }) {
-  const title = name[0].toUpperCase() + name.slice(1);
-  return (
-    <label className="relative flex min-w-0 flex-1 items-center sm:w-auto sm:flex-none">
-      <span className="sr-only">Filter by {name}</span>
-      <select value={value} onChange={e => updateFilter(name, e.target.value)}
-        className="w-full min-w-0 appearance-none rounded-lg border border-line bg-card py-1 pr-6 pl-2 font-medium sm:w-32 sm:pl-3">
-        <option value="">{title}: All</option>
-        {Object.entries(options).map(([key, text]) => <option value={key} key={key}>{text}</option>)}
-      </select>
-      <ChevronDown size={15} aria-hidden className="pointer-events-none absolute right-2 text-ink-muted" />
-    </label>
-  );
-}
+const languageOptions = Object.fromEntries(languageCodes.map(code => [code, languageLabel(code)]));
+const quick = { "": "All", handed_off: "Handed off", active: "Active" };
 
-export function Filters({ params, brands }: { params: URLSearchParams; brands: string[] }) {
-  const configs = useResource<{ brands: BrandConfig[] }>("/api/ops/brands");
+export function Filters({ params }: { params: URLSearchParams }) {
+  const configs = useResource<BrandDirectory>("/api/ops/brands");
+  const [open, setOpen] = useState(false);
+  const metrics = useMetrics().data;
   const brand = params.get("brand") || "";
-  const allBrands = [...brands, ...(configs.data?.brands.map(b => b.brand) ?? []), brand].filter(Boolean);
-  const lang = params.get("lang") || "";
+  const brands = [...(configs.data?.shipmentBrands ?? []), ...(configs.data?.brands.map(b => b.brand) ?? []), brand].filter(Boolean);
+  const options: Record<string, Record<string, string>> = {
+    status: statuses, reason: reasons, lang: languageOptions,
+    brand: Object.fromEntries(brands.sort().map(b => [b, b])),
+  };
+  const titles: Record<string, string> = { status: "Status", reason: "Issue", lang: "Language", brand: "Brand" };
+  const status = params.get("status") || "";
+  const extra = Object.keys(options).filter(name => params.get(name) && (name !== "status" || !Object.hasOwn(quick, status)));
 
   return (
-    <section aria-label="Conversation filters" className="border-b border-line bg-card px-3 py-3 text-[13px]/[18px] lg:px-6">
-      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
-        <div className="flex w-full min-w-0 items-center gap-1 sm:w-auto sm:gap-2">
-          <Filter name="status" value={params.get("status") || ""} options={statuses} />
-          <Filter name="reason" value={params.get("reason") || ""} options={reasons} />
-          <Filter name="brand" value={brand} options={Object.fromEntries(allBrands.sort().map(b => [b, b]))} />
+    <section aria-label="Conversation filters" className="border-b border-line px-4 pt-3">
+      <div className="flex gap-2">
+        <SearchBox query={params.get("q") || ""} />
+        <button aria-label="Filters" title="Filters" aria-expanded={open} aria-controls="queue-filters"
+          onClick={() => setOpen(!open)}
+          className="flex h-10 items-center justify-center gap-1 rounded-lg border border-line px-3 hover:bg-surface aria-expanded:bg-surface-low aria-expanded:text-primary">
+          <SlidersHorizontal size={17} aria-hidden />
+          {!!extra.length && <span className="font-semibold text-primary">{extra.length}</span>}
+        </button>
+      </div>
+      <div id="queue-filters" hidden={!open}>
+        <div className="grid grid-cols-2 gap-2 py-3">
+          {Object.entries(options).map(([name, choices]) => (
+            <label key={name} className="grid gap-1 text-xs font-medium text-ink-muted">
+              {titles[name]}
+              <span className="relative flex items-center">
+                <select className={field + " truncate appearance-none pr-6! pl-2! text-[13px]! text-ink"} value={params.get(name) || ""}
+                  onChange={e => updateFilter(name, e.target.value)}>
+                  <option value="">All</option>
+                  {Object.entries(choices).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+                <ChevronDown size={14} className="pointer-events-none absolute right-2" aria-hidden />
+              </span>
+            </label>
+          ))}
         </div>
-        <div role="group" aria-label="Filter by language" className="flex w-full flex-wrap items-center gap-1 sm:w-auto sm:border-l sm:border-line sm:pl-2 xl:mr-auto">
-          {(["", ...languageCodes] as const).map(code => (
-            <button key={code} aria-pressed={code === lang} onClick={() => updateFilter("lang", code)}
-              title={code ? languages[code] : "All languages"}
-              className={`rounded-full px-2 py-1 text-xs font-medium ${code === lang ? "bg-primary text-on-primary" : "bg-surface text-ink-muted hover:bg-line"}`}>
-              {code ? shortLang(code) : "All"}
+        {configs.error && <Feedback error={"Brands unavailable. " + configs.error} retry={configs.refresh} />}
+      </div>
+      {!open && !!extra.length && (
+        <div className="flex flex-wrap gap-1 pt-2">
+          {extra.map(name => (
+            <button key={name} onClick={() => updateFilter(name, "")}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-surface-low px-2 py-1 text-[13px] font-medium text-on-primary-soft">
+              <span className="sr-only">Remove {titles[name]} filter</span>
+              {options[name][params.get(name)!] ?? params.get(name)} <X size={14} aria-hidden />
             </button>
           ))}
         </div>
-        <SearchBox query={params.get("q") || ""} />
+      )}
+      <div role="group" aria-label="Conversation status" className="flex gap-5 text-[13px] font-medium text-ink-muted">
+        {Object.entries(quick).map(([key, title]) => (
+          <button key={key} onClick={() => updateFilter("status", key)} aria-pressed={status === key}
+            className="flex min-h-11 items-center gap-1.5 border-b-2 border-transparent pt-1 hover:text-primary aria-pressed:border-primary aria-pressed:text-primary">
+            {title}
+            {key === "handed_off" && !!metrics?.byStatus.handed_off && !["reason", "brand", "lang", "q"].some(k => params.get(k)) &&
+              <span className="rounded-md bg-warning-soft px-1.5 text-xs font-semibold text-on-warning-soft">{metrics.byStatus.handed_off}</span>}
+          </button>
+        ))}
       </div>
-      {configs.error && <Feedback error={"Brand settings unavailable. " + configs.error} retry={configs.refresh} />}
     </section>
   );
 }

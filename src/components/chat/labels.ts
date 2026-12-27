@@ -1,8 +1,6 @@
 import type { Lang } from "@/lib/agent/types";
 
-export const languages = {
-  en: "English", hinglish: "Hinglish", hi: "हिन्दी", ta: "தமிழ்", kn: "ಕನ್ನಡ",
-};
+export { nativeNames as languages } from "../languages";
 export const locales = {
   en: "en-IN", hinglish: "hi-Latn-IN", hi: "hi-IN", ta: "ta-IN", kn: "kn-IN",
 };
